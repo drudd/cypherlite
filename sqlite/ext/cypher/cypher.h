@@ -1,0 +1,55 @@
+/*
+** 2026 May 13
+**
+** Cypherlite: openCypher 9 query support for SQLite.
+**
+** Public API surface used by the rest of the SQLite source tree.
+** Only sqlite3CypherInit() and sqlite3CypherSniffDialect()/Translate()
+** are referenced outside this directory.
+*/
+#ifndef SQLITE_CYPHER_H
+#define SQLITE_CYPHER_H
+
+#include "sqlite3.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+** Module entry point. Registers helper SQL functions used by translated
+** Cypher queries. Called from sqlite3BuiltinExtensions[] in src/main.c
+** when SQLITE_ENABLE_CYPHER is defined.
+*/
+int sqlite3CypherInit(sqlite3 *db);
+
+/*
+** Returns 1 if zSql looks like an openCypher statement, 0 if it looks
+** like SQL. Used by sqlite3Prepare() to decide whether to invoke the
+** translator before handing the text to the SQL parser.
+**
+** The check is intentionally conservative: ambiguous heads such as
+** "CREATE TABLE", "CREATE INDEX", "CREATE VIEW", "CREATE TRIGGER" and
+** "CREATE VIRTUAL" remain SQL; "CREATE (" or "CREATE :Label" is Cypher.
+*/
+int sqlite3CypherSniffDialect(const char *zSql);
+
+/*
+** Translate a Cypher statement to equivalent SQL. On success returns
+** SQLITE_OK and stores a malloc'd SQL string in *pzSqlOut (caller frees
+** with sqlite3_free). On failure returns an error code and (optionally)
+** an error message in *pzErrOut allocated via sqlite3MPrintf (caller
+** frees with sqlite3DbFree(db, ...)).
+*/
+int sqlite3CypherTranslate(
+  sqlite3 *db,
+  const char *zCypher,
+  char **pzSqlOut,
+  char **pzErrOut
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SQLITE_CYPHER_H */
