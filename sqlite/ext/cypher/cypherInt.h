@@ -43,3 +43,69 @@ struct CypherStr {
   int nAlloc;
   int oom;
 };
+
+void cypherStrInit(CypherStr*);
+void cypherStrAppend(CypherStr*, const char *z, int n);
+void cypherStrAppendf(CypherStr*, const char *zFormat, ...);
+void cypherStrAppendQuoted(CypherStr*, const char *z, int n);
+char *cypherStrTake(CypherStr*);
+void cypherStrFree(CypherStr*);
+
+/*
+** AST node kinds (clauses).
+*/
+#define CYPH_CLAUSE_MATCH         1
+#define CYPH_CLAUSE_OPTIONAL_MATCH 2
+#define CYPH_CLAUSE_WHERE         3   /* sub-clause of MATCH */
+#define CYPH_CLAUSE_WITH          4
+#define CYPH_CLAUSE_UNWIND        5
+#define CYPH_CLAUSE_RETURN        6
+#define CYPH_CLAUSE_CREATE        7
+#define CYPH_CLAUSE_MERGE         8
+#define CYPH_CLAUSE_SET           9
+#define CYPH_CLAUSE_DELETE        10
+#define CYPH_CLAUSE_DETACH_DELETE 11
+
+/*
+** Expression kinds.
+*/
+#define CYPH_EXPR_NULL       1
+#define CYPH_EXPR_TRUE       2
+#define CYPH_EXPR_FALSE      3
+#define CYPH_EXPR_INT        4
+#define CYPH_EXPR_FLOAT      5
+#define CYPH_EXPR_STRING     6
+#define CYPH_EXPR_PARAM      7   /* $name */
+#define CYPH_EXPR_VAR        8   /* bare identifier */
+#define CYPH_EXPR_PROP       9   /* expr.name */
+#define CYPH_EXPR_LABEL_TEST 10  /* expr:Label */
+#define CYPH_EXPR_LIST       11
+#define CYPH_EXPR_MAP        12
+#define CYPH_EXPR_FUNC       13  /* name(args) */
+#define CYPH_EXPR_BINOP      14
+#define CYPH_EXPR_UNARYOP    15
+#define CYPH_EXPR_IN         16
+#define CYPH_EXPR_IS_NULL    17
+#define CYPH_EXPR_IS_NOT_NULL 18
+#define CYPH_EXPR_AND        19
+#define CYPH_EXPR_OR         20
+#define CYPH_EXPR_NOT        21
+#define CYPH_EXPR_STAR       22  /* RETURN count(*) */
+
+struct CypherExpr {
+  int eOp;
+  int iOp;            /* sub-operator for BINOP/UNARYOP: '=','<','>','+'... */
+  char *zStr;         /* string literal, identifier, function name, prop key, param name */
+  long long iVal;     /* integer literal */
+  double rVal;        /* float literal */
+  CypherExpr *pLeft;
+  CypherExpr *pRight;
+  CypherExprList *pList;  /* function args, list elements, map values */
+  char **azKeys;          /* for MAP: keys aligned with pList entries */
+};
+
+struct CypherExprList {
+  int nExpr;
+  int nAlloc;
+  CypherExpr **apExpr;
+};
