@@ -32,3 +32,14 @@ struct CypherToken {
   int iLine;
   int iCol;
 };
+
+/*
+** Growable string buffer used by both the translator output and error
+** messages.
+*/
+struct CypherStr {
+  char *z;
+  int n;
+  int nAlloc;
+  int oom;
+};
