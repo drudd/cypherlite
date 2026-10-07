@@ -109,3 +109,13 @@ struct CypherExprList {
   int nAlloc;
   CypherExpr **apExpr;
 };
+
+/*
+** Node pattern: (var :Label1 :Label2 {props})
+*/
+struct CypherNodePat {
+  char *zVar;          /* may be NULL for anonymous */
+  int nLabel;
+  char **azLabels;
+  CypherExpr *pProps;  /* MAP expression, or NULL */
+};
