@@ -119,3 +119,18 @@ struct CypherNodePat {
   char **azLabels;
   CypherExpr *pProps;  /* MAP expression, or NULL */
 };
+
+/*
+** Relationship pattern: -[var :T1 |T2 *min..max {props}]->
+** Direction: 0 = undirected, 1 = left->right, -1 = right->left
+*/
+struct CypherRelPat {
+  char *zVar;
+  int nType;
+  char **azTypes;
+  int eDir;
+  int iMin;
+  int iMax;           /* -1 for unbounded */
+  int bVarLen;        /* 1 if * was given */
+  CypherExpr *pProps;
+};
