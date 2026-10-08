@@ -134,3 +134,22 @@ struct CypherRelPat {
   int bVarLen;        /* 1 if * was given */
   CypherExpr *pProps;
 };
+
+/*
+** Pattern: alternating nodes and relationships.
+** apNode has nNode entries; apRel has nNode-1 entries (each connects
+** apNode[i] to apNode[i+1]).
+*/
+struct CypherPattern {
+  int nNode;
+  CypherNodePat **apNode;
+  CypherRelPat **apRel;
+};
+
+/*
+** RETURN / WITH projection item.
+*/
+struct CypherProj {
+  CypherExpr *pExpr;
+  char *zAlias;       /* may be NULL */
+};
