@@ -166,3 +166,15 @@ struct CypherProjList {
   CypherExpr *pLimit;
   CypherExpr *pWhere; /* WITH-only post-filter */
 };
+
+/*
+** SET item: kind = 0 (n.prop = expr), 1 (n = map / replace),
+** 2 (n :Label add), 3 (n += map / merge).
+*/
+struct CypherSetItem {
+  int eKind;
+  char *zVar;
+  char *zProp;        /* kind 0 */
+  char *zLabel;       /* kind 2 */
+  CypherExpr *pValue; /* kind 0/1/3 */
+};
