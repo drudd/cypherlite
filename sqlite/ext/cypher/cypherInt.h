@@ -153,3 +153,16 @@ struct CypherProj {
   CypherExpr *pExpr;
   char *zAlias;       /* may be NULL */
 };
+
+struct CypherProjList {
+  int nItem;
+  int nAlloc;
+  CypherProj **apItem;
+  int bDistinct;
+  /* Trailing modifiers */
+  CypherExprList *pOrderBy;
+  int *aOrderDir;     /* 1 = ASC, -1 = DESC */
+  CypherExpr *pSkip;
+  CypherExpr *pLimit;
+  CypherExpr *pWhere; /* WITH-only post-filter */
+};
