@@ -178,3 +178,36 @@ struct CypherSetItem {
   char *zLabel;       /* kind 2 */
   CypherExpr *pValue; /* kind 0/1/3 */
 };
+
+/*
+** Generic clause node.
+*/
+struct CypherClause {
+  int eClause;
+  /* MATCH / OPTIONAL MATCH */
+  int nPattern;
+  CypherPattern **apPattern;
+  CypherExpr *pWhere;
+  /* RETURN / WITH */
+  CypherProjList *pProj;
+  /* UNWIND */
+  CypherExpr *pUnwindExpr;
+  char *zUnwindAlias;
+  /* CREATE / MERGE */
+  /* (reuses apPattern + nPattern) */
+  /* SET */
+  int nSet;
+  CypherSetItem **apSet;
+  /* DELETE / DETACH DELETE */
+  CypherExprList *pDelTargets;
+  /* link */
+  CypherClause *pNext;
+};
+
+/*
+** Whole query AST root.
+*/
+struct CypherAst {
+  CypherClause *pFirst;
+  CypherClause *pLast;
+};
