@@ -211,3 +211,23 @@ struct CypherAst {
   CypherClause *pFirst;
   CypherClause *pLast;
 };
+
+/*
+** Arena-allocated parse context. All allocations made during parsing
+** are chained on pArena and freed in one shot by cypherParseFree().
+*/
+typedef struct CypherArena CypherArena;
+struct CypherParse {
+  sqlite3 *db;
+  const char *zSrc;
+  const char *zCursor;
+  int iLine;
+  int iCol;
+  CypherAst *pAst;
+  char *zErrMsg;
+  int rc;
+  int nErr;
+  CypherArena *pArena;
+  CypherToken sNext;       /* one-token lookahead from the lexer */
+  int bHaveNext;
+};
