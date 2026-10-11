@@ -231,3 +231,112 @@ struct CypherParse {
   CypherToken sNext;       /* one-token lookahead from the lexer */
   int bHaveNext;
 };
+
+void *cypherAlloc(CypherParse*, size_t);
+char *cypherStrDup(CypherParse*, const char *z, int n);
+void cypherParseInit(CypherParse*, sqlite3 *db, const char *zSrc);
+void cypherParseFree(CypherParse*);
+void cypherParseError(CypherParse*, const char *zFmt, ...);
+
+/*
+** Lexer.
+*/
+#define CYPH_TK_EOF        0
+#define CYPH_TK_ID         1
+#define CYPH_TK_INT        2
+#define CYPH_TK_FLOAT      3
+#define CYPH_TK_STRING     4
+#define CYPH_TK_PARAM      5
+#define CYPH_TK_LP         6   /* ( */
+#define CYPH_TK_RP         7
+#define CYPH_TK_LB         8   /* [ */
+#define CYPH_TK_RB         9
+#define CYPH_TK_LC         10  /* { */
+#define CYPH_TK_RC         11
+#define CYPH_TK_COMMA      12
+#define CYPH_TK_COLON      13
+#define CYPH_TK_SEMI       14
+#define CYPH_TK_DOT        15
+#define CYPH_TK_DOTDOT     16
+#define CYPH_TK_PIPE       17
+#define CYPH_TK_DASH       18  /* - */
+#define CYPH_TK_ARROW_R    19  /* -> */
+#define CYPH_TK_ARROW_L    20  /* <- */
+#define CYPH_TK_STAR       21
+#define CYPH_TK_PLUS       22
+#define CYPH_TK_SLASH      23
+#define CYPH_TK_PERCENT    24
+#define CYPH_TK_EQ         25
+#define CYPH_TK_NE         26
+#define CYPH_TK_LT         27
+#define CYPH_TK_LE         28
+#define CYPH_TK_GT         29
+#define CYPH_TK_GE         30
+#define CYPH_TK_PLUSEQ     31  /* += */
+
+/* keywords -- shared range; the lexer maps a known identifier to one of these */
+#define CYPH_KW_MATCH      100
+#define CYPH_KW_OPTIONAL   101
+#define CYPH_KW_WHERE      102
+#define CYPH_KW_WITH       103
+#define CYPH_KW_RETURN     104
+#define CYPH_KW_CREATE     105
+#define CYPH_KW_MERGE      106
+#define CYPH_KW_SET        107
+#define CYPH_KW_DELETE     108
+#define CYPH_KW_DETACH     109
+#define CYPH_KW_UNWIND     110
+#define CYPH_KW_ORDER      111
+#define CYPH_KW_BY         112
+#define CYPH_KW_SKIP       113
+#define CYPH_KW_LIMIT      114
+#define CYPH_KW_DISTINCT   115
+#define CYPH_KW_AS         116
+#define CYPH_KW_AND        117
+#define CYPH_KW_OR         118
+#define CYPH_KW_NOT        119
+#define CYPH_KW_IN         120
+#define CYPH_KW_IS         121
+#define CYPH_KW_NULL       122
+#define CYPH_KW_TRUE       123
+#define CYPH_KW_FALSE      124
+#define CYPH_KW_ASC        125
+#define CYPH_KW_DESC       126
+
+int cypherLexerNext(CypherParse *p, CypherToken *pOut, int *peTok);
+int cypherLexerPeek(CypherParse *p, CypherToken *pOut, int *peTok);
+int cypherKeywordCode(const char *z, int n);
+int cypherIsCypherKeyword(const char *z, int n);
+
+/*
+** Parser entry: build the AST from the tokens. Returns SQLITE_OK on
+** success; on error sets p->zErrMsg and returns a non-zero code.
+*/
+int cypherParse(CypherParse *p);
+
+/*
+** Translator: walk the AST and produce SQL. Bootstraps the graph
+** schema on the connection the first time it is invoked.
+*/
+int cypherTranslate(CypherParse *p, CypherStr *pOut);
+int cypherEnsureSchema(sqlite3 *db);
+
+/*
+** Per-connection state. Tracks whether the schema has already been
+** bootstrapped on this connection so we do not re-check on every query.
+*/
+typedef struct CypherConn CypherConn;
+struct CypherConn {
+  int bSchemaReady;
+};
+
+CypherConn *cypherConnGet(sqlite3 *db);
+
+/*
+** Identifier validator. Cypher allows letters, digits, and underscores
+** in identifiers but we additionally enforce that translated SQL is
+** injection-safe by rejecting backticks, quotes, and semicolons.
+*/
+int cypherIdentSafe(const char *z, int n);
+
+#endif /* SQLITE_CYPHER_INT_H */
