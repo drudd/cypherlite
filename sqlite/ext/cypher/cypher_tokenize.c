@@ -27,3 +27,29 @@ static void advance(CypherParse *p, int n){
   }
   p->zCursor += n;
 }
+
+static void skipTrivia(CypherParse *p){
+  for(;;){
+    while( p->zCursor[0]==' ' || p->zCursor[0]=='\t'
+        || p->zCursor[0]=='\r' || p->zCursor[0]=='\n' ){
+      advance(p, 1);
+    }
+    if( p->zCursor[0]=='-' && p->zCursor[1]=='-' ){
+      while( p->zCursor[0] && p->zCursor[0]!='\n' ) advance(p, 1);
+      continue;
+    }
+    if( p->zCursor[0]=='/' && p->zCursor[1]=='/' ){
+      while( p->zCursor[0] && p->zCursor[0]!='\n' ) advance(p, 1);
+      continue;
+    }
+    if( p->zCursor[0]=='/' && p->zCursor[1]=='*' ){
+      advance(p, 2);
+      while( p->zCursor[0] && !(p->zCursor[0]=='*' && p->zCursor[1]=='/') ){
+        advance(p, 1);
+      }
+      if( p->zCursor[0] ) advance(p, 2);
+      continue;
+    }
+    break;
+  }
+}
