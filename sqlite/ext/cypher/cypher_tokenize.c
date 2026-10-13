@@ -53,3 +53,27 @@ static void skipTrivia(CypherParse *p){
     break;
   }
 }
+
+static int lexString(CypherParse *p, CypherToken *pOut, char quote){
+  const char *zStart = p->zCursor;
+  int iLine = p->iLine;
+  int iCol = p->iCol;
+  advance(p, 1); /* opening quote */
+  while( p->zCursor[0] && p->zCursor[0]!=quote ){
+    if( p->zCursor[0]=='\\' && p->zCursor[1] ){
+      advance(p, 2);
+    } else {
+      advance(p, 1);
+    }
+  }
+  if( p->zCursor[0]!=quote ){
+    cypherParseError(p, "unterminated string at line %d col %d", iLine, iCol);
+    return -1;
+  }
+  advance(p, 1); /* closing quote */
+  pOut->z = zStart;
+  pOut->n = (int)(p->zCursor - zStart);
+  pOut->iLine = iLine;
+  pOut->iCol = iCol;
+  return CYPH_TK_STRING;
+}
