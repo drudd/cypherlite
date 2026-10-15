@@ -77,3 +77,27 @@ static int lexString(CypherParse *p, CypherToken *pOut, char quote){
   pOut->iCol = iCol;
   return CYPH_TK_STRING;
 }
+
+static int lexNumber(CypherParse *p, CypherToken *pOut){
+  const char *zStart = p->zCursor;
+  int iLine = p->iLine;
+  int iCol = p->iCol;
+  int isFloat = 0;
+  while( isdigit((unsigned char)p->zCursor[0]) ) advance(p, 1);
+  if( p->zCursor[0]=='.' && isdigit((unsigned char)p->zCursor[1]) ){
+    isFloat = 1;
+    advance(p, 1);
+    while( isdigit((unsigned char)p->zCursor[0]) ) advance(p, 1);
+  }
+  if( p->zCursor[0]=='e' || p->zCursor[0]=='E' ){
+    isFloat = 1;
+    advance(p, 1);
+    if( p->zCursor[0]=='+' || p->zCursor[0]=='-' ) advance(p, 1);
+    while( isdigit((unsigned char)p->zCursor[0]) ) advance(p, 1);
+  }
+  pOut->z = zStart;
+  pOut->n = (int)(p->zCursor - zStart);
+  pOut->iLine = iLine;
+  pOut->iCol = iCol;
+  return isFloat ? CYPH_TK_FLOAT : CYPH_TK_INT;
+}
