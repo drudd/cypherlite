@@ -136,3 +136,84 @@ static int lexParam(CypherParse *p, CypherToken *pOut){
   pOut->iCol = iCol;
   return CYPH_TK_PARAM;
 }
+
+static int lexOne(CypherParse *p, CypherToken *pOut){
+  skipTrivia(p);
+  if( p->zCursor[0]==0 ){
+    pOut->z = p->zCursor;
+    pOut->n = 0;
+    pOut->iLine = p->iLine;
+    pOut->iCol = p->iCol;
+    return CYPH_TK_EOF;
+  }
+  unsigned char c = (unsigned char)p->zCursor[0];
+  unsigned char c2 = (unsigned char)p->zCursor[1];
+
+  /* Identifiers / keywords */
+  if( isalpha(c) || c=='_' ){
+    return lexIdent(p, pOut);
+  }
+
+  /* Numbers */
+  if( isdigit(c) ){
+    return lexNumber(p, pOut);
+  }
+
+  /* Strings */
+  if( c=='\'' || c=='"' ){
+    return lexString(p, pOut, (char)c);
+  }
+
+  /* Parameters */
+  if( c=='$' ){
+    return lexParam(p, pOut);
+  }
+
+  /* Punctuation and multi-char operators. */
+  pOut->z = p->zCursor;
+  pOut->iLine = p->iLine;
+  pOut->iCol = p->iCol;
+
+  switch( c ){
+    case '(':  pOut->n=1; advance(p,1); return CYPH_TK_LP;
+    case ')':  pOut->n=1; advance(p,1); return CYPH_TK_RP;
+    case '[':  pOut->n=1; advance(p,1); return CYPH_TK_LB;
+    case ']':  pOut->n=1; advance(p,1); return CYPH_TK_RB;
+    case '{':  pOut->n=1; advance(p,1); return CYPH_TK_LC;
+    case '}':  pOut->n=1; advance(p,1); return CYPH_TK_RC;
+    case ',':  pOut->n=1; advance(p,1); return CYPH_TK_COMMA;
+    case ':':  pOut->n=1; advance(p,1); return CYPH_TK_COLON;
+    case ';':  pOut->n=1; advance(p,1); return CYPH_TK_SEMI;
+    case '|':  pOut->n=1; advance(p,1); return CYPH_TK_PIPE;
+    case '*':  pOut->n=1; advance(p,1); return CYPH_TK_STAR;
+    case '/':  pOut->n=1; advance(p,1); return CYPH_TK_SLASH;
+    case '%':  pOut->n=1; advance(p,1); return CYPH_TK_PERCENT;
+    case '=':  pOut->n=1; advance(p,1); return CYPH_TK_EQ;
+    case '.':
+      if( c2=='.' ){ pOut->n=2; advance(p,2); return CYPH_TK_DOTDOT; }
+      pOut->n=1; advance(p,1); return CYPH_TK_DOT;
+    case '-':
+      if( c2=='>' ){ pOut->n=2; advance(p,2); return CYPH_TK_ARROW_R; }
+      pOut->n=1; advance(p,1); return CYPH_TK_DASH;
+    case '<':
+      if( c2=='-' ){ pOut->n=2; advance(p,2); return CYPH_TK_ARROW_L; }
+      if( c2=='=' ){ pOut->n=2; advance(p,2); return CYPH_TK_LE; }
+      if( c2=='>' ){ pOut->n=2; advance(p,2); return CYPH_TK_NE; }
+      pOut->n=1; advance(p,1); return CYPH_TK_LT;
+    case '>':
+      if( c2=='=' ){ pOut->n=2; advance(p,2); return CYPH_TK_GE; }
+      pOut->n=1; advance(p,1); return CYPH_TK_GT;
+    case '!':
+      if( c2=='=' ){ pOut->n=2; advance(p,2); return CYPH_TK_NE; }
+      break;
+    case '+':
+      if( c2=='=' ){ pOut->n=2; advance(p,2); return CYPH_TK_PLUSEQ; }
+      pOut->n=1; advance(p,1); return CYPH_TK_PLUS;
+  }
+
+  cypherParseError(p, "unexpected character '%c' at line %d col %d",
+                   c, p->iLine, p->iCol);
+  pOut->n = 1;
+  advance(p, 1);
+  return -1;
+}
