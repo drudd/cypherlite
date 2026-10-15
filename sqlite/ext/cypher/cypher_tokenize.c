@@ -101,3 +101,19 @@ static int lexNumber(CypherParse *p, CypherToken *pOut){
   pOut->iCol = iCol;
   return isFloat ? CYPH_TK_FLOAT : CYPH_TK_INT;
 }
+
+static int lexIdent(CypherParse *p, CypherToken *pOut){
+  const char *zStart = p->zCursor;
+  int iLine = p->iLine;
+  int iCol = p->iCol;
+  advance(p, 1);
+  while( isalnum((unsigned char)p->zCursor[0]) || p->zCursor[0]=='_' ){
+    advance(p, 1);
+  }
+  pOut->z = zStart;
+  pOut->n = (int)(p->zCursor - zStart);
+  pOut->iLine = iLine;
+  pOut->iCol = iCol;
+  int kw = cypherKeywordCode(zStart, pOut->n);
+  return kw ? kw : CYPH_TK_ID;
+}
