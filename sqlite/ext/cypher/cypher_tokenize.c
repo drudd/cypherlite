@@ -228,3 +228,16 @@ int cypherLexerNext(CypherParse *p, CypherToken *pOut, int *peTok){
   *peTok = t;
   return p->rc;
 }
+
+int cypherLexerPeek(CypherParse *p, CypherToken *pOut, int *peTok){
+  /* For simplicity we re-scan from the current cursor and rewind. */
+  const char *zSaved = p->zCursor;
+  int iLineSaved = p->iLine;
+  int iColSaved = p->iCol;
+  int t = lexOne(p, pOut);
+  p->zCursor = zSaved;
+  p->iLine = iLineSaved;
+  p->iCol = iColSaved;
+  *peTok = t;
+  return p->rc;
+}
