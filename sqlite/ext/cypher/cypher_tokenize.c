@@ -217,3 +217,14 @@ static int lexOne(CypherParse *p, CypherToken *pOut){
   advance(p, 1);
   return -1;
 }
+
+int cypherLexerNext(CypherParse *p, CypherToken *pOut, int *peTok){
+  if( p->bHaveNext ){
+    p->bHaveNext = 0;
+    *pOut = p->sNext;
+    /* Re-determine the token code from the saved token text/position. */
+  }
+  int t = lexOne(p, pOut);
+  *peTok = t;
+  return p->rc;
+}
