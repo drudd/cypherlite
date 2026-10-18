@@ -40,3 +40,26 @@ static int accept(CypherParse *p, int code){
   if( r.e == code ){ next(p); return 1; }
   return 0;
 }
+static int expect(CypherParse *p, int code, const char *zWhat){
+  Tok r = next(p);
+  if( r.e != code ){
+    cypherParseError(p,
+      "expected %s at line %d col %d (got '%.*s')",
+      zWhat, r.t.iLine, r.t.iCol, r.t.n, r.t.z);
+    return 0;
+  }
+  return 1;
+}
+
+/* ---- AST allocators ---- */
+
+static CypherExpr *newExpr(CypherParse *p, int eOp){
+  CypherExpr *e = (CypherExpr*)cypherAlloc(p, sizeof(CypherExpr));
+  if( e ) e->eOp = eOp;
+  return e;
+}
+static CypherClause *newClause(CypherParse *p, int eClause){
+  CypherClause *c = (CypherClause*)cypherAlloc(p, sizeof(CypherClause));
+  if( c ) c->eClause = eClause;
+  return c;
+}
