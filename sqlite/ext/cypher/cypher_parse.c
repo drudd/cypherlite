@@ -77,3 +77,16 @@ static void exprListAppend(CypherParse *p, CypherExprList *pList, CypherExpr *pE
 static CypherExprList *newExprList(CypherParse *p){
   return (CypherExprList*)cypherAlloc(p, sizeof(CypherExprList));
 }
+
+/* ---- helpers for label/identifier arrays ---- */
+
+static void appendStr(CypherParse *p, char ***paz, int *pn, const char *z, int len){
+  char **az = *paz;
+  int n = *pn;
+  char **az2 = (char**)cypherAlloc(p, sizeof(char*) * (n+1));
+  if( az2==0 ) return;
+  if( az ) memcpy(az2, az, sizeof(char*) * n);
+  az2[n] = cypherStrDup(p, z, len);
+  *paz = az2;
+  *pn = n+1;
+}
