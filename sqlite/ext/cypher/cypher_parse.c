@@ -63,3 +63,17 @@ static CypherClause *newClause(CypherParse *p, int eClause){
   if( c ) c->eClause = eClause;
   return c;
 }
+static void exprListAppend(CypherParse *p, CypherExprList *pList, CypherExpr *pExpr){
+  if( pList->nExpr+1 > pList->nAlloc ){
+    int n = pList->nAlloc ? pList->nAlloc*2 : 4;
+    CypherExpr **a = (CypherExpr**)cypherAlloc(p, sizeof(CypherExpr*) * n);
+    if( a==0 ) return;
+    if( pList->apExpr ) memcpy(a, pList->apExpr, sizeof(CypherExpr*) * pList->nExpr);
+    pList->apExpr = a;
+    pList->nAlloc = n;
+  }
+  pList->apExpr[pList->nExpr++] = pExpr;
+}
+static CypherExprList *newExprList(CypherParse *p){
+  return (CypherExprList*)cypherAlloc(p, sizeof(CypherExprList));
+}
