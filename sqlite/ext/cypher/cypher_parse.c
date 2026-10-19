@@ -90,3 +90,178 @@ static void appendStr(CypherParse *p, char ***paz, int *pn, const char *z, int l
   *paz = az2;
   *pn = n+1;
 }
+
+/* ---- expression parser (precedence climbing variant) ---- */
+
+static CypherExpr *parseAtom(CypherParse *p){
+  Tok r = peek(p);
+  if( r.e==CYPH_TK_INT ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_INT);
+    if( e ){
+      char buf[32];
+      int n = r.t.n < (int)sizeof(buf)-1 ? r.t.n : (int)sizeof(buf)-1;
+      memcpy(buf, r.t.z, n); buf[n] = 0;
+      e->iVal = strtoll(buf, 0, 10);
+    }
+    return e;
+  }
+  if( r.e==CYPH_TK_FLOAT ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_FLOAT);
+    if( e ){
+      char buf[64];
+      int n = r.t.n < (int)sizeof(buf)-1 ? r.t.n : (int)sizeof(buf)-1;
+      memcpy(buf, r.t.z, n); buf[n] = 0;
+      e->rVal = strtod(buf, 0);
+    }
+    return e;
+  }
+  if( r.e==CYPH_TK_STRING ){
+    next(p);
+    /* Strip surrounding quotes; do not decode escapes (kept literal). */
+    CypherExpr *e = newExpr(p, CYPH_EXPR_STRING);
+    if( e && r.t.n>=2 ){
+      const char *zRaw = r.t.z + 1;
+      int nRaw = r.t.n - 2;
+      /* Process \" \\ \n \t \r common escapes. */
+      char *zOut = (char*)cypherAlloc(p, (size_t)nRaw + 1);
+      int iIn=0, iOut=0;
+      while( iIn < nRaw ){
+        if( zRaw[iIn]=='\\' && iIn+1<nRaw ){
+          char c = zRaw[iIn+1];
+          switch(c){
+            case 'n': zOut[iOut++]='\n'; break;
+            case 't': zOut[iOut++]='\t'; break;
+            case 'r': zOut[iOut++]='\r'; break;
+            case '\\': zOut[iOut++]='\\'; break;
+            case '\'': zOut[iOut++]='\''; break;
+            case '"': zOut[iOut++]='"'; break;
+            default:  zOut[iOut++]=c; break;
+          }
+          iIn += 2;
+        } else {
+          zOut[iOut++] = zRaw[iIn++];
+        }
+      }
+      zOut[iOut] = 0;
+      e->zStr = zOut;
+    }
+    return e;
+  }
+  if( r.e==CYPH_TK_PARAM ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_PARAM);
+    if( e ) e->zStr = cypherStrDup(p, r.t.z+1, r.t.n-1);
+    return e;
+  }
+  if( r.e==CYPH_KW_NULL ){ next(p); return newExpr(p, CYPH_EXPR_NULL); }
+  if( r.e==CYPH_KW_TRUE ){ next(p); return newExpr(p, CYPH_EXPR_TRUE); }
+  if( r.e==CYPH_KW_FALSE ){ next(p); return newExpr(p, CYPH_EXPR_FALSE); }
+
+  if( r.e==CYPH_TK_STAR ){
+    next(p);
+    return newExpr(p, CYPH_EXPR_STAR);
+  }
+
+  if( r.e==CYPH_TK_LP ){
+    next(p);
+    CypherExpr *e = parseExpr(p);
+    expect(p, CYPH_TK_RP, "')'");
+    return e;
+  }
+
+  if( r.e==CYPH_TK_LB ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_LIST);
+    if( e ) e->pList = newExprList(p);
+    if( peek(p).e != CYPH_TK_RB ){
+      for(;;){
+        CypherExpr *el = parseExpr(p);
+        if( el==0 ) break;
+        exprListAppend(p, e->pList, el);
+        if( !accept(p, CYPH_TK_COMMA) ) break;
+      }
+    }
+    expect(p, CYPH_TK_RB, "']'");
+    return e;
+  }
+
+  if( r.e==CYPH_TK_LC ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_MAP);
+    if( e ) e->pList = newExprList(p);
+    int nKeys = 0;
+    char **azKeys = 0;
+    if( peek(p).e != CYPH_TK_RC ){
+      for(;;){
+        Tok k = next(p);
+        if( k.e != CYPH_TK_ID ){
+          cypherParseError(p, "expected property key at line %d col %d", k.t.iLine, k.t.iCol);
+          break;
+        }
+        if( !cypherIdentSafe(k.t.z, k.t.n) ){
+          cypherParseError(p, "invalid property key '%.*s'", k.t.n, k.t.z);
+          break;
+        }
+        expect(p, CYPH_TK_COLON, "':'");
+        CypherExpr *v = parseExpr(p);
+        if( v==0 ) break;
+        appendStr(p, &azKeys, &nKeys, k.t.z, k.t.n);
+        exprListAppend(p, e->pList, v);
+        if( !accept(p, CYPH_TK_COMMA) ) break;
+      }
+    }
+    expect(p, CYPH_TK_RC, "'}'");
+    if( e ) e->azKeys = azKeys;
+    return e;
+  }
+
+  if( r.e==CYPH_TK_ID ){
+    next(p);
+    if( !cypherIdentSafe(r.t.z, r.t.n) ){
+      cypherParseError(p, "invalid identifier '%.*s'", r.t.n, r.t.z);
+      return 0;
+    }
+    /* function call vs bare variable */
+    if( peek(p).e == CYPH_TK_LP ){
+      next(p);
+      CypherExpr *e = newExpr(p, CYPH_EXPR_FUNC);
+      if( e ){
+        e->zStr = cypherStrDup(p, r.t.z, r.t.n);
+        e->pList = newExprList(p);
+      }
+      if( peek(p).e != CYPH_TK_RP ){
+        /* Special case: foo(*) */
+        if( peek(p).e == CYPH_TK_STAR ){
+          next(p);
+          CypherExpr *st = newExpr(p, CYPH_EXPR_STAR);
+          exprListAppend(p, e->pList, st);
+        } else if( peek(p).e == CYPH_KW_DISTINCT ){
+          /* count(DISTINCT x) -- we mark by smuggling DISTINCT into iOp */
+          next(p);
+          e->iOp = 1;
+          CypherExpr *a = parseExpr(p);
+          if( a ) exprListAppend(p, e->pList, a);
+        } else {
+          for(;;){
+            CypherExpr *a = parseExpr(p);
+            if( a==0 ) break;
+            exprListAppend(p, e->pList, a);
+            if( !accept(p, CYPH_TK_COMMA) ) break;
+          }
+        }
+      }
+      expect(p, CYPH_TK_RP, "')'");
+      return e;
+    }
+    CypherExpr *e = newExpr(p, CYPH_EXPR_VAR);
+    if( e ) e->zStr = cypherStrDup(p, r.t.z, r.t.n);
+    return e;
+  }
+
+  cypherParseError(p, "unexpected token '%.*s' at line %d col %d",
+                   r.t.n, r.t.z, r.t.iLine, r.t.iCol);
+  next(p);
+  return 0;
+}
