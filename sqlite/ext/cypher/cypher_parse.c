@@ -309,3 +309,21 @@ static CypherExpr *parsePostfix(CypherParse *p){
   }
   return e;
 }
+
+static CypherExpr *parseUnary(CypherParse *p){
+  Tok r = peek(p);
+  if( r.e == CYPH_TK_DASH ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_UNARYOP);
+    if( e ){
+      e->iOp = '-';
+      e->pLeft = parseUnary(p);
+    }
+    return e;
+  }
+  if( r.e == CYPH_TK_PLUS ){
+    next(p);
+    return parseUnary(p);
+  }
+  return parsePostfix(p);
+}
