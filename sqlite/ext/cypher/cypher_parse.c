@@ -265,3 +265,47 @@ static CypherExpr *parseAtom(CypherParse *p){
   next(p);
   return 0;
 }
+
+static CypherExpr *parsePostfix(CypherParse *p){
+  CypherExpr *e = parseAtom(p);
+  for(;;){
+    Tok r = peek(p);
+    if( r.e == CYPH_TK_DOT ){
+      next(p);
+      Tok k = next(p);
+      if( k.e != CYPH_TK_ID && k.e < 100 ){
+        cypherParseError(p, "expected property name after '.'");
+        return e;
+      }
+      if( !cypherIdentSafe(k.t.z, k.t.n) ){
+        cypherParseError(p, "invalid property name '%.*s'", k.t.n, k.t.z);
+        return e;
+      }
+      CypherExpr *pe = newExpr(p, CYPH_EXPR_PROP);
+      if( pe ){
+        pe->pLeft = e;
+        pe->zStr = cypherStrDup(p, k.t.z, k.t.n);
+      }
+      e = pe;
+    } else if( r.e == CYPH_TK_COLON ){
+      /* label test e:Label -- but careful: COLON also delimits in MERGE.
+      ** In expression context this is unambiguous because label tests
+      ** are only valid on a variable. */
+      next(p);
+      Tok k = next(p);
+      if( k.e != CYPH_TK_ID ){
+        cypherParseError(p, "expected label after ':'");
+        return e;
+      }
+      CypherExpr *le = newExpr(p, CYPH_EXPR_LABEL_TEST);
+      if( le ){
+        le->pLeft = e;
+        le->zStr = cypherStrDup(p, k.t.z, k.t.n);
+      }
+      e = le;
+    } else {
+      break;
+    }
+  }
+  return e;
+}
