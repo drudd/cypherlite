@@ -327,3 +327,20 @@ static CypherExpr *parseUnary(CypherParse *p){
   }
   return parsePostfix(p);
 }
+
+static CypherExpr *parseMul(CypherParse *p){
+  CypherExpr *l = parseUnary(p);
+  for(;;){
+    Tok r = peek(p);
+    int op = 0;
+    if( r.e == CYPH_TK_STAR ) op = '*';
+    else if( r.e == CYPH_TK_SLASH ) op = '/';
+    else if( r.e == CYPH_TK_PERCENT ) op = '%';
+    else break;
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_BINOP);
+    if( e ){ e->iOp = op; e->pLeft = l; e->pRight = parseUnary(p); }
+    l = e;
+  }
+  return l;
+}
