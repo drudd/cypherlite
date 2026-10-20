@@ -344,3 +344,19 @@ static CypherExpr *parseMul(CypherParse *p){
   }
   return l;
 }
+
+static CypherExpr *parseAdd(CypherParse *p){
+  CypherExpr *l = parseMul(p);
+  for(;;){
+    Tok r = peek(p);
+    int op = 0;
+    if( r.e == CYPH_TK_PLUS ) op = '+';
+    else if( r.e == CYPH_TK_DASH ) op = '-';
+    else break;
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_BINOP);
+    if( e ){ e->iOp = op; e->pLeft = l; e->pRight = parseMul(p); }
+    l = e;
+  }
+  return l;
+}
