@@ -360,3 +360,38 @@ static CypherExpr *parseAdd(CypherParse *p){
   }
   return l;
 }
+
+static CypherExpr *parseComparison(CypherParse *p){
+  CypherExpr *l = parseAdd(p);
+  Tok r = peek(p);
+  int op = 0;
+  switch( r.e ){
+    case CYPH_TK_EQ: op = '='; break;
+    case CYPH_TK_NE: op = 1;   break;  /* '<>' / '!=' */
+    case CYPH_TK_LT: op = '<'; break;
+    case CYPH_TK_LE: op = 2;   break;
+    case CYPH_TK_GT: op = '>'; break;
+    case CYPH_TK_GE: op = 3;   break;
+  }
+  if( op ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_BINOP);
+    if( e ){ e->iOp = op; e->pLeft = l; e->pRight = parseAdd(p); }
+    return e;
+  }
+  if( r.e == CYPH_KW_IN ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_IN);
+    if( e ){ e->pLeft = l; e->pRight = parseAdd(p); }
+    return e;
+  }
+  if( r.e == CYPH_KW_IS ){
+    next(p);
+    int notted = accept(p, CYPH_KW_NOT);
+    if( !expect(p, CYPH_KW_NULL, "NULL") ) return l;
+    CypherExpr *e = newExpr(p, notted ? CYPH_EXPR_IS_NOT_NULL : CYPH_EXPR_IS_NULL);
+    if( e ) e->pLeft = l;
+    return e;
+  }
+  return l;
+}
