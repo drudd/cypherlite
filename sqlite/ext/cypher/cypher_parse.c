@@ -395,3 +395,13 @@ static CypherExpr *parseComparison(CypherParse *p){
   }
   return l;
 }
+
+static CypherExpr *parseNot(CypherParse *p){
+  if( peek(p).e == CYPH_KW_NOT ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_NOT);
+    if( e ) e->pLeft = parseNot(p);
+    return e;
+  }
+  return parseComparison(p);
+}
