@@ -405,3 +405,14 @@ static CypherExpr *parseNot(CypherParse *p){
   }
   return parseComparison(p);
 }
+
+static CypherExpr *parseAnd(CypherParse *p){
+  CypherExpr *l = parseNot(p);
+  while( peek(p).e == CYPH_KW_AND ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_AND);
+    if( e ){ e->pLeft = l; e->pRight = parseNot(p); }
+    l = e;
+  }
+  return l;
+}
