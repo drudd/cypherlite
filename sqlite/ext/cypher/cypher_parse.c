@@ -416,3 +416,18 @@ static CypherExpr *parseAnd(CypherParse *p){
   }
   return l;
 }
+
+static CypherExpr *parseOr(CypherParse *p){
+  CypherExpr *l = parseAnd(p);
+  while( peek(p).e == CYPH_KW_OR ){
+    next(p);
+    CypherExpr *e = newExpr(p, CYPH_EXPR_OR);
+    if( e ){ e->pLeft = l; e->pRight = parseAnd(p); }
+    l = e;
+  }
+  return l;
+}
+
+static CypherExpr *parseExpr(CypherParse *p){
+  return parseOr(p);
+}
