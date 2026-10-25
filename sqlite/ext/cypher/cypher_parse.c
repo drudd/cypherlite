@@ -431,3 +431,15 @@ static CypherExpr *parseOr(CypherParse *p){
 static CypherExpr *parseExpr(CypherParse *p){
   return parseOr(p);
 }
+
+static CypherExprList *parseExprList(CypherParse *p){
+  CypherExprList *pList = newExprList(p);
+  if( pList==0 ) return 0;
+  for(;;){
+    CypherExpr *e = parseExpr(p);
+    if( e==0 ) break;
+    exprListAppend(p, pList, e);
+    if( !accept(p, CYPH_TK_COMMA) ) break;
+  }
+  return pList;
+}
