@@ -443,3 +443,37 @@ static CypherExprList *parseExprList(CypherParse *p){
   }
   return pList;
 }
+
+/* ---- pattern parser ---- */
+
+static CypherNodePat *parseNodePattern(CypherParse *p){
+  if( !expect(p, CYPH_TK_LP, "'('") ) return 0;
+  CypherNodePat *n = (CypherNodePat*)cypherAlloc(p, sizeof(CypherNodePat));
+  if( n==0 ) return 0;
+  Tok r = peek(p);
+  if( r.e == CYPH_TK_ID ){
+    next(p);
+    if( !cypherIdentSafe(r.t.z, r.t.n) ){
+      cypherParseError(p, "invalid variable '%.*s'", r.t.n, r.t.z);
+      return 0;
+    }
+    n->zVar = cypherStrDup(p, r.t.z, r.t.n);
+  }
+  while( accept(p, CYPH_TK_COLON) ){
+    Tok l = next(p);
+    if( l.e != CYPH_TK_ID || !cypherIdentSafe(l.t.z, l.t.n) ){
+      cypherParseError(p, "expected label after ':' at line %d col %d", l.t.iLine, l.t.iCol);
+      return n;
+    }
+    appendStr(p, &n->azLabels, &n->nLabel, l.t.z, l.t.n);
+  }
+  if( peek(p).e == CYPH_TK_LC ){
+    n->pProps = parseAtom(p); /* map literal */
+  }
+  expect(p, CYPH_TK_RP, "')'");
+  return n;
+}
+
+static int isRelStart(int e){
+  return e==CYPH_TK_DASH || e==CYPH_TK_ARROW_L;
+}
