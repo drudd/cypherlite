@@ -567,3 +567,34 @@ static CypherRelPat *parseRelPattern(CypherParse *p){
   }
   return rel;
 }
+
+static CypherPattern *parsePattern(CypherParse *p){
+  CypherPattern *pat = (CypherPattern*)cypherAlloc(p, sizeof(CypherPattern));
+  if( pat==0 ) return 0;
+  CypherNodePat *first = parseNodePattern(p);
+  if( first==0 ) return pat;
+  /* Allocate growing arrays. */
+  int nAlloc = 4;
+  pat->apNode = (CypherNodePat**)cypherAlloc(p, sizeof(void*) * nAlloc);
+  pat->apRel  = (CypherRelPat**)cypherAlloc(p, sizeof(void*) * (nAlloc-1));
+  pat->apNode[0] = first;
+  pat->nNode = 1;
+  while( isRelStart(peek(p).e) ){
+    if( pat->nNode+1 > nAlloc ){
+      int newAlloc = nAlloc*2;
+      CypherNodePat **n2 = (CypherNodePat**)cypherAlloc(p, sizeof(void*) * newAlloc);
+      CypherRelPat **r2 = (CypherRelPat**)cypherAlloc(p, sizeof(void*) * (newAlloc-1));
+      memcpy(n2, pat->apNode, sizeof(void*) * pat->nNode);
+      memcpy(r2, pat->apRel,  sizeof(void*) * (pat->nNode-1));
+      pat->apNode = n2; pat->apRel = r2;
+      nAlloc = newAlloc;
+    }
+    CypherRelPat *rel = parseRelPattern(p);
+    CypherNodePat *node = parseNodePattern(p);
+    if( rel==0 || node==0 ) break;
+    pat->apRel[pat->nNode-1] = rel;
+    pat->apNode[pat->nNode] = node;
+    pat->nNode++;
+  }
+  return pat;
+}
