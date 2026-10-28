@@ -477,3 +477,93 @@ static CypherNodePat *parseNodePattern(CypherParse *p){
 static int isRelStart(int e){
   return e==CYPH_TK_DASH || e==CYPH_TK_ARROW_L;
 }
+
+static CypherRelPat *parseRelPattern(CypherParse *p){
+  Tok r = next(p);
+  int leftArrow = 0, rightArrow = 0;
+  if( r.e == CYPH_TK_ARROW_L ){
+    leftArrow = 1;       /* '<-' consumed; expect detail then '-' or '->' */
+  } else if( r.e == CYPH_TK_DASH ){
+    /* '-' consumed; expect detail then '-' or '->' */
+  } else {
+    cypherParseError(p, "expected relationship pattern");
+    return 0;
+  }
+
+  CypherRelPat *rel = (CypherRelPat*)cypherAlloc(p, sizeof(CypherRelPat));
+  if( rel==0 ) return 0;
+  rel->iMax = -1;
+
+  if( peek(p).e == CYPH_TK_LB ){
+    next(p);
+    /* optional variable */
+    if( peek(p).e == CYPH_TK_ID ){
+      Tok v = next(p);
+      if( !cypherIdentSafe(v.t.z, v.t.n) ){
+        cypherParseError(p, "invalid relationship variable '%.*s'", v.t.n, v.t.z);
+      } else {
+        rel->zVar = cypherStrDup(p, v.t.z, v.t.n);
+      }
+    }
+    /* optional types: :T1 | :T2 ... or :T1 | T2 */
+    if( accept(p, CYPH_TK_COLON) ){
+      for(;;){
+        Tok tt = next(p);
+        if( tt.e != CYPH_TK_ID || !cypherIdentSafe(tt.t.z, tt.t.n) ){
+          cypherParseError(p, "expected relationship type after ':'");
+          break;
+        }
+        appendStr(p, &rel->azTypes, &rel->nType, tt.t.z, tt.t.n);
+        if( !accept(p, CYPH_TK_PIPE) ) break;
+        accept(p, CYPH_TK_COLON);
+      }
+    }
+    /* optional variable length *min..max */
+    if( accept(p, CYPH_TK_STAR) ){
+      rel->bVarLen = 1;
+      rel->iMin = 1;
+      rel->iMax = -1;
+      Tok t1 = peek(p);
+      if( t1.e == CYPH_TK_INT ){
+        next(p);
+        char buf[32]; int n = t1.t.n<31?t1.t.n:31;
+        memcpy(buf,t1.t.z,n); buf[n]=0;
+        rel->iMin = atoi(buf);
+        rel->iMax = rel->iMin;
+      }
+      if( accept(p, CYPH_TK_DOTDOT) ){
+        rel->iMax = -1;
+        Tok t2 = peek(p);
+        if( t2.e == CYPH_TK_INT ){
+          next(p);
+          char buf[32]; int n = t2.t.n<31?t2.t.n:31;
+          memcpy(buf,t2.t.z,n); buf[n]=0;
+          rel->iMax = atoi(buf);
+        }
+        if( t1.e != CYPH_TK_INT ) rel->iMin = 1;
+      }
+    }
+    /* optional property map */
+    if( peek(p).e == CYPH_TK_LC ){
+      rel->pProps = parseAtom(p);
+    }
+    expect(p, CYPH_TK_RB, "']'");
+  }
+
+  /* closing side: '-' or '->' */
+  Tok t = next(p);
+  if( t.e == CYPH_TK_DASH ){
+    rel->eDir = leftArrow ? -1 : 0;
+  } else if( t.e == CYPH_TK_ARROW_R ){
+    if( leftArrow ){
+      cypherParseError(p, "relationship cannot have both '<' and '>'");
+      return rel;
+    }
+    rel->eDir = 1;
+    (void)rightArrow;
+  } else {
+    cypherParseError(p, "expected '-' or '->' to close relationship at line %d col %d",
+                     t.t.iLine, t.t.iCol);
+  }
+  return rel;
+}
