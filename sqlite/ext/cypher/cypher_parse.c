@@ -598,3 +598,72 @@ static CypherPattern *parsePattern(CypherParse *p){
   }
   return pat;
 }
+
+/* ---- projection / order / skip / limit ---- */
+
+static CypherProjList *parseProjList(CypherParse *p, int bAllowWhere){
+  CypherProjList *pj = (CypherProjList*)cypherAlloc(p, sizeof(CypherProjList));
+  if( pj==0 ) return 0;
+  if( accept(p, CYPH_KW_DISTINCT) ) pj->bDistinct = 1;
+  for(;;){
+    CypherExpr *e = parseExpr(p);
+    if( e==0 ) break;
+    CypherProj *item = (CypherProj*)cypherAlloc(p, sizeof(CypherProj));
+    if( item==0 ) break;
+    item->pExpr = e;
+    if( accept(p, CYPH_KW_AS) ){
+      Tok a = next(p);
+      if( a.e != CYPH_TK_ID || !cypherIdentSafe(a.t.z, a.t.n) ){
+        cypherParseError(p, "expected alias after AS");
+        break;
+      }
+      item->zAlias = cypherStrDup(p, a.t.z, a.t.n);
+    }
+    /* grow apItem */
+    if( pj->nItem+1 > pj->nAlloc ){
+      int n = pj->nAlloc ? pj->nAlloc*2 : 4;
+      CypherProj **a = (CypherProj**)cypherAlloc(p, sizeof(void*) * n);
+      if( pj->apItem ) memcpy(a, pj->apItem, sizeof(void*) * pj->nItem);
+      pj->apItem = a;
+      pj->nAlloc = n;
+    }
+    pj->apItem[pj->nItem++] = item;
+    if( !accept(p, CYPH_TK_COMMA) ) break;
+  }
+  /* WITH supports a trailing WHERE; RETURN does not. */
+  if( bAllowWhere && peek(p).e == CYPH_KW_WHERE ){
+    next(p);
+    pj->pWhere = parseExpr(p);
+  }
+  /* ORDER BY ... */
+  if( peek(p).e == CYPH_KW_ORDER ){
+    next(p);
+    if( !expect(p, CYPH_KW_BY, "BY") ) return pj;
+    pj->pOrderBy = newExprList(p);
+    int nDirAlloc = 0;
+    for(;;){
+      CypherExpr *e = parseExpr(p);
+      if( e==0 ) break;
+      exprListAppend(p, pj->pOrderBy, e);
+      int dir = 1;
+      if( accept(p, CYPH_KW_DESC) ) dir = -1;
+      else accept(p, CYPH_KW_ASC);
+      if( pj->pOrderBy->nExpr > nDirAlloc ){
+        int n = nDirAlloc ? nDirAlloc*2 : 4;
+        int *a = (int*)cypherAlloc(p, sizeof(int) * n);
+        if( pj->aOrderDir ) memcpy(a, pj->aOrderDir, sizeof(int) * (pj->pOrderBy->nExpr-1));
+        pj->aOrderDir = a;
+        nDirAlloc = n;
+      }
+      pj->aOrderDir[pj->pOrderBy->nExpr-1] = dir;
+      if( !accept(p, CYPH_TK_COMMA) ) break;
+    }
+  }
+  if( accept(p, CYPH_KW_SKIP) ){
+    pj->pSkip = parseExpr(p);
+  }
+  if( accept(p, CYPH_KW_LIMIT) ){
+    pj->pLimit = parseExpr(p);
+  }
+  return pj;
+}
