@@ -667,3 +667,23 @@ static CypherProjList *parseProjList(CypherParse *p, int bAllowWhere){
   }
   return pj;
 }
+
+/* ---- clauses ---- */
+
+static void appendPatternList(CypherParse *p, CypherClause *c){
+  int nAlloc = 4;
+  c->apPattern = (CypherPattern**)cypherAlloc(p, sizeof(void*) * nAlloc);
+  c->nPattern = 0;
+  for(;;){
+    if( c->nPattern+1 > nAlloc ){
+      int newAlloc = nAlloc*2;
+      CypherPattern **a = (CypherPattern**)cypherAlloc(p, sizeof(void*) * newAlloc);
+      memcpy(a, c->apPattern, sizeof(void*) * c->nPattern);
+      c->apPattern = a; nAlloc = newAlloc;
+    }
+    CypherPattern *pat = parsePattern(p);
+    if( pat==0 ) break;
+    c->apPattern[c->nPattern++] = pat;
+    if( !accept(p, CYPH_TK_COMMA) ) break;
+  }
+}
