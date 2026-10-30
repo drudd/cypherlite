@@ -713,3 +713,30 @@ static CypherClause *parseWith(CypherParse *p){
   c->pProj = parseProjList(p, 1);
   return c;
 }
+static CypherClause *parseUnwind(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_UNWIND);
+  if( c==0 ) return 0;
+  c->pUnwindExpr = parseExpr(p);
+  if( !expect(p, CYPH_KW_AS, "AS") ) return c;
+  Tok a = next(p);
+  if( a.e != CYPH_TK_ID || !cypherIdentSafe(a.t.z, a.t.n) ){
+    cypherParseError(p, "expected alias after UNWIND ... AS");
+    return c;
+  }
+  c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
+  return c;
+}
+static CypherClause *parseCreate(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_CREATE);
+  if( c==0 ) return 0;
+  appendPatternList(p, c);
+  return c;
+}
+static CypherClause *parseMerge(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_MERGE);
+  if( c==0 ) return 0;
+  c->apPattern = (CypherPattern**)cypherAlloc(p, sizeof(void*));
+  c->nPattern = 1;
+  c->apPattern[0] = parsePattern(p);
+  return c;
+}
