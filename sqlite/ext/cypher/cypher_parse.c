@@ -687,3 +687,29 @@ static void appendPatternList(CypherParse *p, CypherClause *c){
     if( !accept(p, CYPH_TK_COMMA) ) break;
   }
 }
+
+static CypherClause *parseMatch(CypherParse *p, int bOptional){
+  if( bOptional ){
+    if( !expect(p, CYPH_KW_MATCH, "MATCH") ) return 0;
+  }
+  CypherClause *c = newClause(p, bOptional ? CYPH_CLAUSE_OPTIONAL_MATCH : CYPH_CLAUSE_MATCH);
+  if( c==0 ) return 0;
+  appendPatternList(p, c);
+  if( accept(p, CYPH_KW_WHERE) ){
+    c->pWhere = parseExpr(p);
+  }
+  return c;
+}
+
+static CypherClause *parseReturn(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_RETURN);
+  if( c==0 ) return 0;
+  c->pProj = parseProjList(p, 0);
+  return c;
+}
+static CypherClause *parseWith(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_WITH);
+  if( c==0 ) return 0;
+  c->pProj = parseProjList(p, 1);
+  return c;
+}
