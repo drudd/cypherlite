@@ -740,3 +740,68 @@ static CypherClause *parseMerge(CypherParse *p){
   c->apPattern[0] = parsePattern(p);
   return c;
 }
+static CypherClause *parseSet(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_SET);
+  if( c==0 ) return 0;
+  int nAlloc = 4;
+  c->apSet = (CypherSetItem**)cypherAlloc(p, sizeof(void*) * nAlloc);
+  for(;;){
+    if( c->nSet+1 > nAlloc ){
+      int newAlloc = nAlloc*2;
+      CypherSetItem **a = (CypherSetItem**)cypherAlloc(p, sizeof(void*) * newAlloc);
+      memcpy(a, c->apSet, sizeof(void*) * c->nSet);
+      c->apSet = a; nAlloc = newAlloc;
+    }
+    CypherSetItem *si = (CypherSetItem*)cypherAlloc(p, sizeof(CypherSetItem));
+    if( si==0 ) break;
+    Tok v = next(p);
+    if( v.e != CYPH_TK_ID || !cypherIdentSafe(v.t.z, v.t.n) ){
+      cypherParseError(p, "expected variable in SET");
+      break;
+    }
+    si->zVar = cypherStrDup(p, v.t.z, v.t.n);
+    Tok op = peek(p);
+    if( op.e == CYPH_TK_DOT ){
+      next(p);
+      Tok pr = next(p);
+      if( pr.e != CYPH_TK_ID || !cypherIdentSafe(pr.t.z, pr.t.n) ){
+        cypherParseError(p, "expected property name in SET");
+        break;
+      }
+      si->zProp = cypherStrDup(p, pr.t.z, pr.t.n);
+      if( !expect(p, CYPH_TK_EQ, "'='") ) break;
+      si->eKind = 0;
+      si->pValue = parseExpr(p);
+    } else if( op.e == CYPH_TK_EQ ){
+      next(p);
+      si->eKind = 1;
+      si->pValue = parseExpr(p);
+    } else if( op.e == CYPH_TK_PLUSEQ ){
+      next(p);
+      si->eKind = 3;
+      si->pValue = parseExpr(p);
+    } else if( op.e == CYPH_TK_COLON ){
+      next(p);
+      Tok lab = next(p);
+      if( lab.e != CYPH_TK_ID || !cypherIdentSafe(lab.t.z, lab.t.n) ){
+        cypherParseError(p, "expected label in SET");
+        break;
+      }
+      si->eKind = 2;
+      si->zLabel = cypherStrDup(p, lab.t.z, lab.t.n);
+    } else {
+      cypherParseError(p, "expected '.', '=', '+=', or ':' in SET at line %d col %d",
+                       op.t.iLine, op.t.iCol);
+      break;
+    }
+    c->apSet[c->nSet++] = si;
+    if( !accept(p, CYPH_TK_COMMA) ) break;
+  }
+  return c;
+}
+static CypherClause *parseDelete(CypherParse *p, int bDetach){
+  CypherClause *c = newClause(p, bDetach ? CYPH_CLAUSE_DETACH_DELETE : CYPH_CLAUSE_DELETE);
+  if( c==0 ) return 0;
+  c->pDelTargets = parseExprList(p);
+  return c;
+}
