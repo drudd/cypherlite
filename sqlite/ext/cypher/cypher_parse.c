@@ -805,3 +805,25 @@ static CypherClause *parseDelete(CypherParse *p, int bDetach){
   c->pDelTargets = parseExprList(p);
   return c;
 }
+
+static CypherClause *parseClause(CypherParse *p){
+  Tok r = peek(p);
+  switch( r.e ){
+    case CYPH_KW_MATCH:    next(p); return parseMatch(p, 0);
+    case CYPH_KW_OPTIONAL: next(p); return parseMatch(p, 1);
+    case CYPH_KW_WITH:     next(p); return parseWith(p);
+    case CYPH_KW_UNWIND:   next(p); return parseUnwind(p);
+    case CYPH_KW_RETURN:   next(p); return parseReturn(p);
+    case CYPH_KW_CREATE:   next(p); return parseCreate(p);
+    case CYPH_KW_MERGE:    next(p); return parseMerge(p);
+    case CYPH_KW_SET:      next(p); return parseSet(p);
+    case CYPH_KW_DELETE:   next(p); return parseDelete(p, 0);
+    case CYPH_KW_DETACH:
+      next(p);
+      if( !expect(p, CYPH_KW_DELETE, "DELETE after DETACH") ) return 0;
+      return parseDelete(p, 1);
+  }
+  cypherParseError(p, "expected Cypher clause at line %d col %d (got '%.*s')",
+                   r.t.iLine, r.t.iCol, r.t.n, r.t.z);
+  return 0;
+}
