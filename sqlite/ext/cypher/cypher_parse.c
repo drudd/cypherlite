@@ -827,3 +827,24 @@ static CypherClause *parseClause(CypherParse *p){
                    r.t.iLine, r.t.iCol, r.t.n, r.t.z);
   return 0;
 }
+
+int cypherParse(CypherParse *p){
+  p->pAst = (CypherAst*)cypherAlloc(p, sizeof(CypherAst));
+  if( p->pAst==0 ) return SQLITE_NOMEM;
+
+  for(;;){
+    Tok r = peek(p);
+    if( r.e == CYPH_TK_EOF ) break;
+    if( accept(p, CYPH_TK_SEMI) ) continue;
+    CypherClause *c = parseClause(p);
+    if( c==0 || p->rc!=0 ) break;
+    if( p->pAst->pLast ) p->pAst->pLast->pNext = c;
+    else p->pAst->pFirst = c;
+    p->pAst->pLast = c;
+  }
+  if( p->rc==0 && p->pAst->pFirst==0 ){
+    cypherParseError(p, "empty Cypher statement");
+    return SQLITE_ERROR;
+  }
+  return p->rc ? p->rc : SQLITE_OK;
+}
