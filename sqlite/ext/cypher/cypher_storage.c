@@ -37,3 +37,21 @@ static const char *const kBootstrap[] = {
 
   0
 };
+
+int cypherEnsureSchema(sqlite3 *db){
+  CypherConn *pConn = cypherConnGet(db);
+  if( pConn==0 ) return SQLITE_NOMEM;
+  if( pConn->bSchemaReady ) return SQLITE_OK;
+
+  int i;
+  for(i=0; kBootstrap[i]; i++){
+    char *zErr = 0;
+    int rc = sqlite3_exec(db, kBootstrap[i], 0, 0, &zErr);
+    if( rc!=SQLITE_OK ){
+      sqlite3_free(zErr);
+      return rc;
+    }
+  }
+  pConn->bSchemaReady = 1;
+  return SQLITE_OK;
+}
