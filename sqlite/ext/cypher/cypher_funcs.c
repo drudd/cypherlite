@@ -47,3 +47,32 @@ static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_finalize(pStmt);
   sqlite3_result_int(ctx, found);
 }
+
+static void fnProp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( argc!=2 ){
+    sqlite3_result_error(ctx, "cypher_prop(json, path) takes 2 args", -1);
+    return;
+  }
+  sqlite3 *db = sqlite3_context_db_handle(ctx);
+  sqlite3_stmt *pStmt = 0;
+  if( sqlite3_prepare_v2(db, "SELECT json_extract(?1, ?2)", -1, &pStmt, 0)!=SQLITE_OK ){
+    sqlite3_result_null(ctx);
+    return;
+  }
+  sqlite3_bind_value(pStmt, 1, argv[0]);
+  sqlite3_bind_value(pStmt, 2, argv[1]);
+  if( sqlite3_step(pStmt)==SQLITE_ROW ){
+    sqlite3_result_value(ctx, sqlite3_column_value(pStmt, 0));
+  } else {
+    sqlite3_result_null(ctx);
+  }
+  sqlite3_finalize(pStmt);
+}
+
+static void fnPassthroughText(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( argc!=1 ){
+    sqlite3_result_null(ctx);
+    return;
+  }
+  sqlite3_result_value(ctx, argv[0]);
+}
