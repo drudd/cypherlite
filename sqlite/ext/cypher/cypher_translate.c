@@ -1,0 +1,55 @@
+/*
+** Cypherlite: AST -> SQL translator.
+**
+** The translation strategy is "Apache AGE on SQLite": every Cypher
+** statement compiles to one or more SQL statements that operate on
+** the two backing tables `cypher_nodes(id,labels,properties)` and
+** `cypher_edges(id,src,dst,type,properties)`. SQLite's planner and
+** B-tree do all the heavy lifting; we are just a source-to-source
+** translator.
+**
+** Supported in v1:
+**   - MATCH / OPTIONAL MATCH ... [WHERE ...] RETURN ...
+**   - Patterns: nodes with labels and property filters, fixed-length
+**     and variable-length (*min..max) relationships in any direction
+**   - Expressions: property access, label tests, comparisons, AND/OR/NOT,
+**     IS NULL, IN, arithmetic, function calls, list and map literals
+**   - Aggregates: count/collect/sum/avg/min/max with auto GROUP BY
+**   - CREATE node and edge patterns referencing already-matched vars
+**   - SET prop / replace / +=
+**   - DETACH DELETE / DELETE
+**   - MERGE on a single node pattern
+**   - UNWIND list AS x (single-clause)
+**   - DISTINCT / ORDER BY / SKIP / LIMIT
+**
+** Not yet supported (returns a translator error so the user gets a
+** clear message rather than wrong results):
+**   - Multi-statement chains with intermediate WITH
+**   - Multi-pattern MERGE with ON CREATE / ON MATCH
+**   - REMOVE
+**   - List/pattern comprehensions
+**   - CALL
+*/
+#include "cypherInt.h"
+#include "sqlite3.h"
+#include <string.h>
+#include <ctype.h>
+#include <stdio.h>
+
+/* --------------------------------------------------------------- */
+/* Symbol table                                                     */
+/* --------------------------------------------------------------- */
+
+typedef struct CypherVar CypherVar;
+struct CypherVar {
+  char *zName;       /* Cypher variable name */
+  char *zAlias;      /* SQL alias (n0, r0, etc) */
+  int eKind;         /* 0=node, 1=relationship, 2=path-segment, 3=value */
+};
+
+typedef struct CypherScope CypherScope;
+struct CypherScope {
+  CypherVar **apVar;
+  int nVar;
+  int nAlloc;
+};
