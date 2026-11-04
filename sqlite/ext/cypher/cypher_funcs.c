@@ -1,0 +1,49 @@
+/*
+** Cypherlite: scalar SQL helper functions emitted into translated SQL.
+**
+** Keeping the JSON manipulation behind named functions makes generated
+** SQL easier to read in EXPLAIN output and decouples the translator
+** from the exact JSON1 surface.
+**
+**   cypher_has_label(labels_json, 'Label')  -> 1 if Label is in the array
+**   cypher_prop(properties_json, '$.key')   -> property value (NULL if missing)
+**   cypher_labels(labels_json)              -> the labels array (passthrough)
+**   cypher_type(rel_type)                   -> the relationship type string
+**   cypher_id(id)                           -> identity (passthrough; kept
+**                                              as a separate name so the
+**                                              translator can swap it if
+**                                              storage changes)
+*/
+#include "cypherInt.h"
+#include "sqlite3.h"
+#include <string.h>
+
+static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( argc!=2 ){
+    sqlite3_result_error(ctx, "cypher_has_label(labels, name) takes 2 args", -1);
+    return;
+  }
+  const char *zLabels = (const char*)sqlite3_value_text(argv[0]);
+  const char *zName   = (const char*)sqlite3_value_text(argv[1]);
+  if( zLabels==0 || zName==0 ){
+    sqlite3_result_int(ctx, 0);
+    return;
+  }
+  /* Defer to JSON1 via sqlite3_exec for correctness.
+  ** A simple substring search would misfire on labels that are prefixes
+  ** of each other (e.g. "Person" vs "PersonGroup"). Use a sub-statement. */
+  sqlite3 *db = sqlite3_context_db_handle(ctx);
+  sqlite3_stmt *pStmt = 0;
+  const char *zSql =
+    "SELECT 1 FROM json_each(?1) WHERE value = ?2 LIMIT 1";
+  if( sqlite3_prepare_v2(db, zSql, -1, &pStmt, 0)!=SQLITE_OK ){
+    sqlite3_result_int(ctx, 0);
+    return;
+  }
+  sqlite3_bind_text(pStmt, 1, zLabels, -1, SQLITE_STATIC);
+  sqlite3_bind_text(pStmt, 2, zName, -1, SQLITE_STATIC);
+  int found = 0;
+  if( sqlite3_step(pStmt)==SQLITE_ROW ) found = 1;
+  sqlite3_finalize(pStmt);
+  sqlite3_result_int(ctx, found);
+}
