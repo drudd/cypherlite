@@ -53,3 +53,24 @@ struct CypherScope {
   int nVar;
   int nAlloc;
 };
+
+typedef struct Translator Translator;
+struct Translator {
+  CypherParse *p;
+  CypherStr *pOut;
+  CypherScope scope;
+  int iNode;         /* counter for n0,n1,... aliases */
+  int iRel;          /* counter for r0,r1,... aliases */
+  int iWalk;         /* counter for variable-length CTE names */
+  int hasAgg;        /* set during projection emit */
+  int bInOptional;   /* compiling an OPTIONAL MATCH */
+};
+
+static CypherVar *scopeFind(CypherScope *s, const char *zName){
+  if( zName==0 ) return 0;
+  int i;
+  for(i=0; i<s->nVar; i++){
+    if( strcmp(s->apVar[i]->zName, zName)==0 ) return s->apVar[i];
+  }
+  return 0;
+}
