@@ -74,3 +74,22 @@ static CypherVar *scopeFind(CypherScope *s, const char *zName){
   }
   return 0;
 }
+
+static CypherVar *scopeAdd(Translator *t, const char *zName, const char *zAlias, int eKind){
+  CypherScope *s = &t->scope;
+  if( s->nVar+1 > s->nAlloc ){
+    int n = s->nAlloc ? s->nAlloc*2 : 8;
+    CypherVar **a = (CypherVar**)cypherAlloc(t->p, sizeof(void*) * n);
+    if( a==0 ) return 0;
+    if( s->apVar ) memcpy(a, s->apVar, sizeof(void*) * s->nVar);
+    s->apVar = a;
+    s->nAlloc = n;
+  }
+  CypherVar *v = (CypherVar*)cypherAlloc(t->p, sizeof(CypherVar));
+  if( v==0 ) return 0;
+  v->zName = cypherStrDup(t->p, zName, -1);
+  v->zAlias = cypherStrDup(t->p, zAlias, -1);
+  v->eKind = eKind;
+  s->apVar[s->nVar++] = v;
+  return v;
+}
