@@ -123,3 +123,24 @@ static void emitVar(Translator *t, const char *zName){
     cypherStrAppendf(t->pOut, "%s", v->zAlias);
   }
 }
+
+static void emitPropAccess(Translator *t, CypherExpr *e){
+  /* e->pLeft must be a CYPH_EXPR_VAR */
+  if( e->pLeft==0 || e->pLeft->eOp != CYPH_EXPR_VAR ){
+    cypherParseError(t->p, "property access requires a variable on the left");
+    cypherStrAppend(t->pOut, "NULL", 4);
+    return;
+  }
+  CypherVar *v = scopeFind(&t->scope, e->pLeft->zStr);
+  if( v==0 ){
+    cypherParseError(t->p, "undefined variable '%s'", e->pLeft->zStr);
+    cypherStrAppend(t->pOut, "NULL", 4);
+    return;
+  }
+  if( v->eKind==0 || v->eKind==1 ){
+    cypherStrAppendf(t->pOut, "cypher_prop(%s.properties,'$.%s')", v->zAlias, e->zStr);
+  } else {
+    /* Path-segment value: extract from JSON */
+    cypherStrAppendf(t->pOut, "json_extract(%s,'$.%s')", v->zAlias, e->zStr);
+  }
+}
