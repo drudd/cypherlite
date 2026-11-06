@@ -93,3 +93,33 @@ static CypherVar *scopeAdd(Translator *t, const char *zName, const char *zAlias,
   s->apVar[s->nVar++] = v;
   return v;
 }
+
+/* --------------------------------------------------------------- */
+/* Expression emission                                              */
+/* --------------------------------------------------------------- */
+
+static void emitExpr(Translator *t, CypherExpr *e);
+
+static void emitVar(Translator *t, const char *zName){
+  CypherVar *v = scopeFind(&t->scope, zName);
+  if( v==0 ){
+    cypherParseError(t->p, "undefined variable '%s'", zName);
+    cypherStrAppend(t->pOut, "NULL", 4);
+    return;
+  }
+  if( v->eKind==0 || v->eKind==1 ){
+    /* Whole node/rel: project as a JSON object including id+labels|type+props */
+    if( v->eKind==0 ){
+      cypherStrAppendf(t->pOut,
+        "json_object('_id',%s.id,'_labels',json(%s.labels),'_props',json(%s.properties))",
+        v->zAlias, v->zAlias, v->zAlias);
+    } else {
+      cypherStrAppendf(t->pOut,
+        "json_object('_id',%s.id,'_type',%s.type,'_src',%s.src,'_dst',%s.dst,'_props',json(%s.properties))",
+        v->zAlias, v->zAlias, v->zAlias, v->zAlias, v->zAlias);
+    }
+  } else {
+    /* Plain value (from UNWIND etc.) — emit the alias directly. */
+    cypherStrAppendf(t->pOut, "%s", v->zAlias);
+  }
+}
