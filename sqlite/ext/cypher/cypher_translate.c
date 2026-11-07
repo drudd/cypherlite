@@ -144,3 +144,18 @@ static void emitPropAccess(Translator *t, CypherExpr *e){
     cypherStrAppendf(t->pOut, "json_extract(%s,'$.%s')", v->zAlias, e->zStr);
   }
 }
+
+static void emitLabelTest(Translator *t, CypherExpr *e){
+  if( e->pLeft==0 || e->pLeft->eOp != CYPH_EXPR_VAR ){
+    cypherParseError(t->p, "label test requires a variable on the left");
+    cypherStrAppend(t->pOut, "0", 1);
+    return;
+  }
+  CypherVar *v = scopeFind(&t->scope, e->pLeft->zStr);
+  if( v==0 ){
+    cypherParseError(t->p, "undefined variable '%s'", e->pLeft->zStr);
+    cypherStrAppend(t->pOut, "0", 1);
+    return;
+  }
+  cypherStrAppendf(t->pOut, "cypher_has_label(%s.labels,'%s')", v->zAlias, e->zStr);
+}
