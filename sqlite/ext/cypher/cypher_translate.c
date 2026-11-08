@@ -176,3 +176,13 @@ static const char *binopText(int op){
   }
   return "?";
 }
+
+static int isAggFunc(const char *zName){
+  if( zName==0 ) return 0;
+  static const char *const agg[] = {"count","collect","sum","avg","min","max",0};
+  int i;
+  for(i=0; agg[i]; i++){
+    if( sqlite3_stricmp(zName, agg[i])==0 ) return 1;
+  }
+  return 0;
+}
