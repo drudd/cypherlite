@@ -159,3 +159,20 @@ static void emitLabelTest(Translator *t, CypherExpr *e){
   }
   cypherStrAppendf(t->pOut, "cypher_has_label(%s.labels,'%s')", v->zAlias, e->zStr);
 }
+
+static const char *binopText(int op){
+  switch(op){
+    case '=': return "=";
+    case 1:   return "<>";
+    case '<': return "<";
+    case 2:   return "<=";
+    case '>': return ">";
+    case 3:   return ">=";
+    case '+': return "+";
+    case '-': return "-";
+    case '*': return "*";
+    case '/': return "/";
+    case '%': return "%";
+  }
+  return "?";
+}
