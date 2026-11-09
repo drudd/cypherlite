@@ -186,3 +186,148 @@ static int isAggFunc(const char *zName){
   }
   return 0;
 }
+
+static void emitExpr(Translator *t, CypherExpr *e){
+  if( e==0 ){ cypherStrAppend(t->pOut, "NULL", 4); return; }
+  switch( e->eOp ){
+    case CYPH_EXPR_NULL:  cypherStrAppend(t->pOut, "NULL", 4); break;
+    case CYPH_EXPR_TRUE:  cypherStrAppend(t->pOut, "1", 1); break;
+    case CYPH_EXPR_FALSE: cypherStrAppend(t->pOut, "0", 1); break;
+    case CYPH_EXPR_INT:   cypherStrAppendf(t->pOut, "%lld", e->iVal); break;
+    case CYPH_EXPR_FLOAT: cypherStrAppendf(t->pOut, "%g", e->rVal); break;
+    case CYPH_EXPR_STRING:
+      cypherStrAppendQuoted(t->pOut, e->zStr, -1);
+      break;
+    case CYPH_EXPR_PARAM:
+      cypherStrAppendf(t->pOut, ":%s", e->zStr);
+      break;
+    case CYPH_EXPR_VAR:
+      emitVar(t, e->zStr);
+      break;
+    case CYPH_EXPR_PROP:
+      emitPropAccess(t, e);
+      break;
+    case CYPH_EXPR_LABEL_TEST:
+      emitLabelTest(t, e);
+      break;
+    case CYPH_EXPR_STAR:
+      cypherStrAppend(t->pOut, "*", 1);
+      break;
+    case CYPH_EXPR_LIST: {
+      cypherStrAppend(t->pOut, "json_array(", 11);
+      int i;
+      for(i=0; e->pList && i<e->pList->nExpr; i++){
+        if( i ) cypherStrAppend(t->pOut, ",", 1);
+        emitExpr(t, e->pList->apExpr[i]);
+      }
+      cypherStrAppend(t->pOut, ")", 1);
+      break;
+    }
+    case CYPH_EXPR_MAP: {
+      cypherStrAppend(t->pOut, "json_object(", 12);
+      int i;
+      for(i=0; e->pList && i<e->pList->nExpr; i++){
+        if( i ) cypherStrAppend(t->pOut, ",", 1);
+        cypherStrAppendQuoted(t->pOut, e->azKeys[i], -1);
+        cypherStrAppend(t->pOut, ",", 1);
+        emitExpr(t, e->pList->apExpr[i]);
+      }
+      cypherStrAppend(t->pOut, ")", 1);
+      break;
+    }
+    case CYPH_EXPR_FUNC: {
+      const char *zFn = e->zStr;
+      /* Cypher built-ins that need translation. */
+      if( sqlite3_stricmp(zFn,"id")==0 && e->pList && e->pList->nExpr==1
+       && e->pList->apExpr[0]->eOp==CYPH_EXPR_VAR ){
+        CypherVar *v = scopeFind(&t->scope, e->pList->apExpr[0]->zStr);
+        if( v && (v->eKind==0 || v->eKind==1) ){
+          cypherStrAppendf(t->pOut, "%s.id", v->zAlias);
+          return;
+        }
+      }
+      if( sqlite3_stricmp(zFn,"labels")==0 && e->pList && e->pList->nExpr==1
+       && e->pList->apExpr[0]->eOp==CYPH_EXPR_VAR ){
+        CypherVar *v = scopeFind(&t->scope, e->pList->apExpr[0]->zStr);
+        if( v && v->eKind==0 ){
+          cypherStrAppendf(t->pOut, "json(%s.labels)", v->zAlias);
+          return;
+        }
+      }
+      if( sqlite3_stricmp(zFn,"type")==0 && e->pList && e->pList->nExpr==1
+       && e->pList->apExpr[0]->eOp==CYPH_EXPR_VAR ){
+        CypherVar *v = scopeFind(&t->scope, e->pList->apExpr[0]->zStr);
+        if( v && v->eKind==1 ){
+          cypherStrAppendf(t->pOut, "%s.type", v->zAlias);
+          return;
+        }
+      }
+      if( sqlite3_stricmp(zFn,"size")==0 && e->pList && e->pList->nExpr==1 ){
+        cypherStrAppend(t->pOut, "json_array_length(", 18);
+        emitExpr(t, e->pList->apExpr[0]);
+        cypherStrAppend(t->pOut, ")", 1);
+        return;
+      }
+      if( sqlite3_stricmp(zFn,"exists")==0 && e->pList && e->pList->nExpr==1 ){
+        cypherStrAppend(t->pOut, "(", 1);
+        emitExpr(t, e->pList->apExpr[0]);
+        cypherStrAppend(t->pOut, " IS NOT NULL)", 13);
+        return;
+      }
+      if( isAggFunc(zFn) ) t->hasAgg = 1;
+      /* Map to SQL function with similar name (count, collect, sum, ...). */
+      if( sqlite3_stricmp(zFn,"collect")==0 ){
+        cypherStrAppend(t->pOut, "json_group_array(", 17);
+      } else {
+        cypherStrAppendf(t->pOut, "%s(", zFn);
+      }
+      if( e->iOp==1 ) cypherStrAppend(t->pOut, "DISTINCT ", 9);
+      int i;
+      for(i=0; e->pList && i<e->pList->nExpr; i++){
+        if( i ) cypherStrAppend(t->pOut, ",", 1);
+        emitExpr(t, e->pList->apExpr[i]);
+      }
+      cypherStrAppend(t->pOut, ")", 1);
+      break;
+    }
+    case CYPH_EXPR_BINOP:
+      cypherStrAppend(t->pOut, "(", 1);
+      emitExpr(t, e->pLeft);
+      cypherStrAppendf(t->pOut, " %s ", binopText(e->iOp));
+      emitExpr(t, e->pRight);
+      cypherStrAppend(t->pOut, ")", 1);
+      break;
+    case CYPH_EXPR_UNARYOP:
+      cypherStrAppend(t->pOut, "(-", 2);
+      emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, ")", 1);
+      break;
+    case CYPH_EXPR_AND:
+      cypherStrAppend(t->pOut, "(", 1); emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, " AND ", 5); emitExpr(t, e->pRight);
+      cypherStrAppend(t->pOut, ")", 1); break;
+    case CYPH_EXPR_OR:
+      cypherStrAppend(t->pOut, "(", 1); emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, " OR ", 4); emitExpr(t, e->pRight);
+      cypherStrAppend(t->pOut, ")", 1); break;
+    case CYPH_EXPR_NOT:
+      cypherStrAppend(t->pOut, "(NOT ", 5); emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, ")", 1); break;
+    case CYPH_EXPR_IS_NULL:
+      cypherStrAppend(t->pOut, "(", 1); emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, " IS NULL)", 9); break;
+    case CYPH_EXPR_IS_NOT_NULL:
+      cypherStrAppend(t->pOut, "(", 1); emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, " IS NOT NULL)", 13); break;
+    case CYPH_EXPR_IN:
+      cypherStrAppend(t->pOut, "(", 1);
+      emitExpr(t, e->pLeft);
+      cypherStrAppend(t->pOut, " IN (SELECT value FROM json_each(", 33);
+      emitExpr(t, e->pRight);
+      cypherStrAppend(t->pOut, ")))", 3);
+      break;
+    default:
+      cypherParseError(t->p, "unsupported expression kind %d", e->eOp);
+      cypherStrAppend(t->pOut, "NULL", 4);
+  }
+}
