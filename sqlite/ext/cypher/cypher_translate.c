@@ -331,3 +331,28 @@ static void emitExpr(Translator *t, CypherExpr *e){
       cypherStrAppend(t->pOut, "NULL", 4);
   }
 }
+
+/* --------------------------------------------------------------- */
+/* Pattern emission for MATCH                                        */
+/* --------------------------------------------------------------- */
+
+static void emitPropMapPredicate(Translator *t, const char *zAlias, CypherExpr *pProps){
+  /* pProps is a CYPH_EXPR_MAP. For each k/v emit:
+  **   AND cypher_prop(<alias>.properties,'$.k') = <v>
+  */
+  if( pProps==0 || pProps->eOp != CYPH_EXPR_MAP ) return;
+  int i;
+  for(i=0; pProps->pList && i<pProps->pList->nExpr; i++){
+    cypherStrAppendf(t->pOut, " AND cypher_prop(%s.properties,'$.%s') = (",
+                     zAlias, pProps->azKeys[i]);
+    emitExpr(t, pProps->pList->apExpr[i]);
+    cypherStrAppend(t->pOut, ")", 1);
+  }
+}
+
+typedef struct PatternEmit PatternEmit;
+struct PatternEmit {
+  CypherStr from;
+  CypherStr where;
+  int nJoins;
+};
