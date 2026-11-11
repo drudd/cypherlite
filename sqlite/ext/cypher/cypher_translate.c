@@ -356,3 +356,41 @@ struct PatternEmit {
   CypherStr where;
   int nJoins;
 };
+
+static void emitNodeFrom(Translator *t, PatternEmit *pe, CypherNodePat *n, int bFirst, int bLeft){
+  char alias[24];
+  CypherVar *v = n->zVar ? scopeFind(&t->scope, n->zVar) : 0;
+  if( v ){
+    /* re-used variable: join on same row */
+    if( bFirst ){
+      cypherStrAppendf(&pe->from, " FROM cypher_nodes %s", v->zAlias);
+    } else if( bLeft ){
+      cypherStrAppendf(&pe->from, " LEFT JOIN cypher_nodes %s_tmp", v->zAlias);
+      /* unreachable for now in v1 since we forbid var reuse in optional */
+    }
+    /* No new alias needed; predicate adds via WHERE for join equality if needed */
+    return;
+  }
+  sqlite3_snprintf(sizeof(alias), alias, "n%d", t->iNode++);
+  v = scopeAdd(t, n->zVar ? n->zVar : alias, alias, 0);
+  if( bFirst ){
+    cypherStrAppendf(&pe->from, " FROM cypher_nodes %s", alias);
+  } else if( bLeft ){
+    cypherStrAppendf(&pe->from, " LEFT JOIN cypher_nodes %s", alias);
+  } else {
+    cypherStrAppendf(&pe->from, " JOIN cypher_nodes %s", alias);
+  }
+
+  /* label predicates and prop-map filters */
+  CypherStr local;
+  cypherStrInit(&local);
+  int i;
+  for(i=0; i<n->nLabel; i++){
+    cypherStrAppendf(&local, " AND cypher_has_label(%s.labels,'%s')", alias, n->azLabels[i]);
+  }
+  /* Property predicates need access to the running translator state;
+  ** emit them inline into pe->where. */
+  cypherStrAppend(&pe->where, local.z ? local.z : "", local.n);
+  cypherStrFree(&local);
+  emitPropMapPredicate(t, alias, n->pProps);
+}
