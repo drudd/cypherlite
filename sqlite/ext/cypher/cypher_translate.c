@@ -394,3 +394,126 @@ static void emitNodeFrom(Translator *t, PatternEmit *pe, CypherNodePat *n, int b
   cypherStrFree(&local);
   emitPropMapPredicate(t, alias, n->pProps);
 }
+
+static void emitRelJoin(
+  Translator *t,
+  PatternEmit *pe,
+  CypherNodePat *prev,
+  CypherRelPat *rel,
+  CypherNodePat *nextN,
+  int bLeft
+){
+  CypherVar *vPrev = scopeFind(&t->scope, prev->zVar ? prev->zVar : "");
+  if( vPrev==0 ){
+    /* Should have been added by emitNodeFrom; find by latest. */
+    vPrev = t->scope.apVar[t->scope.nVar-1];
+  }
+  char relAlias[24];
+  sqlite3_snprintf(sizeof(relAlias), relAlias, "r%d", t->iRel++);
+  if( rel->zVar ){
+    if( scopeFind(&t->scope, rel->zVar) ){
+      cypherParseError(t->p, "relationship variable '%s' reused", rel->zVar);
+      return;
+    }
+    scopeAdd(t, rel->zVar, relAlias, 1);
+  } else {
+    scopeAdd(t, relAlias, relAlias, 1);
+  }
+
+  if( rel->bVarLen ){
+    /* For variable-length relationships, expand into a recursive CTE.
+    ** v1 implementation: only when there is a single rel between two nodes
+    ** and the next node will also be added next. */
+    int iCte = t->iWalk++;
+    char cteName[24];
+    sqlite3_snprintf(sizeof(cteName), cteName, "walk%d", iCte);
+    /* For simplicity in v1 we emit the CTE inline as a derived table. */
+    int dir = rel->eDir;
+    /* Build edge-type filter */
+    CypherStr tflt; cypherStrInit(&tflt);
+    if( rel->nType>0 ){
+      cypherStrAppend(&tflt, "type IN (", 9);
+      int i;
+      for(i=0; i<rel->nType; i++){
+        if(i) cypherStrAppend(&tflt, ",", 1);
+        cypherStrAppendQuoted(&tflt, rel->azTypes[i], -1);
+      }
+      cypherStrAppend(&tflt, ")", 1);
+    } else {
+      cypherStrAppend(&tflt, "1", 1);
+    }
+    const char *zSrc = dir==-1 ? "dst" : "src";
+    const char *zDst = dir==-1 ? "src" : "dst";
+
+    cypherStrAppendf(&pe->from, " JOIN (");
+    cypherStrAppendf(&pe->from,
+      "WITH RECURSIVE %s(src,dst,depth) AS ("
+        "SELECT %s,%s,1 FROM cypher_edges WHERE %s"
+        " UNION ALL "
+        "SELECT %s.src,e.%s,%s.depth+1 FROM %s JOIN cypher_edges e ON e.%s=%s.dst"
+        " WHERE %s.depth<%d AND %s"
+      ") SELECT src,dst,depth FROM %s WHERE depth>=%d) %s ON %s.src=%s.id",
+      cteName, zSrc, zDst, tflt.z,
+      cteName, zDst, cteName, cteName, zSrc, cteName,
+      cteName, rel->iMax<0 ? 100 : rel->iMax, tflt.z,
+      cteName, rel->iMin<1 ? 1 : rel->iMin,
+      relAlias, relAlias, vPrev->zAlias);
+    cypherStrFree(&tflt);
+
+    /* now the next node */
+    emitNodeFrom(t, pe, nextN, 0, bLeft);
+    CypherVar *vNext = t->scope.apVar[t->scope.nVar-1];
+    cypherStrAppendf(&pe->where, " AND %s.id=%s.dst", vNext->zAlias, relAlias);
+    return;
+  }
+
+  if( bLeft ){
+    cypherStrAppendf(&pe->from, " LEFT JOIN cypher_edges %s", relAlias);
+  } else {
+    cypherStrAppendf(&pe->from, " JOIN cypher_edges %s", relAlias);
+  }
+  /* direction handling */
+  if( rel->eDir == 1 ){
+    cypherStrAppendf(&pe->where, " AND %s.src=%s.id", relAlias, vPrev->zAlias);
+  } else if( rel->eDir == -1 ){
+    cypherStrAppendf(&pe->where, " AND %s.dst=%s.id", relAlias, vPrev->zAlias);
+  } else {
+    cypherStrAppendf(&pe->where,
+       " AND (%s.src=%s.id OR %s.dst=%s.id)",
+       relAlias, vPrev->zAlias, relAlias, vPrev->zAlias);
+  }
+  /* type predicate */
+  if( rel->nType>0 ){
+    cypherStrAppendf(&pe->where, " AND %s.type IN (", relAlias);
+    int i;
+    for(i=0; i<rel->nType; i++){
+      if(i) cypherStrAppend(&pe->where, ",", 1);
+      cypherStrAppendQuoted(&pe->where, rel->azTypes[i], -1);
+    }
+    cypherStrAppend(&pe->where, ")", 1);
+  }
+  emitPropMapPredicate(t, relAlias, rel->pProps);
+
+  /* next node */
+  emitNodeFrom(t, pe, nextN, 0, bLeft);
+  CypherVar *vNext = t->scope.apVar[t->scope.nVar-1];
+  if( rel->eDir == 1 ){
+    cypherStrAppendf(&pe->where, " AND %s.dst=%s.id", relAlias, vNext->zAlias);
+  } else if( rel->eDir == -1 ){
+    cypherStrAppendf(&pe->where, " AND %s.src=%s.id", relAlias, vNext->zAlias);
+  } else {
+    cypherStrAppendf(&pe->where,
+       " AND ((%s.src=%s.id AND %s.dst=%s.id) OR (%s.src=%s.id AND %s.dst=%s.id))",
+       relAlias, vPrev->zAlias, relAlias, vNext->zAlias,
+       relAlias, vNext->zAlias, relAlias, vPrev->zAlias);
+  }
+}
+
+static void emitPattern(Translator *t, PatternEmit *pe, CypherPattern *pat, int bFirst, int bLeft){
+  if( pat->nNode==0 ) return;
+  emitNodeFrom(t, pe, pat->apNode[0], bFirst, bLeft);
+  int i;
+  for(i=0; i<pat->nNode-1; i++){
+    emitRelJoin(t, pe, pat->apNode[i], pat->apRel[i], pat->apNode[i+1], bLeft);
+  }
+}
