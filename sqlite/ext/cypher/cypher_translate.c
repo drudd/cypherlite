@@ -517,3 +517,25 @@ static void emitPattern(Translator *t, PatternEmit *pe, CypherPattern *pat, int 
     emitRelJoin(t, pe, pat->apNode[i], pat->apRel[i], pat->apNode[i+1], bLeft);
   }
 }
+
+/* --------------------------------------------------------------- */
+/* Statement-level translation                                       */
+/* --------------------------------------------------------------- */
+
+static void emitProjList(Translator *t, CypherProjList *pj){
+  if( pj->bDistinct ) cypherStrAppend(t->pOut, "DISTINCT ", 9);
+  int i;
+  if( pj->nItem==0 ){
+    cypherStrAppend(t->pOut, "*", 1);
+  } else {
+    for(i=0; i<pj->nItem; i++){
+      if( i ) cypherStrAppend(t->pOut, ", ", 2);
+      emitExpr(t, pj->apItem[i]->pExpr);
+      if( pj->apItem[i]->zAlias ){
+        cypherStrAppendf(t->pOut, " AS \"%s\"", pj->apItem[i]->zAlias);
+      } else if( pj->apItem[i]->pExpr && pj->apItem[i]->pExpr->eOp==CYPH_EXPR_VAR ){
+        cypherStrAppendf(t->pOut, " AS \"%s\"", pj->apItem[i]->pExpr->zStr);
+      }
+    }
+  }
+}
