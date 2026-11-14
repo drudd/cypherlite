@@ -539,3 +539,44 @@ static void emitProjList(Translator *t, CypherProjList *pj){
     }
   }
 }
+
+static void emitProjTail(Translator *t, CypherProjList *pj, int hasAgg){
+  if( hasAgg && pj->nItem>0 ){
+    /* Implicit GROUP BY over non-aggregate projections (Cypher semantics) */
+    int nonAgg = 0;
+    int i;
+    cypherStrAppend(t->pOut, " GROUP BY ", 10);
+    for(i=0; i<pj->nItem; i++){
+      CypherExpr *e = pj->apItem[i]->pExpr;
+      /* skip aggregates */
+      if( e && e->eOp==CYPH_EXPR_FUNC && isAggFunc(e->zStr) ) continue;
+      if( nonAgg ) cypherStrAppend(t->pOut, ", ", 2);
+      emitExpr(t, e);
+      nonAgg++;
+    }
+    if( nonAgg==0 ){
+      /* No non-agg projections: GROUP BY 1 isn't valid; remove the GROUP BY
+      ** by overwriting with a no-op. Easiest: append a dummy true. */
+      cypherStrAppend(t->pOut, "NULL", 4);
+    }
+  }
+  if( pj->pOrderBy && pj->pOrderBy->nExpr>0 ){
+    cypherStrAppend(t->pOut, " ORDER BY ", 10);
+    int i;
+    for(i=0; i<pj->pOrderBy->nExpr; i++){
+      if( i ) cypherStrAppend(t->pOut, ", ", 2);
+      emitExpr(t, pj->pOrderBy->apExpr[i]);
+      if( pj->aOrderDir && pj->aOrderDir[i]<0 ) cypherStrAppend(t->pOut, " DESC", 5);
+    }
+  }
+  if( pj->pLimit ){
+    cypherStrAppend(t->pOut, " LIMIT ", 7);
+    emitExpr(t, pj->pLimit);
+  } else if( pj->pSkip ){
+    cypherStrAppend(t->pOut, " LIMIT -1", 9);
+  }
+  if( pj->pSkip ){
+    cypherStrAppend(t->pOut, " OFFSET ", 8);
+    emitExpr(t, pj->pSkip);
+  }
+}
