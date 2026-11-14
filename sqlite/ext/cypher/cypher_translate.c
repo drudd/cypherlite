@@ -580,3 +580,108 @@ static void emitProjTail(Translator *t, CypherProjList *pj, int hasAgg){
     emitExpr(t, pj->pSkip);
   }
 }
+
+/*
+** Compile a read query: any sequence of MATCH/OPTIONAL MATCH/WHERE
+** followed by RETURN.
+*/
+static int compileRead(Translator *t, CypherClause *pFirst){
+  /* Collect MATCHes and a final RETURN. */
+  PatternEmit pe;
+  cypherStrInit(&pe.from);
+  cypherStrInit(&pe.where);
+  cypherStrAppend(&pe.where, " WHERE 1", 8);
+  pe.nJoins = 0;
+
+  CypherClause *c;
+  CypherProjList *pjReturn = 0;
+  CypherExpr *pExtraWhere = 0;
+  CypherClause *pUnwind = 0;
+
+  int bFirst = 1;
+  for(c = pFirst; c; c = c->pNext){
+    if( c->eClause == CYPH_CLAUSE_MATCH || c->eClause == CYPH_CLAUSE_OPTIONAL_MATCH ){
+      int bLeft = (c->eClause == CYPH_CLAUSE_OPTIONAL_MATCH);
+      int i;
+      for(i=0; i<c->nPattern; i++){
+        if( i>0 && bFirst==0 ){
+          /* second pattern in a comma-separated MATCH: emit as cross join */
+        }
+        CypherStr savedFrom = pe.from;
+        cypherStrInit(&pe.from);
+        emitPattern(t, &pe, c->apPattern[i], bFirst, bLeft);
+        /* prepend saved */
+        CypherStr merged; cypherStrInit(&merged);
+        cypherStrAppend(&merged, savedFrom.z ? savedFrom.z : "", savedFrom.n);
+        cypherStrAppend(&merged, pe.from.z ? pe.from.z : "", pe.from.n);
+        cypherStrFree(&savedFrom);
+        cypherStrFree(&pe.from);
+        pe.from = merged;
+        bFirst = 0;
+      }
+      if( c->pWhere ){
+        cypherStrAppend(&pe.where, " AND (", 6);
+        CypherStr *prevOut = t->pOut;
+        t->pOut = &pe.where;
+        emitExpr(t, c->pWhere);
+        t->pOut = prevOut;
+        cypherStrAppend(&pe.where, ")", 1);
+      }
+    } else if( c->eClause == CYPH_CLAUSE_UNWIND ){
+      pUnwind = c;
+    } else if( c->eClause == CYPH_CLAUSE_RETURN ){
+      pjReturn = c->pProj;
+    } else {
+      cypherParseError(t->p,
+        "unsupported clause sequence in read query (kind %d)", c->eClause);
+      cypherStrFree(&pe.from);
+      cypherStrFree(&pe.where);
+      return SQLITE_ERROR;
+    }
+  }
+
+  if( pjReturn==0 ){
+    cypherParseError(t->p, "read query missing RETURN");
+    cypherStrFree(&pe.from);
+    cypherStrFree(&pe.where);
+    return SQLITE_ERROR;
+  }
+
+  /* Emit: SELECT proj FROM ... WHERE 1 AND ... [+ UNWIND derived] */
+  cypherStrAppend(t->pOut, "SELECT ", 7);
+  t->hasAgg = 0;
+  emitProjList(t, pjReturn);
+
+  if( pe.from.n > 0 ){
+    cypherStrAppend(t->pOut, pe.from.z, pe.from.n);
+  }
+  if( pUnwind ){
+    if( pe.from.n == 0 ){
+      cypherStrAppend(t->pOut, " FROM ", 6);
+    } else {
+      cypherStrAppend(t->pOut, ", ", 2);
+    }
+    cypherStrAppend(t->pOut, "json_each(", 10);
+    CypherStr *prev = t->pOut;
+    /* Emit UNWIND expression via main output */
+    emitExpr(t, pUnwind->pUnwindExpr);
+    (void)prev;
+    cypherStrAppend(t->pOut, ") ", 2);
+    /* alias becomes a value-kind variable */
+    char a[24];
+    sqlite3_snprintf(sizeof(a), a, "u%d", t->iWalk++);
+    cypherStrAppendf(t->pOut, "%s", a);
+    /* Bind UNWIND alias: the json_each `value` column */
+    char aDeref[64];
+    sqlite3_snprintf(sizeof(aDeref), aDeref, "%s.value", a);
+    scopeAdd(t, pUnwind->zUnwindAlias, aDeref, 3);
+  }
+  if( pe.where.n > 0 ){
+    cypherStrAppend(t->pOut, pe.where.z, pe.where.n);
+  }
+  emitProjTail(t, pjReturn, t->hasAgg);
+  cypherStrFree(&pe.from);
+  cypherStrFree(&pe.where);
+  (void)pExtraWhere;
+  return SQLITE_OK;
+}
