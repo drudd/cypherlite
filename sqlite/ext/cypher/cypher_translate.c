@@ -685,3 +685,25 @@ static int compileRead(Translator *t, CypherClause *pFirst){
   (void)pExtraWhere;
   return SQLITE_OK;
 }
+
+/*
+** Emit an INSERT for a node pattern, returning the new node id back
+** through last_insert_rowid(). For a bare CREATE without a MATCH, each
+** node becomes a stand-alone INSERT.
+*/
+static void emitJsonForNode(Translator *t, CypherNodePat *n){
+  /* labels JSON */
+  cypherStrAppend(t->pOut, "json_array(", 11);
+  int i;
+  for(i=0; i<n->nLabel; i++){
+    if( i ) cypherStrAppend(t->pOut, ",", 1);
+    cypherStrAppendQuoted(t->pOut, n->azLabels[i], -1);
+  }
+  cypherStrAppend(t->pOut, ")", 1);
+  cypherStrAppend(t->pOut, ", ", 2);
+  if( n->pProps ){
+    emitExpr(t, n->pProps);
+  } else {
+    cypherStrAppend(t->pOut, "json_object()", 13);
+  }
+}
