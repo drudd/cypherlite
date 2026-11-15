@@ -707,3 +707,80 @@ static void emitJsonForNode(Translator *t, CypherNodePat *n){
     cypherStrAppend(t->pOut, "json_object()", 13);
   }
 }
+
+static int compileStandaloneCreate(Translator *t, CypherClause *c){
+  /* For each pattern: each node becomes an INSERT; each rel becomes an
+  ** INSERT referencing the prior node's last_insert_rowid().
+  **
+  ** v1: only fully-anonymous CREATEs are supported, plus CREATEs that
+  ** follow a MATCH (handled in compileMatchCreate). Throw error here if
+  ** any node references a variable not in scope. */
+  int i, j;
+  CypherStr setup;
+  cypherStrInit(&setup);
+  for(i=0; i<c->nPattern; i++){
+    CypherPattern *pat = c->apPattern[i];
+    /* Track ids by index in this pattern. */
+    char **azIdExpr = (char**)cypherAlloc(t->p, sizeof(char*) * pat->nNode);
+    for(j=0; j<pat->nNode; j++){
+      CypherNodePat *n = pat->apNode[j];
+      CypherVar *v = n->zVar ? scopeFind(&t->scope, n->zVar) : 0;
+      if( v ){
+        /* unresolved: variable scoping isn't passed across statements in v1 */
+        azIdExpr[j] = sqlite3_mprintf("%s.id", v->zAlias);
+        continue;
+      }
+      /* Emit INSERT inline; semicolon-separated. */
+      cypherStrAppend(&setup, "INSERT INTO cypher_nodes(labels, properties) VALUES (", -1);
+      CypherStr *prev = t->pOut;
+      t->pOut = &setup;
+      emitJsonForNode(t, n);
+      t->pOut = prev;
+      cypherStrAppend(&setup, "); ", 3);
+      /* Capture the new id via last_insert_rowid() */
+      char *idExpr = sqlite3_mprintf("(SELECT last_insert_rowid())");
+      azIdExpr[j] = idExpr;
+      /* If named, also bring into scope as a placeholder alias (won't
+      ** actually be used in further matches in this simple variant). */
+      if( n->zVar ){
+        scopeAdd(t, n->zVar, idExpr, 0);
+      }
+    }
+    for(j=0; j<pat->nNode-1; j++){
+      CypherRelPat *rel = pat->apRel[j];
+      if( rel->bVarLen ){
+        cypherParseError(t->p, "CREATE cannot use variable-length relationships");
+        cypherStrFree(&setup);
+        return SQLITE_ERROR;
+      }
+      if( rel->nType != 1 ){
+        cypherParseError(t->p, "CREATE relationship requires exactly one type");
+        cypherStrFree(&setup);
+        return SQLITE_ERROR;
+      }
+      const char *zType = rel->azTypes[0];
+      const char *zSrc, *zDst;
+      if( rel->eDir == 1 ){      zSrc = azIdExpr[j];   zDst = azIdExpr[j+1]; }
+      else if( rel->eDir == -1 ){ zSrc = azIdExpr[j+1]; zDst = azIdExpr[j]; }
+      else {                      zSrc = azIdExpr[j];   zDst = azIdExpr[j+1]; }
+      cypherStrAppend(&setup, "INSERT INTO cypher_edges(src,dst,type,properties) VALUES (", -1);
+      cypherStrAppendf(&setup, "%s, %s, '%s', ", zSrc, zDst, zType);
+      CypherStr *prev = t->pOut;
+      t->pOut = &setup;
+      if( rel->pProps ){
+        emitExpr(t, rel->pProps);
+      } else {
+        cypherStrAppend(&setup, "json_object()", 13);
+      }
+      t->pOut = prev;
+      cypherStrAppend(&setup, "); ", 3);
+    }
+  }
+  /* Emit as a single compound. Wrap in BEGIN/COMMIT-ish savepoint via
+  ** SQLite's implicit transaction; sqlite3_exec handles multiple stmts. */
+  cypherStrAppend(t->pOut, setup.z ? setup.z : "", setup.n);
+  /* Trailing SELECT 1 so the prepared statement has rows-or-not semantics. */
+  cypherStrAppend(t->pOut, "SELECT changes() AS created", -1);
+  cypherStrFree(&setup);
+  return SQLITE_OK;
+}
