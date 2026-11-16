@@ -784,3 +784,61 @@ static int compileStandaloneCreate(Translator *t, CypherClause *c){
   cypherStrFree(&setup);
   return SQLITE_OK;
 }
+
+/*
+** Compile a MERGE-of-a-single-node. v1: only `MERGE (n:Label {key:val,...})`
+** with no relationships. Strategy:
+**   INSERT INTO cypher_nodes(labels, properties)
+**     SELECT json_array('Label'), json_object('k',v)
+**     WHERE NOT EXISTS (SELECT 1 FROM cypher_nodes WHERE
+**           cypher_has_label(labels,'Label') AND prop=val ...);
+**   SELECT * FROM cypher_nodes WHERE cypher_has_label(...) AND prop=val LIMIT 1;
+*/
+static int compileMerge(Translator *t, CypherClause *c){
+  if( c->nPattern!=1 || c->apPattern[0]->nNode!=1 ){
+    cypherParseError(t->p,
+      "v1 MERGE supports only a single node pattern");
+    return SQLITE_ERROR;
+  }
+  CypherNodePat *n = c->apPattern[0]->apNode[0];
+  /* Build the matching predicate. */
+  CypherStr pred;
+  cypherStrInit(&pred);
+  int i;
+  for(i=0; i<n->nLabel; i++){
+    if( i ) cypherStrAppend(&pred, " AND ", 5);
+    cypherStrAppendf(&pred, "cypher_has_label(labels,'%s')", n->azLabels[i]);
+  }
+  if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
+    for(i=0; i<n->pProps->pList->nExpr; i++){
+      if( pred.n>0 ) cypherStrAppend(&pred, " AND ", 5);
+      cypherStrAppendf(&pred, "cypher_prop(properties,'$.%s') = (",
+                       n->pProps->azKeys[i]);
+      CypherStr *prev = t->pOut;
+      t->pOut = &pred;
+      emitExpr(t, n->pProps->pList->apExpr[i]);
+      t->pOut = prev;
+      cypherStrAppend(&pred, ")", 1);
+    }
+  }
+  if( pred.n==0 ) cypherStrAppend(&pred, "1", 1);
+
+  /* INSERT-when-missing */
+  cypherStrAppend(t->pOut, "INSERT INTO cypher_nodes(labels, properties) ", -1);
+  cypherStrAppend(t->pOut, "SELECT ", 7);
+  cypherStrAppend(t->pOut, "json_array(", 11);
+  for(i=0; i<n->nLabel; i++){
+    if( i ) cypherStrAppend(t->pOut, ",", 1);
+    cypherStrAppendQuoted(t->pOut, n->azLabels[i], -1);
+  }
+  cypherStrAppend(t->pOut, "), ", 3);
+  if( n->pProps ){
+    emitExpr(t, n->pProps);
+  } else {
+    cypherStrAppend(t->pOut, "json_object()", 13);
+  }
+  cypherStrAppendf(t->pOut, " WHERE NOT EXISTS (SELECT 1 FROM cypher_nodes WHERE %s); ", pred.z);
+  cypherStrAppendf(t->pOut, "SELECT id FROM cypher_nodes WHERE %s LIMIT 1", pred.z);
+  cypherStrFree(&pred);
+  return SQLITE_OK;
+}
