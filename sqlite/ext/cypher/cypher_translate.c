@@ -842,3 +842,168 @@ static int compileMerge(Translator *t, CypherClause *c){
   cypherStrFree(&pred);
   return SQLITE_OK;
 }
+
+/*
+** Compile MATCH ... (SET|DELETE|DETACH DELETE|CREATE)
+** as a write that references matched rows.
+*/
+static int compileMatchedWrite(Translator *t, CypherClause *pMatch, CypherClause *pWrite){
+  /* We build the MATCH as a subquery that returns the relevant ids,
+  ** then emit UPDATE/DELETE/INSERT against those ids. */
+  PatternEmit pe;
+  cypherStrInit(&pe.from);
+  cypherStrInit(&pe.where);
+  cypherStrAppend(&pe.where, " WHERE 1", 8);
+  int bFirst = 1;
+  int i;
+  for(i=0; i<pMatch->nPattern; i++){
+    CypherStr savedFrom = pe.from;
+    cypherStrInit(&pe.from);
+    emitPattern(t, &pe, pMatch->apPattern[i], bFirst,
+                pMatch->eClause==CYPH_CLAUSE_OPTIONAL_MATCH);
+    CypherStr merged; cypherStrInit(&merged);
+    cypherStrAppend(&merged, savedFrom.z ? savedFrom.z : "", savedFrom.n);
+    cypherStrAppend(&merged, pe.from.z ? pe.from.z : "", pe.from.n);
+    cypherStrFree(&savedFrom);
+    cypherStrFree(&pe.from);
+    pe.from = merged;
+    bFirst = 0;
+  }
+  if( pMatch->pWhere ){
+    cypherStrAppend(&pe.where, " AND (", 6);
+    CypherStr *prev = t->pOut;
+    t->pOut = &pe.where;
+    emitExpr(t, pMatch->pWhere);
+    t->pOut = prev;
+    cypherStrAppend(&pe.where, ")", 1);
+  }
+
+  if( pWrite->eClause == CYPH_CLAUSE_SET ){
+    /* Each SET item -> one UPDATE statement filtered by id IN (matched). */
+    for(i=0; i<pWrite->nSet; i++){
+      CypherSetItem *si = pWrite->apSet[i];
+      CypherVar *v = scopeFind(&t->scope, si->zVar);
+      if( v==0 ){
+        cypherParseError(t->p, "SET references undefined variable '%s'", si->zVar);
+        cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+        return SQLITE_ERROR;
+      }
+      const char *zTbl = v->eKind==0 ? "cypher_nodes" : "cypher_edges";
+      cypherStrAppendf(t->pOut, "UPDATE %s SET ", zTbl);
+      if( si->eKind == 0 ){
+        cypherStrAppendf(t->pOut,
+          "properties = json_set(properties, '$.%s', ", si->zProp);
+        emitExpr(t, si->pValue);
+        cypherStrAppend(t->pOut, ")", 1);
+      } else if( si->eKind == 1 ){
+        cypherStrAppend(t->pOut, "properties = (", 14);
+        emitExpr(t, si->pValue);
+        cypherStrAppend(t->pOut, ")", 1);
+      } else if( si->eKind == 2 ){
+        cypherStrAppendf(t->pOut,
+          "labels = (SELECT json_group_array(value) FROM "
+          "(SELECT value FROM json_each(labels) UNION SELECT '%s'))", si->zLabel);
+      } else if( si->eKind == 3 ){
+        /* +=: merge map */
+        cypherStrAppend(t->pOut, "properties = json_patch(properties, ", -1);
+        emitExpr(t, si->pValue);
+        cypherStrAppend(t->pOut, ")", 1);
+      }
+      cypherStrAppendf(t->pOut, " WHERE id IN (SELECT %s.id%s%s); ",
+        v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
+    }
+    cypherStrAppend(t->pOut, "SELECT changes() AS updated", -1);
+  }
+  else if( pWrite->eClause == CYPH_CLAUSE_DELETE
+        || pWrite->eClause == CYPH_CLAUSE_DETACH_DELETE ){
+    int bDetach = pWrite->eClause == CYPH_CLAUSE_DETACH_DELETE;
+    for(i=0; pWrite->pDelTargets && i<pWrite->pDelTargets->nExpr; i++){
+      CypherExpr *eT = pWrite->pDelTargets->apExpr[i];
+      if( eT->eOp != CYPH_EXPR_VAR ){
+        cypherParseError(t->p, "DELETE target must be a variable");
+        cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+        return SQLITE_ERROR;
+      }
+      CypherVar *v = scopeFind(&t->scope, eT->zStr);
+      if( v==0 ){
+        cypherParseError(t->p, "DELETE references undefined variable '%s'", eT->zStr);
+        cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+        return SQLITE_ERROR;
+      }
+      if( v->eKind==1 ){
+        cypherStrAppendf(t->pOut,
+          "DELETE FROM cypher_edges WHERE id IN (SELECT %s.id%s%s); ",
+          v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
+      } else {
+        if( bDetach ){
+          cypherStrAppendf(t->pOut,
+            "DELETE FROM cypher_edges WHERE src IN (SELECT %s.id%s%s) "
+            "OR dst IN (SELECT %s.id%s%s); ",
+            v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"",
+            v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
+        }
+        cypherStrAppendf(t->pOut,
+          "DELETE FROM cypher_nodes WHERE id IN (SELECT %s.id%s%s); ",
+          v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
+      }
+    }
+    cypherStrAppend(t->pOut, "SELECT changes() AS deleted", -1);
+  }
+  else if( pWrite->eClause == CYPH_CLAUSE_CREATE ){
+    /* CREATE relationships referencing matched nodes. */
+    int j;
+    for(i=0; i<pWrite->nPattern; i++){
+      CypherPattern *pat = pWrite->apPattern[i];
+      /* Validate: every node either references an in-scope var, or is
+      ** anonymous (we'd need to also INSERT it — keep v1 simple: require
+      ** all nodes in MATCH+CREATE patterns to be already matched). */
+      for(j=0; j<pat->nNode; j++){
+        CypherNodePat *n = pat->apNode[j];
+        if( !n->zVar || scopeFind(&t->scope, n->zVar)==0 ){
+          cypherParseError(t->p,
+            "MATCH ... CREATE: in v1 all nodes referenced by CREATE must be "
+            "bound by a preceding MATCH");
+          cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+          return SQLITE_ERROR;
+        }
+      }
+      for(j=0; j<pat->nNode-1; j++){
+        CypherRelPat *rel = pat->apRel[j];
+        if( rel->bVarLen ){
+          cypherParseError(t->p, "CREATE cannot use variable-length relationships");
+          cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+          return SQLITE_ERROR;
+        }
+        if( rel->nType != 1 ){
+          cypherParseError(t->p, "CREATE relationship requires exactly one type");
+          cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+          return SQLITE_ERROR;
+        }
+        CypherVar *vA = scopeFind(&t->scope, pat->apNode[j]->zVar);
+        CypherVar *vB = scopeFind(&t->scope, pat->apNode[j+1]->zVar);
+        const char *zSrc, *zDst;
+        char bufA[32], bufB[32];
+        sqlite3_snprintf(sizeof(bufA), bufA, "%s.id", vA->zAlias);
+        sqlite3_snprintf(sizeof(bufB), bufB, "%s.id", vB->zAlias);
+        if( rel->eDir == -1 ){ zSrc = bufB; zDst = bufA; }
+        else                 { zSrc = bufA; zDst = bufB; }
+        cypherStrAppendf(t->pOut,
+          "INSERT INTO cypher_edges(src,dst,type,properties) "
+          "SELECT %s, %s, '%s', ", zSrc, zDst, rel->azTypes[0]);
+        if( rel->pProps ) emitExpr(t, rel->pProps);
+        else cypherStrAppend(t->pOut, "json_object()", 13);
+        cypherStrAppendf(t->pOut, "%s%s; ",
+          pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
+      }
+    }
+    cypherStrAppend(t->pOut, "SELECT changes() AS created", -1);
+  }
+  else {
+    cypherParseError(t->p, "unsupported write clause after MATCH");
+    cypherStrFree(&pe.from); cypherStrFree(&pe.where);
+    return SQLITE_ERROR;
+  }
+  cypherStrFree(&pe.from);
+  cypherStrFree(&pe.where);
+  return SQLITE_OK;
+}
