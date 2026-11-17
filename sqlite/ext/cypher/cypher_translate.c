@@ -1007,3 +1007,75 @@ static int compileMatchedWrite(Translator *t, CypherClause *pMatch, CypherClause
   cypherStrFree(&pe.where);
   return SQLITE_OK;
 }
+
+/* --------------------------------------------------------------- */
+/* Top-level dispatch                                                */
+/* --------------------------------------------------------------- */
+
+int cypherTranslate(CypherParse *p, CypherStr *pOut){
+  Translator t;
+  memset(&t, 0, sizeof(t));
+  t.p = p;
+  t.pOut = pOut;
+
+  if( p->pAst==0 || p->pAst->pFirst==0 ){
+    cypherParseError(p, "empty AST");
+    return SQLITE_ERROR;
+  }
+
+  CypherClause *pFirst = p->pAst->pFirst;
+  CypherClause *pLast = p->pAst->pLast;
+
+  /* Pure CREATE (one or more CREATE clauses, no MATCH). */
+  if( pFirst->eClause == CYPH_CLAUSE_CREATE && pLast->eClause == CYPH_CLAUSE_CREATE ){
+    /* Sanity: every clause in between must also be CREATE. */
+    CypherClause *c;
+    for(c=pFirst; c; c=c->pNext){
+      if( c->eClause != CYPH_CLAUSE_CREATE ){
+        cypherParseError(p, "mixed clause sequence not supported in v1");
+        return SQLITE_ERROR;
+      }
+      if( compileStandaloneCreate(&t, c) != SQLITE_OK ) return p->rc;
+    }
+    return SQLITE_OK;
+  }
+
+  /* Pure MERGE single-node. */
+  if( pFirst->eClause == CYPH_CLAUSE_MERGE && pFirst->pNext==0 ){
+    return compileMerge(&t, pFirst);
+  }
+
+  /* MATCH (... ) [WHERE ...] then a single RETURN: read. */
+  {
+    int allRead = 1;
+    CypherClause *c;
+    for(c=pFirst; c; c=c->pNext){
+      if( c->eClause != CYPH_CLAUSE_MATCH
+       && c->eClause != CYPH_CLAUSE_OPTIONAL_MATCH
+       && c->eClause != CYPH_CLAUSE_RETURN
+       && c->eClause != CYPH_CLAUSE_UNWIND ){
+        allRead = 0;
+        break;
+      }
+    }
+    if( allRead && pLast->eClause == CYPH_CLAUSE_RETURN ){
+      return compileRead(&t, pFirst);
+    }
+  }
+
+  /* MATCH ... SET|DELETE|DETACH DELETE|CREATE: matched write. */
+  if( (pFirst->eClause == CYPH_CLAUSE_MATCH || pFirst->eClause == CYPH_CLAUSE_OPTIONAL_MATCH)
+   && pFirst->pNext != 0
+   && pFirst->pNext->pNext == 0
+   && (pFirst->pNext->eClause == CYPH_CLAUSE_SET
+    || pFirst->pNext->eClause == CYPH_CLAUSE_DELETE
+    || pFirst->pNext->eClause == CYPH_CLAUSE_DETACH_DELETE
+    || pFirst->pNext->eClause == CYPH_CLAUSE_CREATE)
+  ){
+    return compileMatchedWrite(&t, pFirst, pFirst->pNext);
+  }
+
+  cypherParseError(p,
+    "unsupported Cypher clause combination in v1; see plan for supported set");
+  return SQLITE_ERROR;
+}
