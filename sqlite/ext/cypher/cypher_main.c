@@ -27,3 +27,28 @@ struct CypherArena {
   size_t cap;
   char *base;
 };
+
+void *cypherAlloc(CypherParse *p, size_t n){
+  CypherArena *pA = p->pArena;
+  /* Align to 8 bytes. */
+  n = (n + 7u) & ~(size_t)7u;
+  if( pA==0 || pA->used + n > pA->cap ){
+    size_t cap = CYPHER_ARENA_CHUNK;
+    if( n + sizeof(CypherArena) > cap ) cap = n + sizeof(CypherArena);
+    CypherArena *pNew = (CypherArena*)sqlite3_malloc((int)(cap + sizeof(CypherArena)));
+    if( pNew==0 ){
+      p->rc = SQLITE_NOMEM;
+      return 0;
+    }
+    pNew->pNext = p->pArena;
+    pNew->cap = cap;
+    pNew->used = 0;
+    pNew->base = (char*)(pNew+1);
+    p->pArena = pNew;
+    pA = pNew;
+  }
+  void *ret = pA->base + pA->used;
+  pA->used += n;
+  memset(ret, 0, n);
+  return ret;
+}
