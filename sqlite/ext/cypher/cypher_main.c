@@ -52,3 +52,22 @@ void *cypherAlloc(CypherParse *p, size_t n){
   memset(ret, 0, n);
   return ret;
 }
+
+char *cypherStrDup(CypherParse *p, const char *z, int n){
+  if( z==0 ) return 0;
+  if( n<0 ) n = (int)strlen(z);
+  char *out = (char*)cypherAlloc(p, (size_t)n + 1);
+  if( out==0 ) return 0;
+  memcpy(out, z, n);
+  out[n] = 0;
+  return out;
+}
+
+void cypherParseInit(CypherParse *p, sqlite3 *db, const char *zSrc){
+  memset(p, 0, sizeof(*p));
+  p->db = db;
+  p->zSrc = zSrc;
+  p->zCursor = zSrc;
+  p->iLine = 1;
+  p->iCol = 1;
+}
