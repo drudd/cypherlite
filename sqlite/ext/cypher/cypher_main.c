@@ -71,3 +71,17 @@ void cypherParseInit(CypherParse *p, sqlite3 *db, const char *zSrc){
   p->iLine = 1;
   p->iCol = 1;
 }
+
+void cypherParseFree(CypherParse *p){
+  CypherArena *pA = p->pArena;
+  while( pA ){
+    CypherArena *pNext = pA->pNext;
+    sqlite3_free(pA);
+    pA = pNext;
+  }
+  p->pArena = 0;
+  if( p->zErrMsg ){
+    sqlite3_free(p->zErrMsg);
+    p->zErrMsg = 0;
+  }
+}
