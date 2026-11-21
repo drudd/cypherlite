@@ -115,3 +115,13 @@ static int cypherStrGrow(CypherStr *p, int need){
   p->nAlloc = nNew;
   return 0;
 }
+
+void cypherStrAppend(CypherStr *p, const char *z, int n){
+  if( z==0 ) return;
+  if( n<0 ) n = (int)strlen(z);
+  if( n==0 ) return;
+  if( cypherStrGrow(p, n) ) return;
+  memcpy(p->z + p->n, z, n);
+  p->n += n;
+  p->z[p->n] = 0;
+}
