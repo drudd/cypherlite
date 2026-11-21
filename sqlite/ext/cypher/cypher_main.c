@@ -85,3 +85,21 @@ void cypherParseFree(CypherParse *p){
     p->zErrMsg = 0;
   }
 }
+
+void cypherParseError(CypherParse *p, const char *zFmt, ...){
+  if( p->zErrMsg ) return; /* keep first error */
+  va_list ap;
+  va_start(ap, zFmt);
+  p->zErrMsg = sqlite3_vmprintf(zFmt, ap);
+  va_end(ap);
+  if( p->rc==0 ) p->rc = SQLITE_ERROR;
+  p->nErr++;
+}
+
+/* ----------------------------------------------------------------- */
+/* String builder used by the translator output and by error msgs.    */
+/* ----------------------------------------------------------------- */
+
+void cypherStrInit(CypherStr *p){
+  memset(p, 0, sizeof(*p));
+}
