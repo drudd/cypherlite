@@ -103,3 +103,15 @@ void cypherParseError(CypherParse *p, const char *zFmt, ...){
 void cypherStrInit(CypherStr *p){
   memset(p, 0, sizeof(*p));
 }
+
+static int cypherStrGrow(CypherStr *p, int need){
+  if( p->oom ) return 1;
+  if( p->n + need + 1 <= p->nAlloc ) return 0;
+  int nNew = p->nAlloc ? p->nAlloc*2 : 128;
+  while( nNew < p->n + need + 1 ) nNew *= 2;
+  char *zNew = (char*)sqlite3_realloc(p->z, nNew);
+  if( zNew==0 ){ p->oom = 1; return 1; }
+  p->z = zNew;
+  p->nAlloc = nNew;
+  return 0;
+}
