@@ -125,3 +125,13 @@ void cypherStrAppend(CypherStr *p, const char *z, int n){
   p->n += n;
   p->z[p->n] = 0;
 }
+
+void cypherStrAppendf(CypherStr *p, const char *zFmt, ...){
+  va_list ap;
+  va_start(ap, zFmt);
+  char *z = sqlite3_vmprintf(zFmt, ap);
+  va_end(ap);
+  if( z==0 ){ p->oom = 1; return; }
+  cypherStrAppend(p, z, -1);
+  sqlite3_free(z);
+}
