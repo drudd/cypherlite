@@ -135,3 +135,30 @@ void cypherStrAppendf(CypherStr *p, const char *zFmt, ...){
   cypherStrAppend(p, z, -1);
   sqlite3_free(z);
 }
+
+/*
+** Append an SQL string literal, doubling embedded single quotes.
+*/
+void cypherStrAppendQuoted(CypherStr *p, const char *z, int n){
+  if( n<0 ) n = (int)strlen(z);
+  cypherStrAppend(p, "'", 1);
+  int i;
+  for(i=0; i<n; i++){
+    if( z[i]=='\'' ) cypherStrAppend(p, "'", 1);
+    cypherStrAppend(p, z+i, 1);
+  }
+  cypherStrAppend(p, "'", 1);
+}
+
+char *cypherStrTake(CypherStr *p){
+  char *z = p->z;
+  p->z = 0;
+  p->n = p->nAlloc = 0;
+  return z;
+}
+
+void cypherStrFree(CypherStr *p){
+  sqlite3_free(p->z);
+  p->z = 0;
+  p->n = p->nAlloc = 0;
+}
