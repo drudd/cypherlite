@@ -162,3 +162,20 @@ void cypherStrFree(CypherStr *p){
   p->z = 0;
   p->n = p->nAlloc = 0;
 }
+
+/* ----------------------------------------------------------------- */
+/* Identifier safety: only [A-Za-z_][A-Za-z0-9_]* are accepted as     */
+/* labels, types, variables, and property keys. The translator inlines */
+/* these into SQL text, so this check is also our defense against     */
+/* SQL injection coming from inside Cypher source.                    */
+/* ----------------------------------------------------------------- */
+int cypherIdentSafe(const char *z, int n){
+  if( z==0 || n<=0 ) return 0;
+  if( !(isalpha((unsigned char)z[0]) || z[0]=='_') ) return 0;
+  int i;
+  for(i=1; i<n; i++){
+    unsigned char c = (unsigned char)z[i];
+    if( !isalnum(c) && c!='_' ) return 0;
+  }
+  return 1;
+}
