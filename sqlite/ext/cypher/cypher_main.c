@@ -210,3 +210,16 @@ static const char *skipTriviaForward(const char *z){
   }
   return z;
 }
+
+static int icmp(const char *z, int n, const char *kw){
+  int i;
+  int klen = (int)strlen(kw);
+  if( n != klen ) return 0;
+  for(i=0; i<n; i++){
+    unsigned char a = (unsigned char)z[i];
+    unsigned char b = (unsigned char)kw[i];
+    if( a>='a' && a<='z' ) a -= 32;
+    if( a != b ) return 0;
+  }
+  return 1;
+}
