@@ -179,3 +179,34 @@ int cypherIdentSafe(const char *z, int n){
   }
   return 1;
 }
+
+/* ----------------------------------------------------------------- */
+/* Dialect sniffer. Look at the leading non-whitespace, non-comment   */
+/* token. If it matches a Cypher reserved word, route to the          */
+/* translator. Be careful with CREATE which is shared between SQL and  */
+/* Cypher: we look at the next non-trivial token to disambiguate.     */
+/* ----------------------------------------------------------------- */
+
+static int isWS(int c){ return c==' '||c=='\t'||c=='\r'||c=='\n'; }
+
+static const char *skipTriviaForward(const char *z){
+  for(;;){
+    while( z[0] && isWS((unsigned char)z[0]) ) z++;
+    if( z[0]=='-' && z[1]=='-' ){
+      while( z[0] && z[0]!='\n' ) z++;
+      continue;
+    }
+    if( z[0]=='/' && z[1]=='/' ){
+      while( z[0] && z[0]!='\n' ) z++;
+      continue;
+    }
+    if( z[0]=='/' && z[1]=='*' ){
+      z += 2;
+      while( z[0] && !(z[0]=='*' && z[1]=='/') ) z++;
+      if( z[0] ) z += 2;
+      continue;
+    }
+    break;
+  }
+  return z;
+}
