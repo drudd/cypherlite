@@ -223,3 +223,14 @@ static int icmp(const char *z, int n, const char *kw){
   }
   return 1;
 }
+
+static const char *readIdent(const char *z, int *pn){
+  const char *zStart = z;
+  if( !(isalpha((unsigned char)z[0]) || z[0]=='_') ){
+    *pn = 0;
+    return zStart;
+  }
+  while( isalnum((unsigned char)z[0]) || z[0]=='_' ) z++;
+  *pn = (int)(z - zStart);
+  return zStart;
+}
