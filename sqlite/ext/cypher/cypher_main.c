@@ -234,3 +234,69 @@ static const char *readIdent(const char *z, int *pn){
   *pn = (int)(z - zStart);
   return zStart;
 }
+
+int sqlite3CypherSniffDialect(const char *zSql){
+  if( zSql==0 ) return 0;
+  const char *z = skipTriviaForward(zSql);
+  int n;
+  const char *id = readIdent(z, &n);
+  if( n==0 ) return 0;
+
+  /* Unconditionally-Cypher leaders. */
+  if( icmp(id,n,"MATCH")
+   || icmp(id,n,"OPTIONAL")
+   || icmp(id,n,"MERGE")
+   || icmp(id,n,"WITH")
+   || icmp(id,n,"UNWIND")
+   || icmp(id,n,"RETURN")
+   || icmp(id,n,"DETACH")
+  ){
+    return 1;
+  }
+
+  /* CREATE is ambiguous. Peek at the next token. */
+  if( icmp(id,n,"CREATE") ){
+    const char *z2 = skipTriviaForward(z + n);
+    int n2;
+    const char *id2 = readIdent(z2, &n2);
+    if( n2>0 ){
+      /* SQL DDL keywords keep us in SQL land. */
+      if( icmp(id2,n2,"TABLE")
+       || icmp(id2,n2,"INDEX")
+       || icmp(id2,n2,"UNIQUE")
+       || icmp(id2,n2,"VIEW")
+       || icmp(id2,n2,"TRIGGER")
+       || icmp(id2,n2,"VIRTUAL")
+       || icmp(id2,n2,"TEMP")
+       || icmp(id2,n2,"TEMPORARY")
+       || icmp(id2,n2,"IF")
+      ){
+        return 0;
+      }
+      /* Anything else after CREATE (a bare label, a variable) is Cypher. */
+      return 1;
+    }
+    /* CREATE ( ... ) is Cypher. */
+    if( z2[0]=='(' || z2[0]==':' ) return 1;
+    return 0;
+  }
+
+  /* SET is ambiguous (SET in SQLite is for "PRAGMA-like" but actually SQLite
+  ** has no SET statement at top level; still, be safe and only call SET
+  ** Cypher when followed by an identifier-with-dot-or-equals pattern that
+  ** smells like Cypher. For now: top-level SET is always Cypher because
+  ** SQLite has no SET statement. */
+  if( icmp(id,n,"SET") ) return 1;
+
+  /* DELETE is ambiguous with SQL DELETE. SQL DELETE always uses FROM next;
+  ** Cypher DELETE takes an expression directly. */
+  if( icmp(id,n,"DELETE") ){
+    const char *z2 = skipTriviaForward(z + n);
+    int n2;
+    const char *id2 = readIdent(z2, &n2);
+    if( n2>0 && icmp(id2,n2,"FROM") ) return 0;
+    return 1;
+  }
+
+  return 0;
+}
