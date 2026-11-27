@@ -300,3 +300,39 @@ int sqlite3CypherSniffDialect(const char *zSql){
 
   return 0;
 }
+
+/* Equivalent identifier table for the lexer/parser. */
+int cypherKeywordCode(const char *z, int n){
+  if( icmp(z,n,"MATCH") )    return CYPH_KW_MATCH;
+  if( icmp(z,n,"OPTIONAL") ) return CYPH_KW_OPTIONAL;
+  if( icmp(z,n,"WHERE") )    return CYPH_KW_WHERE;
+  if( icmp(z,n,"WITH") )     return CYPH_KW_WITH;
+  if( icmp(z,n,"RETURN") )   return CYPH_KW_RETURN;
+  if( icmp(z,n,"CREATE") )   return CYPH_KW_CREATE;
+  if( icmp(z,n,"MERGE") )    return CYPH_KW_MERGE;
+  if( icmp(z,n,"SET") )      return CYPH_KW_SET;
+  if( icmp(z,n,"DELETE") )   return CYPH_KW_DELETE;
+  if( icmp(z,n,"DETACH") )   return CYPH_KW_DETACH;
+  if( icmp(z,n,"UNWIND") )   return CYPH_KW_UNWIND;
+  if( icmp(z,n,"ORDER") )    return CYPH_KW_ORDER;
+  if( icmp(z,n,"BY") )       return CYPH_KW_BY;
+  if( icmp(z,n,"SKIP") )     return CYPH_KW_SKIP;
+  if( icmp(z,n,"LIMIT") )    return CYPH_KW_LIMIT;
+  if( icmp(z,n,"DISTINCT") ) return CYPH_KW_DISTINCT;
+  if( icmp(z,n,"AS") )       return CYPH_KW_AS;
+  if( icmp(z,n,"AND") )      return CYPH_KW_AND;
+  if( icmp(z,n,"OR") )       return CYPH_KW_OR;
+  if( icmp(z,n,"NOT") )      return CYPH_KW_NOT;
+  if( icmp(z,n,"IN") )       return CYPH_KW_IN;
+  if( icmp(z,n,"IS") )       return CYPH_KW_IS;
+  if( icmp(z,n,"NULL") )     return CYPH_KW_NULL;
+  if( icmp(z,n,"TRUE") )     return CYPH_KW_TRUE;
+  if( icmp(z,n,"FALSE") )    return CYPH_KW_FALSE;
+  if( icmp(z,n,"ASC") )      return CYPH_KW_ASC;
+  if( icmp(z,n,"DESC") )     return CYPH_KW_DESC;
+  return 0;
+}
+
+int cypherIsCypherKeyword(const char *z, int n){
+  return cypherKeywordCode(z, n) != 0;
+}
