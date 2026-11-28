@@ -336,3 +336,22 @@ int cypherKeywordCode(const char *z, int n){
 int cypherIsCypherKeyword(const char *z, int n){
   return cypherKeywordCode(z, n) != 0;
 }
+
+/* ----------------------------------------------------------------- */
+/* Per-connection state.                                              */
+/* ----------------------------------------------------------------- */
+
+/* Stored under this sentinel pointer using sqlite3_set_auxdata via a
+** dummy bound function. We instead keep a global, per-process cache
+** keyed on sqlite3* pointer to avoid touching sqlite3 internals.
+**
+** Connections are looked up via a small linked list. This is fine for
+** the typical case of a handful of open connections; if it ever becomes
+** hot it can become a hash table.
+*/
+typedef struct CypherConnNode CypherConnNode;
+struct CypherConnNode {
+  sqlite3 *db;
+  CypherConn state;
+  CypherConnNode *pNext;
+};
