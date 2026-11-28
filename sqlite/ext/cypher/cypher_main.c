@@ -355,3 +355,15 @@ struct CypherConnNode {
   CypherConn state;
   CypherConnNode *pNext;
 };
+
+static CypherConnNode *g_pConns = 0;
+
+static void cypherCloseHookXDestroy(void *p){
+  CypherConnNode *pNode = (CypherConnNode*)p;
+  CypherConnNode **pp = &g_pConns;
+  while( *pp && *pp != pNode ) pp = &(*pp)->pNext;
+  if( *pp ){
+    *pp = pNode->pNext;
+    sqlite3_free(pNode);
+  }
+}
