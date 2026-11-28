@@ -367,3 +367,21 @@ static void cypherCloseHookXDestroy(void *p){
     sqlite3_free(pNode);
   }
 }
+
+CypherConn *cypherConnGet(sqlite3 *db){
+  CypherConnNode *p = g_pConns;
+  while( p && p->db != db ) p = p->pNext;
+  if( p ) return &p->state;
+  p = (CypherConnNode*)sqlite3_malloc(sizeof(*p));
+  if( p==0 ) return 0;
+  memset(p, 0, sizeof(*p));
+  p->db = db;
+  p->pNext = g_pConns;
+  g_pConns = p;
+  /* Register a no-op collation purely as a hook for connection close.
+  ** SQLite calls the destructor when the connection closes via
+  ** sqlite3_close, giving us a chance to free our per-conn state. */
+  sqlite3_create_collation_v2(db, "cypher_lifecycle", SQLITE_UTF8,
+                              p, 0, cypherCloseHookXDestroy);
+  return &p->state;
+}
