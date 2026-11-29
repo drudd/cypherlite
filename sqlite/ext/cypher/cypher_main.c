@@ -385,3 +385,52 @@ CypherConn *cypherConnGet(sqlite3 *db){
                               p, 0, cypherCloseHookXDestroy);
   return &p->state;
 }
+
+/* ----------------------------------------------------------------- */
+/* Top-level translate entry point used from prepare.c.                */
+/* ----------------------------------------------------------------- */
+
+int sqlite3CypherTranslate(
+  sqlite3 *db,
+  const char *zCypher,
+  char **pzSqlOut,
+  char **pzErrOut
+){
+  *pzSqlOut = 0;
+  if( pzErrOut ) *pzErrOut = 0;
+
+  int rc = cypherEnsureSchema(db);
+  if( rc!=SQLITE_OK ){
+    if( pzErrOut ){
+      *pzErrOut = sqlite3_mprintf("cypher: cannot bootstrap graph schema (rc=%d)", rc);
+    }
+    return rc;
+  }
+
+  CypherParse parse;
+  cypherParseInit(&parse, db, zCypher);
+
+  rc = cypherParse(&parse);
+  if( rc==SQLITE_OK ){
+    CypherStr out;
+    cypherStrInit(&out);
+    rc = cypherTranslate(&parse, &out);
+    if( rc==SQLITE_OK && !out.oom ){
+      *pzSqlOut = cypherStrTake(&out);
+      if( *pzSqlOut==0 ){
+        /* empty translation -- emit a no-op SELECT so prepare succeeds */
+        *pzSqlOut = sqlite3_mprintf("SELECT 1 WHERE 0");
+      }
+    } else {
+      cypherStrFree(&out);
+      if( parse.zErrMsg && pzErrOut ){
+        *pzErrOut = sqlite3_mprintf("%s", parse.zErrMsg);
+      }
+    }
+  } else if( pzErrOut && parse.zErrMsg ){
+    *pzErrOut = sqlite3_mprintf("%s", parse.zErrMsg);
+  }
+
+  cypherParseFree(&parse);
+  return rc;
+}
