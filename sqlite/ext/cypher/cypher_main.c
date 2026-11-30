@@ -434,3 +434,16 @@ int sqlite3CypherTranslate(
   cypherParseFree(&parse);
   return rc;
 }
+
+/* ----------------------------------------------------------------- */
+/* Module init. Registers helper SQL functions and ensures the graph  */
+/* schema is reachable. Called from sqlite3BuiltinExtensions[].        */
+/* ----------------------------------------------------------------- */
+
+int sqlite3CypherInit(sqlite3 *db){
+  int rc = cypherFuncsRegister(db);
+  if( rc!=SQLITE_OK ) return rc;
+  /* Pre-create the connection state so the lifecycle hook fires. */
+  (void)cypherConnGet(db);
+  return SQLITE_OK;
+}
