@@ -48,7 +48,7 @@ proc cypherlite_run {sql} {
   } out]
   set out [string trim $out]
   if {$rc} {
-    regsub {^(Parse|Runtime) error( near line \d+)?: } $out {} out
+    regsub {^((Parse|Runtime) e|E)rror( near line \d+)?: } $out {} out
     regsub {\n.*$} $out {} out
     return [list 1 $out]
   }

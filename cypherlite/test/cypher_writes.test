@@ -1,0 +1,100 @@
+# 2026 December 4
+#
+# Tests for Cypher writes that translate to more than one SQL statement
+# (DETACH DELETE, SET with several items, CREATE of paths). Such writes run
+# as a single prepared statement through cypher_exec(); see cypher_main.c.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# Shows each relationship as "SRC-TYPE->DST" using the nodes' name property.
+set edges {
+  SELECT json_extract(s.properties,'$.name') || '-' || e.type || '->' ||
+         json_extract(d.properties,'$.name')
+  FROM cypher_edges e
+  JOIN cypher_nodes s ON s.id = e.src
+  JOIN cypher_nodes d ON d.id = e.dst
+  ORDER BY 1;
+}
+
+# --- CREATE of a path connects the right nodes ------------------------
+do_execsql_test writes-1.0 {
+  CREATE (a:Person {name: 'Ann'})-[:KNOWS {since: 2001}]->(b:Person {name: 'Ben'});
+} {}
+
+do_execsql_test writes-1.1 $edges {Ann-KNOWS->Ben}
+
+do_execsql_test writes-1.2 {
+  CREATE (c:Person {name: 'Cat'})<-[:LIKES]-(d:Person {name: 'Dan'});
+} {}
+
+do_execsql_test writes-1.3 $edges {Ann-KNOWS->Ben Dan-LIKES->Cat}
+
+# A later pattern in the same CREATE can refer to nodes created earlier.
+do_execsql_test writes-1.4 {
+  CREATE (x:Person {name: 'Xia'}), (y:Person {name: 'Yan'}),
+         (x)-[:KNOWS]->(y), (y)-[:KNOWS]->(x);
+} {}
+
+do_execsql_test writes-1.5 $edges {
+  Ann-KNOWS->Ben Dan-LIKES->Cat Xia-KNOWS->Yan Yan-KNOWS->Xia
+}
+
+do_execsql_test writes-1.6 {
+  MATCH (n:Person) RETURN count(*) AS c
+} {6}
+
+# --- SET with several items applies all of them ----------------------
+do_execsql_test writes-2.0 {
+  MATCH (p:Person) WHERE p.name = 'Ann' SET p.age = 50, p.city = 'Rome'
+} {}
+
+do_execsql_test writes-2.1 {
+  MATCH (p:Person) WHERE p.name = 'Ann' RETURN p.age AS age, p.city AS city
+} {50 Rome}
+
+# --- DETACH DELETE removes the node and its relationships ------------
+do_execsql_test writes-3.0 {
+  MATCH (n:Person) WHERE n.name = 'Xia' DETACH DELETE n
+} {}
+
+do_execsql_test writes-3.1 {
+  SELECT count(*) FROM cypher_nodes WHERE json_extract(properties, '$.name') = 'Xia';
+} {0}
+
+do_execsql_test writes-3.2 $edges {Ann-KNOWS->Ben Dan-LIKES->Cat}
+
+# --- A failing statement undoes the whole write ----------------------
+do_execsql_test writes-4.0 {
+  CREATE TRIGGER block_node_delete BEFORE DELETE ON cypher_nodes
+  BEGIN SELECT RAISE(ABORT, 'node delete blocked'); END;
+} {}
+
+do_catchsql_test writes-4.1 {
+  MATCH (n:Person) WHERE n.name = 'Ann' DETACH DELETE n
+} {1 {node delete blocked}}
+
+# The relationships deleted before the failure are back.
+do_execsql_test writes-4.2 $edges {Ann-KNOWS->Ben Dan-LIKES->Cat}
+
+do_catchsql_test writes-4.3 {
+  BEGIN;
+  MATCH (n:Person) WHERE n.name = 'Ann' DETACH DELETE n;
+} {1 {node delete blocked}}
+
+do_execsql_test writes-4.4 $edges {Ann-KNOWS->Ben Dan-LIKES->Cat}
+
+do_execsql_test writes-4.5 {
+  DROP TRIGGER block_node_delete;
+} {}
+
+# --- cypher_exec() only runs scripts the translator generated --------
+do_catchsql_test writes-5.0 {
+  SELECT cypher_exec('0123456789abcdef0123456789abcdef', 'DELETE FROM cypher_edges');
+} {1 {cypher_exec() is internal to Cypherlite}}
+
+do_execsql_test writes-5.1 {
+  SELECT count(*) FROM cypher_edges;
+} {2}
+
+finish_test

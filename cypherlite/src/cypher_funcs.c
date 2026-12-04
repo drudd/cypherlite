@@ -77,8 +77,52 @@ static void fnPassthroughText(sqlite3_context *ctx, int argc, sqlite3_value **ar
   sqlite3_result_value(ctx, argv[0]);
 }
 
+/*
+** cypher_exec(TOKEN, SCRIPT): run SCRIPT, a sequence of SQL statements that
+** the translator generated for one Cypher write, as a single unit.
+**
+** Only the translator can call it: TOKEN must equal this connection's
+** random exec token, and SQLITE_DIRECTONLY keeps it out of triggers and
+** views. Returns 0.
+**
+** The translator calls it from the WHERE clause of an INSERT statement, so
+** the script runs while that statement is executing. If any statement in
+** the script fails, the error aborts the INSERT, and SQLite rolls back
+** everything done since the INSERT started, including the script's earlier
+** statements. (A SAVEPOINT cannot be used here: SQLite does not allow one
+** to be opened while a write statement is running.)
+*/
+static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3 *db = sqlite3_context_db_handle(ctx);
+  CypherConn *pConn = cypherConnGet(db);
+  const char *zToken = (const char*)sqlite3_value_text(argv[0]);
+  const char *zScript = (const char*)sqlite3_value_text(argv[1]);
+  char *zErr = 0;
+  int rc;
+  (void)argc;
+  if( pConn==0 || zToken==0 || strcmp(zToken, pConn->zExecToken)!=0 ){
+    sqlite3_result_error(ctx, "cypher_exec() is internal to Cypherlite", -1);
+    return;
+  }
+  if( zScript==0 ){
+    sqlite3_result_int(ctx, 0);
+    return;
+  }
+  rc = sqlite3_exec(db, zScript, 0, 0, &zErr);
+  if( rc!=SQLITE_OK ){
+    sqlite3_result_error(ctx, zErr ? zErr : sqlite3_errstr(rc), -1);
+    sqlite3_result_error_code(ctx, rc);
+    sqlite3_free(zErr);
+    return;
+  }
+  sqlite3_result_int(ctx, 0);
+}
+
 int cypherFuncsRegister(sqlite3 *db){
   int rc;
+  rc = sqlite3_create_function(db, "cypher_exec", 2,
+        SQLITE_UTF8|SQLITE_DIRECTONLY, 0, fnExec, 0, 0);
+  if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_has_label", 2,
         SQLITE_UTF8|SQLITE_DETERMINISTIC, 0, fnHasLabel, 0, 0);
   if( rc!=SQLITE_OK ) return rc;

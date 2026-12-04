@@ -64,19 +64,27 @@ one function is renamed. SQLite's parser entry point, `sqlite3RunParser()`,
 becomes `cypherliteSqlRunParser()`, and `cypher_hook.c` supplies a new
 `sqlite3RunParser()` that does this:
 
-```
-SQL or Cypher text
-        |
- sqlite3RunParser()  -- looks like Cypher? --> translate to SQL (cypherlite/src)
-        |  no                                            |
-        v                                                v
- cypherliteSqlRunParser()  (SQLite's original parser) <--+
-        |
-       VDBE --> cypher_nodes / cypher_edges / your tables
+```mermaid
+flowchart TD
+    A["SQL or Cypher text<br/>(sqlite3_prepare_v2, sqlite3_exec, shell)"] --> B{"sqlite3RunParser()<br/>cypher_hook.c:<br/>does it look like Cypher?"}
+    B -- "no: SQL" --> D["cypherliteSqlRunParser()<br/>SQLite's original parser"]
+    B -- "yes: Cypher" --> C["Cypher parser and translator<br/>cypherlite/src"]
+    C -- "generated SQL" --> D
+    D --> E["SQLite query planner and VDBE"]
+    E --> F[("One database file:<br/>cypher_nodes, cypher_edges<br/>and your own tables")]
 ```
 
 The Cypher helper functions are registered on every connection through
 SQLite's documented `SQLITE_EXTRA_INIT` hook. Nothing in `sqlite/` is patched.
+
+Some Cypher writes need several SQL statements. `DETACH DELETE`, for
+example, deletes the relationships and then the node. A prepared statement
+holds only one SQL statement, so Cypherlite compiles such a write into a
+single `INSERT` that inserts nothing. Its `WHERE` clause calls the internal
+`cypher_exec()` function, which runs the whole script when the statement is
+stepped. If any part fails, SQLite rolls back the entire write. Because the
+wrapper is an `INSERT`, `sqlite3_stmt_readonly()`, read-only connections and
+authorizers all treat it as the write it is.
 
 ## Tutorial
 
@@ -288,9 +296,13 @@ gaps it exposes include:
   expression (`n.name`) unless you use `AS`.
 - Inline property maps in `MATCH` patterns, as in `MATCH (n {name: 'A'})`,
   produce invalid SQL. Filter with `WHERE` instead.
-- Write statements that translate to several SQL statements run only the
-  first one. For example, `DETACH DELETE` removes a node's relationships but
-  not the node, and `SET` with several items applies only the first.
+- `RETURN count(*)` over a `MATCH` that finds nothing returns no row instead
+  of `0`.
+- Cypher statements fail on a read-only connection, even reads, because
+  Cypherlite tries to create its graph tables first.
+- Deleting a node that still has relationships (plain `DELETE`, not
+  `DETACH DELETE`) succeeds and leaves those relationships behind; openCypher
+  requires an error.
 - Not yet supported: `CALL` procedures, `UNION`, `shortestPath`, list
   comprehensions, temporal and spatial functions, and parameters (`$name`) in
   most positions.

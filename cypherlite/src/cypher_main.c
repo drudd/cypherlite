@@ -376,6 +376,17 @@ CypherConn *cypherConnGet(sqlite3 *db){
   if( p==0 ) return 0;
   memset(p, 0, sizeof(*p));
   p->db = db;
+  {
+    static const char hex[] = "0123456789abcdef";
+    unsigned char aRand[16];
+    int i;
+    sqlite3_randomness(sizeof(aRand), aRand);
+    for(i=0; i<16; i++){
+      p->state.zExecToken[i*2]   = hex[aRand[i]>>4];
+      p->state.zExecToken[i*2+1] = hex[aRand[i]&0xf];
+    }
+    p->state.zExecToken[32] = 0;
+  }
   p->pNext = g_pConns;
   g_pConns = p;
   /* Register a no-op collation purely as a hook for connection close.
@@ -384,6 +395,38 @@ CypherConn *cypherConnGet(sqlite3 *db){
   sqlite3_create_collation_v2(db, "cypher_lifecycle", SQLITE_UTF8,
                               p, 0, cypherCloseHookXDestroy);
   return &p->state;
+}
+
+int cypherCountStatements(const char *zSql){
+  int n = 0;
+  int bPending = 0;   /* non-space text since the last ';' */
+  const char *z = zSql;
+  while( z && *z ){
+    char c = *z;
+    if( c=='\'' || c=='"' || c=='`' || c=='[' ){
+      char cEnd = c=='[' ? ']' : c;
+      bPending = 1;
+      z++;
+      while( *z ){
+        if( *z==cEnd ){
+          if( cEnd!=']' && z[1]==cEnd ){ z += 2; continue; }
+          break;
+        }
+        z++;
+      }
+      if( *z ) z++;
+      continue;
+    }
+    if( c==';' ){
+      if( bPending ) n++;
+      bPending = 0;
+    }else if( !isspace((unsigned char)c) ){
+      bPending = 1;
+    }
+    z++;
+  }
+  if( bPending ) n++;
+  return n;
 }
 
 /* ----------------------------------------------------------------- */
@@ -420,6 +463,22 @@ int sqlite3CypherTranslate(
       if( *pzSqlOut==0 ){
         /* empty translation -- emit a no-op SELECT so prepare succeeds */
         *pzSqlOut = sqlite3_mprintf("SELECT 1 WHERE 0");
+      }else if( cypherCountStatements(*pzSqlOut)>1 ){
+        /* A write that needs several SQL statements (for example DETACH
+        ** DELETE: delete the relationships, then the nodes). A prepared
+        ** statement holds only one SQL statement, so compile a single
+        ** statement that runs the whole script through cypher_exec() when
+        ** it is stepped. It is an INSERT (that never inserts a row) so that
+        ** sqlite3_stmt_readonly(), read-only connections and authorizers
+        ** all see it as the write it is. */
+        CypherConn *pConn = cypherConnGet(db);
+        char *zWrapped = pConn==0 ? 0 : sqlite3_mprintf(
+            "INSERT INTO cypher_meta(key, value) SELECT NULL, NULL "
+            "WHERE cypher_exec(%Q, %Q) AND 0",
+            pConn->zExecToken, *pzSqlOut);
+        sqlite3_free(*pzSqlOut);
+        *pzSqlOut = zWrapped;
+        if( zWrapped==0 ) rc = SQLITE_NOMEM;
       }
     } else {
       cypherStrFree(&out);

@@ -35,6 +35,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 /* --------------------------------------------------------------- */
 /* Symbol table                                                     */
@@ -64,6 +65,7 @@ struct Translator {
   int iWalk;         /* counter for variable-length CTE names */
   int hasAgg;        /* set during projection emit */
   int bInOptional;   /* compiling an OPTIONAL MATCH */
+  int nCreated;      /* nodes inserted so far by a standalone CREATE */
 };
 
 static CypherVar *scopeFind(CypherScope *s, const char *zName){
@@ -687,9 +689,7 @@ static int compileRead(Translator *t, CypherClause *pFirst){
 }
 
 /*
-** Emit an INSERT for a node pattern, returning the new node id back
-** through last_insert_rowid(). For a bare CREATE without a MATCH, each
-** node becomes a stand-alone INSERT.
+** Emit the labels and properties values of an INSERT for a node pattern.
 */
 static void emitJsonForNode(Translator *t, CypherNodePat *n){
   /* labels JSON */
@@ -708,42 +708,55 @@ static void emitJsonForNode(Translator *t, CypherNodePat *n){
   }
 }
 
+/*
+** SQL expression for the id of the node that was the iSeq'th (1-based) node
+** inserted by this CREATE statement, valid once t->nCreated nodes have been
+** inserted. cypher_nodes uses AUTOINCREMENT, so each new node gets an id
+** larger than any existing one and the newest node has the largest id.
+*/
+static char *createdNodeIdExpr(Translator *t, int iSeq){
+  return sqlite3_mprintf("((SELECT max(id) FROM cypher_nodes) - %d)",
+                         t->nCreated - iSeq);
+}
+
 static int compileStandaloneCreate(Translator *t, CypherClause *c){
-  /* For each pattern: each node becomes an INSERT; each rel becomes an
-  ** INSERT referencing the prior node's last_insert_rowid().
+  /* Each node becomes an INSERT and each relationship an INSERT that
+  ** refers to its endpoints. The statements run in order as one script
+  ** (see sqlite3CypherTranslate), so a node created earlier in the same
+  ** statement is found by its position among the inserted nodes.
   **
-  ** v1: only fully-anonymous CREATEs are supported, plus CREATEs that
-  ** follow a MATCH (handled in compileMatchCreate). Throw error here if
-  ** any node references a variable not in scope. */
+  ** v1: CREATE without MATCH may refer only to nodes it creates itself.
+  ** CREATEs that follow a MATCH are handled in compileMatchedWrite. */
   int i, j;
   CypherStr setup;
   cypherStrInit(&setup);
   for(i=0; i<c->nPattern; i++){
     CypherPattern *pat = c->apPattern[i];
-    /* Track ids by index in this pattern. */
-    char **azIdExpr = (char**)cypherAlloc(t->p, sizeof(char*) * pat->nNode);
+    int *aiSeq = (int*)cypherAlloc(t->p, sizeof(int) * pat->nNode);
+    if( aiSeq==0 ){
+      cypherStrFree(&setup);
+      return SQLITE_NOMEM;
+    }
     for(j=0; j<pat->nNode; j++){
       CypherNodePat *n = pat->apNode[j];
       CypherVar *v = n->zVar ? scopeFind(&t->scope, n->zVar) : 0;
       if( v ){
-        /* unresolved: variable scoping isn't passed across statements in v1 */
-        azIdExpr[j] = sqlite3_mprintf("%s.id", v->zAlias);
+        /* A node this statement created earlier: zAlias holds its
+        ** insertion sequence number. */
+        aiSeq[j] = atoi(v->zAlias);
         continue;
       }
-      /* Emit INSERT inline; semicolon-separated. */
       cypherStrAppend(&setup, "INSERT INTO cypher_nodes(labels, properties) VALUES (", -1);
       CypherStr *prev = t->pOut;
       t->pOut = &setup;
       emitJsonForNode(t, n);
       t->pOut = prev;
       cypherStrAppend(&setup, "); ", 3);
-      /* Capture the new id via last_insert_rowid() */
-      char *idExpr = sqlite3_mprintf("(SELECT last_insert_rowid())");
-      azIdExpr[j] = idExpr;
-      /* If named, also bring into scope as a placeholder alias (won't
-      ** actually be used in further matches in this simple variant). */
+      aiSeq[j] = ++t->nCreated;
       if( n->zVar ){
-        scopeAdd(t, n->zVar, idExpr, 0);
+        char zSeq[16];
+        sqlite3_snprintf(sizeof(zSeq), zSeq, "%d", aiSeq[j]);
+        scopeAdd(t, n->zVar, zSeq, 4);
       }
     }
     for(j=0; j<pat->nNode-1; j++){
@@ -759,12 +772,20 @@ static int compileStandaloneCreate(Translator *t, CypherClause *c){
         return SQLITE_ERROR;
       }
       const char *zType = rel->azTypes[0];
-      const char *zSrc, *zDst;
-      if( rel->eDir == 1 ){      zSrc = azIdExpr[j];   zDst = azIdExpr[j+1]; }
-      else if( rel->eDir == -1 ){ zSrc = azIdExpr[j+1]; zDst = azIdExpr[j]; }
-      else {                      zSrc = azIdExpr[j];   zDst = azIdExpr[j+1]; }
+      int iSrc, iDst;
+      if( rel->eDir == -1 ){ iSrc = aiSeq[j+1]; iDst = aiSeq[j]; }
+      else                 { iSrc = aiSeq[j];   iDst = aiSeq[j+1]; }
+      char *zSrc = createdNodeIdExpr(t, iSrc);
+      char *zDst = createdNodeIdExpr(t, iDst);
+      if( zSrc==0 || zDst==0 ){
+        sqlite3_free(zSrc); sqlite3_free(zDst);
+        cypherStrFree(&setup);
+        return SQLITE_NOMEM;
+      }
       cypherStrAppend(&setup, "INSERT INTO cypher_edges(src,dst,type,properties) VALUES (", -1);
       cypherStrAppendf(&setup, "%s, %s, '%s', ", zSrc, zDst, zType);
+      sqlite3_free(zSrc);
+      sqlite3_free(zDst);
       CypherStr *prev = t->pOut;
       t->pOut = &setup;
       if( rel->pProps ){
@@ -776,11 +797,8 @@ static int compileStandaloneCreate(Translator *t, CypherClause *c){
       cypherStrAppend(&setup, "); ", 3);
     }
   }
-  /* Emit as a single compound. Wrap in BEGIN/COMMIT-ish savepoint via
-  ** SQLite's implicit transaction; sqlite3_exec handles multiple stmts. */
+  /* A CREATE without RETURN returns no rows. */
   cypherStrAppend(t->pOut, setup.z ? setup.z : "", setup.n);
-  /* Trailing SELECT 1 so the prepared statement has rows-or-not semantics. */
-  cypherStrAppend(t->pOut, "SELECT changes() AS created", -1);
   cypherStrFree(&setup);
   return SQLITE_OK;
 }
@@ -792,7 +810,6 @@ static int compileStandaloneCreate(Translator *t, CypherClause *c){
 **     SELECT json_array('Label'), json_object('k',v)
 **     WHERE NOT EXISTS (SELECT 1 FROM cypher_nodes WHERE
 **           cypher_has_label(labels,'Label') AND prop=val ...);
-**   SELECT * FROM cypher_nodes WHERE cypher_has_label(...) AND prop=val LIMIT 1;
 */
 static int compileMerge(Translator *t, CypherClause *c){
   if( c->nPattern!=1 || c->apPattern[0]->nNode!=1 ){
@@ -837,8 +854,8 @@ static int compileMerge(Translator *t, CypherClause *c){
   } else {
     cypherStrAppend(t->pOut, "json_object()", 13);
   }
-  cypherStrAppendf(t->pOut, " WHERE NOT EXISTS (SELECT 1 FROM cypher_nodes WHERE %s); ", pred.z);
-  cypherStrAppendf(t->pOut, "SELECT id FROM cypher_nodes WHERE %s LIMIT 1", pred.z);
+  /* A MERGE without RETURN returns no rows. */
+  cypherStrAppendf(t->pOut, " WHERE NOT EXISTS (SELECT 1 FROM cypher_nodes WHERE %s)", pred.z);
   cypherStrFree(&pred);
   return SQLITE_OK;
 }
@@ -912,7 +929,6 @@ static int compileMatchedWrite(Translator *t, CypherClause *pMatch, CypherClause
       cypherStrAppendf(t->pOut, " WHERE id IN (SELECT %s.id%s%s); ",
         v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
     }
-    cypherStrAppend(t->pOut, "SELECT changes() AS updated", -1);
   }
   else if( pWrite->eClause == CYPH_CLAUSE_DELETE
         || pWrite->eClause == CYPH_CLAUSE_DETACH_DELETE ){
@@ -947,7 +963,6 @@ static int compileMatchedWrite(Translator *t, CypherClause *pMatch, CypherClause
           v->zAlias, pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
       }
     }
-    cypherStrAppend(t->pOut, "SELECT changes() AS deleted", -1);
   }
   else if( pWrite->eClause == CYPH_CLAUSE_CREATE ){
     /* CREATE relationships referencing matched nodes. */
@@ -996,7 +1011,6 @@ static int compileMatchedWrite(Translator *t, CypherClause *pMatch, CypherClause
           pe.from.z?pe.from.z:"", pe.where.z?pe.where.z:"");
       }
     }
-    cypherStrAppend(t->pOut, "SELECT changes() AS created", -1);
   }
   else {
     cypherParseError(t->p, "unsupported write clause after MATCH");
