@@ -3,9 +3,10 @@
 **
 ** Cypherlite: openCypher 9 query support for SQLite.
 **
-** Public API surface used by the rest of the SQLite source tree.
-** Only sqlite3CypherInit() and sqlite3CypherSniffDialect()/Translate()
-** are referenced outside this directory.
+** Public API surface used by cypher_hook.c, the glue that the build
+** appends to the SQLite amalgamation. Only sqlite3CypherInit() and
+** sqlite3CypherSniffDialect()/Translate() are referenced outside the
+** cypher_*.c files.
 */
 #ifndef SQLITE_CYPHER_H
 #define SQLITE_CYPHER_H
@@ -18,15 +19,16 @@ extern "C" {
 
 /*
 ** Module entry point. Registers helper SQL functions used by translated
-** Cypher queries. Called from sqlite3BuiltinExtensions[] in src/main.c
-** when SQLITE_ENABLE_CYPHER is defined.
+** Cypher queries. Called for every new connection through an
+** auto-extension that cypher_hook.c registers at sqlite3_initialize().
 */
 int sqlite3CypherInit(sqlite3 *db);
 
 /*
 ** Returns 1 if zSql looks like an openCypher statement, 0 if it looks
-** like SQL. Used by sqlite3Prepare() to decide whether to invoke the
-** translator before handing the text to the SQL parser.
+** like SQL. Used by the sqlite3RunParser() replacement in cypher_hook.c
+** to decide whether to invoke the translator before handing the text to
+** SQLite's own parser.
 **
 ** The check is intentionally conservative: ambiguous heads such as
 ** "CREATE TABLE", "CREATE INDEX", "CREATE VIEW", "CREATE TRIGGER" and

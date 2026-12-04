@@ -1,0 +1,59 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (gcc) - core + openCypher 9 tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tcl
+        run: sudo apt-get update && sudo apt-get install -y tcl
+
+      - name: Build vanilla SQLite and Cypherlite
+        run: make -j"$(nproc)" all
+
+      - name: Run tests
+        # Prints one PASS/FAIL line per test and writes every result to the
+        # job summary. Fails only if a core test fails; the openCypher 9
+        # suite tracks progress and is reported without failing the build.
+        run: make test
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-linux
+          path: build/cypherlite/test-report.md
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows (MSVC) - core tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build and run core tests
+        shell: cmd
+        # Git for Windows on the runner ships tclsh in mingw64\bin.
+        run: |
+          set "PATH=%PATH%;C:\Program Files\Git\mingw64\bin"
+          nmake /nologo /f Makefile.msc test-core
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-windows
+          path: build/cypherlite/test-report.md
+          if-no-files-found: ignore

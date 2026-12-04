@@ -529,8 +529,6 @@ LIBOBJS0 = alter.o analyze.o attach.o auth.o \
          fts3_tokenize_vtab.o \
          fts3_unicode.o fts3_unicode2.o fts3_write.o \
          fts5.o \
-         cypher_main.o cypher_storage.o cypher_funcs.o \
-         cypher_tokenize.o cypher_parse.o cypher_translate.o \
          func.o global.o hash.o \
          icu.o insert.o json.o legacy.o loadext.o \
          main.o malloc.o mem0.o mem1.o mem2.o mem3.o mem5.o \
@@ -1769,32 +1767,6 @@ fts5.o:	fts5.c $(DEPS_OBJ_COMMON) $(EXTHDR)
 
 sqlite3rbu.o:	$(TOP)/ext/rbu/sqlite3rbu.c $(DEPS_OBJ_COMMON) $(EXTHDR)
 	$(T.cc.extension) -c $(TOP)/ext/rbu/sqlite3rbu.c
-
-#
-# Cypherlite (openCypher front-end)
-#
-CYPHER_SRC = \
-   $(TOP)/ext/cypher/cypher.h \
-   $(TOP)/ext/cypher/cypherInt.h \
-   $(TOP)/ext/cypher/cypher_main.c \
-   $(TOP)/ext/cypher/cypher_storage.c \
-   $(TOP)/ext/cypher/cypher_funcs.c \
-   $(TOP)/ext/cypher/cypher_tokenize.c \
-   $(TOP)/ext/cypher/cypher_parse.c \
-   $(TOP)/ext/cypher/cypher_translate.c
-
-cypher_main.o: $(TOP)/ext/cypher/cypher_main.c $(CYPHER_SRC) $(DEPS_OBJ_COMMON)
-	$(T.cc.extension) -c $(TOP)/ext/cypher/cypher_main.c
-cypher_storage.o: $(TOP)/ext/cypher/cypher_storage.c $(CYPHER_SRC) $(DEPS_OBJ_COMMON)
-	$(T.cc.extension) -c $(TOP)/ext/cypher/cypher_storage.c
-cypher_funcs.o: $(TOP)/ext/cypher/cypher_funcs.c $(CYPHER_SRC) $(DEPS_OBJ_COMMON)
-	$(T.cc.extension) -c $(TOP)/ext/cypher/cypher_funcs.c
-cypher_tokenize.o: $(TOP)/ext/cypher/cypher_tokenize.c $(CYPHER_SRC) $(DEPS_OBJ_COMMON)
-	$(T.cc.extension) -c $(TOP)/ext/cypher/cypher_tokenize.c
-cypher_parse.o: $(TOP)/ext/cypher/cypher_parse.c $(CYPHER_SRC) $(DEPS_OBJ_COMMON)
-	$(T.cc.extension) -c $(TOP)/ext/cypher/cypher_parse.c
-cypher_translate.o: $(TOP)/ext/cypher/cypher_translate.c $(CYPHER_SRC) $(DEPS_OBJ_COMMON)
-	$(T.cc.extension) -c $(TOP)/ext/cypher/cypher_translate.c
 
 
 #

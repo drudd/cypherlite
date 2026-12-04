@@ -1,0 +1,85 @@
+# 2026 December 4
+#
+# Test result collection and reporting for the Cypherlite test runner.
+#
+# report::add SUITE ID CHAPTER TITLE STATUS REASON
+#     record one test result (STATUS is PASS or FAIL) and print it
+# report::markdown
+#     return a Markdown report listing every test and whether it passed
+# report::counts SUITE
+#     return {passed failed}
+
+namespace eval report {
+  variable results {}
+}
+
+proc report::add {suite id chapter title status reason} {
+  variable results
+  lappend results [list $suite $id $chapter $title $status $reason]
+  set label [expr {$title ne "" ? "$chapter: $title" : $chapter}]
+  puts [format "%-4s  %-28s %s" $status $id $label]
+  if {$status ne "PASS" && $reason ne ""} {
+    puts "      -> [string range $reason 0 400]"
+  }
+  flush stdout
+}
+
+proc report::counts {suite} {
+  variable results
+  set pass 0; set fail 0
+  foreach r $results {
+    if {[lindex $r 0] ne $suite} continue
+    if {[lindex $r 4] eq "PASS"} { incr pass } else { incr fail }
+  }
+  return [list $pass $fail]
+}
+
+proc report::MdEscape {s} {
+  set s [string map {| \\| \n " " \r ""} $s]
+  if {[string length $s] > 300} { set s "[string range $s 0 296]..." }
+  return $s
+}
+
+proc report::markdown {suites} {
+  variable results
+  set md "# Cypherlite test report\n\n"
+  append md "| Suite | Passed | Failed | Total |\n|---|---:|---:|---:|\n"
+  foreach suite $suites {
+    lassign [report::counts $suite] p f
+    append md "| $suite | $p | $f | [expr {$p + $f}] |\n"
+  }
+  append md "\n"
+
+  foreach suite $suites {
+    lassign [report::counts $suite] p f
+    append md "## $suite: $p of [expr {$p + $f}] passed\n\n"
+
+    # Per-chapter summary.
+    set chapters {}
+    foreach r $results {
+      if {[lindex $r 0] ne $suite} continue
+      set ch [lindex $r 2]
+      if {![dict exists $chapters $ch]} { dict set chapters $ch {0 0} }
+      lassign [dict get $chapters $ch] cp cf
+      if {[lindex $r 4] eq "PASS"} { incr cp } else { incr cf }
+      dict set chapters $ch [list $cp $cf]
+    }
+    if {[dict size $chapters] > 1} {
+      append md "| Chapter | Passed | Failed |\n|---|---:|---:|\n"
+      dict for {ch c} $chapters {
+        append md "| [report::MdEscape $ch] | [lindex $c 0] | [lindex $c 1] |\n"
+      }
+      append md "\n"
+    }
+
+    append md "| Result | Test | Chapter | Example | Details |\n|---|---|---|---|---|\n"
+    foreach r $results {
+      lassign $r s id ch title status reason
+      if {$s ne $suite} continue
+      set mark [expr {$status eq "PASS" ? "✅ pass" : "❌ fail"}]
+      append md "| $mark | `$id` | [report::MdEscape $ch] | [report::MdEscape $title] | [report::MdEscape $reason] |\n"
+    }
+    append md "\n"
+  }
+  return $md
+}

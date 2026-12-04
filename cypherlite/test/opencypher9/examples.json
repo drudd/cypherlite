@@ -1,0 +1,6415 @@
+{
+ "source": "openCypher 9 Cypher Query Language Reference, https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf (Apache License 2.0). See NOTICE.",
+ "examples": [
+  {
+   "id": "patterns-01",
+   "chapter": "Patterns",
+   "title": "Variable-length pattern matching",
+   "page": 12,
+   "graph": "fig1",
+   "query": "MATCH (me)-[:KNOWS*1..2]-(remote_friend)\nWHERE me.name = 'Filipa'\nRETURN remote_friend.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "remote_friend.name"
+    ],
+    "rows": [
+     [
+      "\"Dilshad\""
+     ],
+     [
+      "\"Anders\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-01",
+   "chapter": "Lists",
+   "title": "Literal list",
+   "page": 16,
+   "graph": null,
+   "query": "RETURN [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] AS list",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "list"
+    ],
+    "rows": [
+     [
+      "[0,1,2,3,4,5,6,7,8,9]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-02",
+   "chapter": "Lists",
+   "title": "Access a list element by index",
+   "page": 16,
+   "graph": null,
+   "query": "RETURN range(0, 10)[3]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[3]"
+    ],
+    "rows": [
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-03",
+   "chapter": "Lists",
+   "title": "Access a list element by negative index",
+   "page": 17,
+   "graph": null,
+   "query": "RETURN range(0, 10)[-3]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[-3]"
+    ],
+    "rows": [
+     [
+      "8"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-04",
+   "chapter": "Lists",
+   "title": "List range slice",
+   "page": 17,
+   "graph": null,
+   "query": "RETURN range(0, 10)[0..3]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[0..3]"
+    ],
+    "rows": [
+     [
+      "[0,1,2]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-05",
+   "chapter": "Lists",
+   "title": "List slice with negative end",
+   "page": 17,
+   "graph": null,
+   "query": "RETURN range(0, 10)[0..-5]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[0..-5]"
+    ],
+    "rows": [
+     [
+      "[0,1,2,3,4,5]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-06",
+   "chapter": "Lists",
+   "title": "List slice with negative start and open end",
+   "page": 17,
+   "graph": null,
+   "query": "RETURN range(0, 10)[-5..]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[-5..]"
+    ],
+    "rows": [
+     [
+      "[6,7,8,9,10]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-07",
+   "chapter": "Lists",
+   "title": "List slice with open start",
+   "page": 18,
+   "graph": null,
+   "query": "RETURN range(0, 10)[..4]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[..4]"
+    ],
+    "rows": [
+     [
+      "[0,1,2,3]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-08",
+   "chapter": "Lists",
+   "title": "Out-of-bound single element returns null",
+   "page": 18,
+   "graph": null,
+   "query": "RETURN range(0, 10)[15]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[15]"
+    ],
+    "rows": [
+     [
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-09",
+   "chapter": "Lists",
+   "title": "Out-of-bound slice is truncated",
+   "page": 18,
+   "graph": null,
+   "query": "RETURN range(0, 10)[5..15]",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)[5..15]"
+    ],
+    "rows": [
+     [
+      "[5,6,7,8,9,10]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-10",
+   "chapter": "Lists",
+   "title": "Size of a list slice",
+   "page": 18,
+   "graph": null,
+   "query": "RETURN size(range(0, 10)[0..3])",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "size(range(0, 10)[0..3])"
+    ],
+    "rows": [
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-11",
+   "chapter": "Lists",
+   "title": "List comprehension with filter and projection",
+   "page": 19,
+   "graph": null,
+   "query": "RETURN [x IN range(0,10) WHERE x % 2 = 0 | x^3] AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "[0.0,8.0,64.0,216.0,512.0,1000.0]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-12",
+   "chapter": "Lists",
+   "title": "List comprehension with filter only",
+   "page": 19,
+   "graph": null,
+   "query": "RETURN [x IN range(0,10) WHERE x % 2 = 0] AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "[0,2,4,6,8,10]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-13",
+   "chapter": "Lists",
+   "title": "List comprehension with projection only",
+   "page": 19,
+   "graph": null,
+   "query": "RETURN [x IN range(0,10)| x^3] AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "[0.0,1.0,8.0,27.0,64.0,125.0,216.0,343.0,512.0,729.0,1000.0]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "lists-14",
+   "chapter": "Lists",
+   "title": "Pattern comprehension",
+   "page": 20,
+   "graph": "fig2",
+   "query": "MATCH (a:Person {name: 'Charlie Sheen'})\nRETURN [(a)-[]->(b) WHERE b:Movie | b.year] AS years",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "years"
+    ],
+    "rows": [
+     [
+      "[1979,1984,1987]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The order of elements in the list depends on relationship traversal order, which the query does not fix; fig2 relationship ids are chosen so Charlie Sheen's relationships are 1979, 1984, 1987 in id order."
+  },
+  {
+   "id": "maps-01",
+   "chapter": "Maps",
+   "title": "Literal maps",
+   "page": 20,
+   "graph": "fig3",
+   "query": "RETURN {key: 'Value', listKey: [{inner: 'Map1'}, {inner: 'Map2'}]}",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "{key: 'Value', listKey: [{inner: 'Map1'}, {inner: 'Map2'}]}"
+    ],
+    "rows": [
+     [
+      "{listKey -> [{inner -> \"Map1\"},{inner -> \"Map2\"}], key -> \"Value\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "maps-02",
+   "chapter": "Maps",
+   "title": "Map projection with a literal entry and nested projection in collect()",
+   "page": 21,
+   "graph": "fig3",
+   "query": "MATCH (actor:Person {name: 'Charlie Sheen'})-[:ACTED_IN]->(movie:Movie)\nRETURN actor { .name, .realName, movies: collect(movie { .title, .year })}",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "actor"
+    ],
+    "rows": [
+     [
+      "{name -> \"Charlie Sheen\", movies -> [{title -> \"Apocalypse Now\", year -> 1979},{title -> \"Red Dawn\", year -> 1984},{title -> \"Wall Street\", year -> 1987}], realName -> \"Carlos Irwin Estévez\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "Result cell wraps over three lines in the reference; rejoined. Map key order and collected list order are as printed and are not guaranteed by the query."
+  },
+  {
+   "id": "maps-03",
+   "chapter": "Maps",
+   "title": "Map projection with a variable selector",
+   "page": 22,
+   "graph": "fig3",
+   "query": "MATCH (actor:Person)-[:ACTED_IN]->(movie:Movie)\nWITH actor, count(movie) AS nrOfMovies\nRETURN actor { .name, nrOfMovies }",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "actor"
+    ],
+    "rows": [
+     [
+      "{name -> \"Martin Sheen\", nrOfMovies -> 2}"
+     ],
+     [
+      "{name -> \"Charlie Sheen\", nrOfMovies -> 3}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "maps-04",
+   "chapter": "Maps",
+   "title": "Map projection with an all-properties selector",
+   "page": 22,
+   "graph": "fig3",
+   "query": "MATCH (actor:Person {name: 'Charlie Sheen'})\nRETURN actor { .*, .age }",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "actor"
+    ],
+    "rows": [
+     [
+      "{name -> \"Charlie Sheen\", realName -> \"Carlos Irwin Estévez\", age -> <null>}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "Map key order is as printed in the reference."
+  },
+  {
+   "id": "case-01",
+   "chapter": "CASE expressions",
+   "title": "Simple CASE form: comparing an expression against multiple values",
+   "page": 39,
+   "graph": "fig4",
+   "query": "MATCH (n)\nRETURN\nCASE n.eyes\nWHEN 'blue' THEN 1\nWHEN 'brown' THEN 2\nELSE 3 END AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "2"
+     ],
+     [
+      "1"
+     ],
+     [
+      "3"
+     ],
+     [
+      "2"
+     ],
+     [
+      "1"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "case-02",
+   "chapter": "CASE expressions",
+   "title": "Generic CASE form: allowing for multiple conditionals to be expressed",
+   "page": 40,
+   "graph": "fig4",
+   "query": "MATCH (n)\nRETURN\nCASE\nWHEN n.eyes = 'blue' THEN 1\nWHEN n.age < 40 THEN 2\nELSE 3 END AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "2"
+     ],
+     [
+      "1"
+     ],
+     [
+      "3"
+     ],
+     [
+      "3"
+     ],
+     [
+      "1"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "case-03",
+   "chapter": "CASE expressions",
+   "title": "Simple CASE form misused with an IS NULL test",
+   "page": 40,
+   "graph": "fig4",
+   "query": "MATCH (n)\nRETURN n.name,\nCASE n.age\nWHEN n.age IS NULL THEN -1\nELSE n.age - 10 END AS age_10_years_ago",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "age_10_years_ago"
+    ],
+    "rows": [
+     [
+      "\"Alice\"",
+      "28"
+     ],
+     [
+      "\"Bob\"",
+      "15"
+     ],
+     [
+      "\"Charlie\"",
+      "43"
+     ],
+     [
+      "\"Daniel\"",
+      "<null>"
+     ],
+     [
+      "\"Eskil\"",
+      "31"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "Result table spans a page break and is garbled in text extraction; rows reconstructed and cross-checked against Figure 4 ages."
+  },
+  {
+   "id": "case-04",
+   "chapter": "CASE expressions",
+   "title": "Generic CASE form corrected IS NULL test",
+   "page": 41,
+   "graph": "fig4",
+   "query": "MATCH (n)\nRETURN n.name,\nCASE\nWHEN n.age IS NULL THEN -1\nELSE n.age - 10 END AS age_10_years_ago",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "age_10_years_ago"
+    ],
+    "rows": [
+     [
+      "\"Alice\"",
+      "28"
+     ],
+     [
+      "\"Bob\"",
+      "15"
+     ],
+     [
+      "\"Charlie\"",
+      "43"
+     ],
+     [
+      "\"Daniel\"",
+      "-1"
+     ],
+     [
+      "\"Eskil\"",
+      "31"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "Result table is garbled in text extraction; rows reconstructed and cross-checked against Figure 4 ages."
+  },
+  {
+   "id": "parameters-01",
+   "chapter": "Parameters",
+   "title": "String literal",
+   "page": 43,
+   "graph": null,
+   "query": "MATCH (n:Person)\nWHERE n.name = $name\nRETURN n",
+   "params": {
+    "name": "Johan"
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example and gives no graph; it relies on Person nodes not defined in any figure."
+  },
+  {
+   "id": "parameters-02",
+   "chapter": "Parameters",
+   "title": "String literal in a node pattern property map",
+   "page": 43,
+   "graph": null,
+   "query": "MATCH (n:Person {name: $name})\nRETURN n",
+   "params": {
+    "name": "Johan"
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example and gives no graph; it relies on Person nodes not defined in any figure."
+  },
+  {
+   "id": "parameters-03",
+   "chapter": "Parameters",
+   "title": "Case-sensitive string pattern matching",
+   "page": 43,
+   "graph": null,
+   "query": "MATCH (n:Person)\nWHERE n.name STARTS WITH $name\nRETURN n.name",
+   "params": {
+    "name": "Michael"
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example and gives no graph; it relies on Person nodes not defined in any figure."
+  },
+  {
+   "id": "parameters-04",
+   "chapter": "Parameters",
+   "title": "Create node with properties",
+   "page": 44,
+   "graph": null,
+   "query": "CREATE ($props)",
+   "params": {
+    "props": {
+     "name": "Andres",
+     "position": "Developer"
+    }
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example; it creates its own data."
+  },
+  {
+   "id": "parameters-05",
+   "chapter": "Parameters",
+   "title": "Create multiple nodes with properties",
+   "page": 44,
+   "graph": null,
+   "query": "UNWIND $props AS properties\nCREATE (n:Person)\nSET n = properties\nRETURN n",
+   "params": {
+    "props": [
+     {
+      "awesome": true,
+      "name": "Andres",
+      "position": "Developer"
+     },
+     {
+      "children": 3,
+      "name": "Michael",
+      "position": "Developer"
+     }
+    ]
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example; it creates its own data."
+  },
+  {
+   "id": "parameters-06",
+   "chapter": "Parameters",
+   "title": "Setting all properties on a node",
+   "page": 45,
+   "graph": null,
+   "query": "MATCH (n:Person)\nWHERE n.name='Michaela'\nSET n = $props",
+   "params": {
+    "props": {
+     "name": "Andres",
+     "position": "Developer"
+    }
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example and gives no graph; it relies on Person nodes not defined in any figure."
+  },
+  {
+   "id": "parameters-07",
+   "chapter": "Parameters",
+   "title": "SKIP and LIMIT",
+   "page": 45,
+   "graph": null,
+   "query": "MATCH (n:Person)\nRETURN n.name\nSKIP $s\nLIMIT $l",
+   "params": {
+    "s": 1,
+    "l": 1
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example and gives no graph; it relies on Person nodes not defined in any figure."
+  },
+  {
+   "id": "operators-01",
+   "chapter": "Operators",
+   "title": "Using the DISTINCT operator",
+   "page": 47,
+   "graph": null,
+   "query": "CREATE (a:Person {name: 'Anne', eyeColor: 'blue'}),\n(b:Person {name: 'Bill', eyeColor: 'brown'}),\n(c:Person {name: 'Carol', eyeColor: 'blue'})\nWITH [a, b, c] AS ps\nUNWIND ps AS p\nRETURN DISTINCT p.eyeColor",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p.eyeColor"
+    ],
+    "rows": [
+     [
+      "\"blue\""
+     ],
+     [
+      "\"brown\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 3,
+     "Properties set": 6,
+     "Labels added": 3
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-02",
+   "chapter": "Operators",
+   "title": "Accessing properties of a nested literal map using the . operator",
+   "page": 47,
+   "graph": null,
+   "query": "WITH {person: {name: 'Anne', age: 25}} AS p\nRETURN p.person.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p.person.name"
+    ],
+    "rows": [
+     [
+      "\"Anne\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-03",
+   "chapter": "Operators",
+   "title": "Filtering on a dynamically-computed property key using the [] operator",
+   "page": 48,
+   "graph": null,
+   "query": "CREATE (a:Restaurant {name: 'Hungry Jo', rating_hygiene: 10, rating_food: 7}),\n(b:Restaurant {name: 'Buttercup Tea Rooms', rating_hygiene: 5, rating_food: 6}),\n(c1:Category {name: 'hygiene'}), (c2:Category {name: 'food'})\nWITH a, b, c1, c2\nMATCH (restaurant:Restaurant), (category:Category)\nWHERE restaurant[\"rating_\" + category.name] > 6\nRETURN DISTINCT restaurant.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "restaurant.name"
+    ],
+    "rows": [
+     [
+      "\"Hungry Jo\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 4,
+     "Properties set": 8,
+     "Labels added": 4
+    }
+   },
+   "check": "exact",
+   "notes": "The second CREATE line is wrapped by the PDF layout after 'rating_food:'; rejoined into one line."
+  },
+  {
+   "id": "operators-04",
+   "chapter": "Operators",
+   "title": "Using the exponentiation operator ^",
+   "page": 49,
+   "graph": null,
+   "query": "WITH 2 AS number, 3 AS exponent\nRETURN number ^ exponent AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "8.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-05",
+   "chapter": "Operators",
+   "title": "Using the unary minus operator -",
+   "page": 49,
+   "graph": null,
+   "query": "WITH -3 AS a, 4 AS b\nRETURN b - a AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "7"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-06",
+   "chapter": "Operators",
+   "title": "Comparing two numbers",
+   "page": 50,
+   "graph": null,
+   "query": "WITH 4 AS one, 3 AS two\nRETURN one > two AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "true"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-07",
+   "chapter": "Operators",
+   "title": "Using STARTS WITH to filter names",
+   "page": 50,
+   "graph": null,
+   "query": "WITH ['John', 'Mark', 'Jonathan', 'Bill'] AS somenames\nUNWIND somenames AS names\nWITH names AS candidate\nWHERE candidate STARTS WITH 'Jo'\nRETURN candidate",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "candidate"
+    ],
+    "rows": [
+     [
+      "\"John\""
+     ],
+     [
+      "\"Jonathan\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-08",
+   "chapter": "Operators",
+   "title": "Using boolean operators to filter numbers",
+   "page": 51,
+   "graph": null,
+   "query": "WITH [2, 4, 7, 9, 12] AS numberlist\nUNWIND numberlist AS number\nWITH number\nWHERE number = 4 OR (number > 6 AND number < 10)\nRETURN number",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "number"
+    ],
+    "rows": [
+     [
+      "4"
+     ],
+     [
+      "7"
+     ],
+     [
+      "9"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-09",
+   "chapter": "Operators",
+   "title": "Concatenating two lists using +",
+   "page": 52,
+   "graph": null,
+   "query": "RETURN [1,2,3,4,5]+[6,7] AS myList",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "myList"
+    ],
+    "rows": [
+     [
+      "[1,2,3,4,5,6,7]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-10",
+   "chapter": "Operators",
+   "title": "Using IN to check if a number is in a list",
+   "page": 52,
+   "graph": null,
+   "query": "WITH [2, 3, 4, 5] AS numberlist\nUNWIND numberlist AS number\nWITH number\nWHERE number IN [2, 3, 8]\nRETURN number",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "number"
+    ],
+    "rows": [
+     [
+      "2"
+     ],
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "operators-11",
+   "chapter": "Operators",
+   "title": "Accessing elements in a list using the [] operator",
+   "page": 52,
+   "graph": null,
+   "query": "WITH ['Anne', 'John', 'Bill', 'Diane', 'Eve'] AS names\nRETURN names[1..3] AS result",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "result"
+    ],
+    "rows": [
+     [
+      "[\"John\",\"Bill\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-01",
+   "chapter": "MATCH",
+   "title": "Get all nodes",
+   "page": 58,
+   "graph": "fig5",
+   "query": "MATCH (n)\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Charlie Sheen\"}"
+     ],
+     [
+      "Node[1]{name:\"Martin Sheen\"}"
+     ],
+     [
+      "Node[2]{name:\"Michael Douglas\"}"
+     ],
+     [
+      "Node[3]{name:\"Oliver Stone\"}"
+     ],
+     [
+      "Node[4]{name:\"Rob Reiner\"}"
+     ],
+     [
+      "Node[5]{title:\"Wall Street\"}"
+     ],
+     [
+      "Node[6]{title:\"The American President\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-02",
+   "chapter": "MATCH",
+   "title": "Get all nodes with a label",
+   "page": 59,
+   "graph": "fig5",
+   "query": "MATCH (movie:Movie)\nRETURN movie.title",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie.title"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\""
+     ],
+     [
+      "\"The American President\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-03",
+   "chapter": "MATCH",
+   "title": "Related nodes",
+   "page": 59,
+   "graph": "fig5",
+   "query": "MATCH (director {name: 'Oliver Stone'})-[]-(movie)\nRETURN movie.title",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie.title"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-04",
+   "chapter": "MATCH",
+   "title": "Match with labels",
+   "page": 60,
+   "graph": "fig5",
+   "query": "MATCH (:Person {name: 'Oliver Stone'})-[]-(movie:Movie)\nRETURN movie.title",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie.title"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-05",
+   "chapter": "MATCH",
+   "title": "Outgoing relationships",
+   "page": 60,
+   "graph": "fig5",
+   "query": "MATCH (:Person {name: 'Oliver Stone'})-[]->(movie)\nRETURN movie.title",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie.title"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-06",
+   "chapter": "MATCH",
+   "title": "Directed relationships and variable",
+   "page": 61,
+   "graph": "fig5",
+   "query": "MATCH (:Person {name: 'Oliver Stone'})-[r]->(movie)\nRETURN type(r)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "type(r)"
+    ],
+    "rows": [
+     [
+      "\"DIRECTED\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-07",
+   "chapter": "MATCH",
+   "title": "Match on relationship type",
+   "page": 61,
+   "graph": "fig5",
+   "query": "MATCH (wallstreet:Movie {title: 'Wall Street'})<-[:ACTED_IN]-(actor)\nRETURN actor.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "actor.name"
+    ],
+    "rows": [
+     [
+      "\"Michael Douglas\""
+     ],
+     [
+      "\"Martin Sheen\""
+     ],
+     [
+      "\"Charlie Sheen\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-08",
+   "chapter": "MATCH",
+   "title": "Match on multiple relationship types",
+   "page": 61,
+   "graph": "fig5",
+   "query": "MATCH (wallstreet {title: 'Wall Street'})<-[:ACTED_IN|:DIRECTED]-(person)\nRETURN person.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "person.name"
+    ],
+    "rows": [
+     [
+      "\"Oliver Stone\""
+     ],
+     [
+      "\"Michael Douglas\""
+     ],
+     [
+      "\"Martin Sheen\""
+     ],
+     [
+      "\"Charlie Sheen\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-09",
+   "chapter": "MATCH",
+   "title": "Match on relationship type and use a variable",
+   "page": 62,
+   "graph": "fig5",
+   "query": "MATCH (wallstreet {title: 'Wall Street'})<-[r:ACTED_IN]-(actor)\nRETURN r.role",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "r.role"
+    ],
+    "rows": [
+     [
+      "\"Gordon Gekko\""
+     ],
+     [
+      "\"Carl Fox\""
+     ],
+     [
+      "\"Bud Fox\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-10",
+   "chapter": "MATCH",
+   "title": "Relationship types with uncommon characters",
+   "page": 62,
+   "graph": "fig5",
+   "query": "MATCH (charlie:Person {name: 'Charlie Sheen'}),\n(rob:Person {name: 'Rob Reiner'})\nCREATE (rob)-[:`TYPE WITH SPACE`]->(charlie)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Setup query that turns Figure 5 into Figure 6; the reference prints no result or statistics for it (it should create 1 relationship)."
+  },
+  {
+   "id": "match-11",
+   "chapter": "MATCH",
+   "title": "Relationship types with uncommon characters",
+   "page": 63,
+   "graph": "fig6",
+   "query": "MATCH (n {name: 'Rob Reiner'})-[r:`TYPE WITH SPACE`]->()\nRETURN type(r)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "type(r)"
+    ],
+    "rows": [
+     [
+      "\"TYPE WITH SPACE\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-12",
+   "chapter": "MATCH",
+   "title": "Multiple relationships",
+   "page": 63,
+   "graph": "fig5",
+   "query": "MATCH (charlie {name: 'Charlie Sheen'})-[:ACTED_IN]->(movie)<-[:DIRECTED]-(director)\nRETURN movie.title, director.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie.title",
+     "director.name"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\"",
+      "\"Oliver Stone\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-13",
+   "chapter": "MATCH",
+   "title": "Variable-length relationships",
+   "page": 64,
+   "graph": "fig5",
+   "query": "MATCH (martin {name: 'Charlie Sheen'})-[:ACTED_IN*1..3]-(movie:Movie)\nRETURN movie.title",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie.title"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\""
+     ],
+     [
+      "\"The American President\""
+     ],
+     [
+      "\"The American President\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-14",
+   "chapter": "MATCH",
+   "title": "Relationship variable in variable-length relationships",
+   "page": 64,
+   "graph": "fig5",
+   "query": "MATCH p = (actor {name: 'Charlie Sheen'})-[:ACTED_IN*2]-(co_actor)\nRETURN relationships(p)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "relationships(p)"
+    ],
+    "rows": [
+     [
+      "[:ACTED_IN[0]{role:\"Bud Fox\"},:ACTED_IN[1]{role:\"Carl Fox\"}]"
+     ],
+     [
+      "[:ACTED_IN[0]{role:\"Bud Fox\"},:ACTED_IN[2]{role:\"Gordon Gekko\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-15",
+   "chapter": "MATCH",
+   "title": "Match with properties on a variable-length path",
+   "page": 65,
+   "graph": "fig5",
+   "query": "MATCH (charlie:Person {name: 'Charlie Sheen'}), (martin:Person {name: 'Martin Sheen'})\nCREATE (charlie)-[:X {blocked: FALSE}]->(:UNBLOCKED)<-[:X {blocked: FALSE}]-(martin)\nCREATE (charlie)-[:X {blocked: TRUE}]->(:BLOCKED)<-[:X {blocked: FALSE}]-(martin)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Setup query that turns Figure 5 into Figure 7; the reference prints no result or statistics for it (it should create 2 nodes and 4 relationships)."
+  },
+  {
+   "id": "match-16",
+   "chapter": "MATCH",
+   "title": "Match with properties on a variable-length path",
+   "page": 65,
+   "graph": "fig7",
+   "query": "MATCH p = (charlie:Person)-[* {blocked:false}]-(martin:Person)\nWHERE charlie.name = 'Charlie Sheen' AND martin.name = 'Martin Sheen'\nRETURN p",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p"
+    ],
+    "rows": [
+     [
+      "[Node[0]{name:\"Charlie Sheen\"},:X[20]{blocked:false},Node[20]{},:X[21]{blocked:false},Node[1]{name:\"Martin Sheen\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The cell wraps after \"Charlie\" in the PDF; rejoined with a space. fig7 gives the UNBLOCKED node id 20 and its X relationships ids 20 and 21 to match the ids printed here."
+  },
+  {
+   "id": "match-17",
+   "chapter": "MATCH",
+   "title": "Zero-length paths",
+   "page": 65,
+   "graph": "fig5",
+   "query": "MATCH (wallstreet:Movie {title: 'Wall Street'})-[*0..1]-(x)\nRETURN x",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "x"
+    ],
+    "rows": [
+     [
+      "Node[5]{title:\"Wall Street\"}"
+     ],
+     [
+      "Node[0]{name:\"Charlie Sheen\"}"
+     ],
+     [
+      "Node[1]{name:\"Martin Sheen\"}"
+     ],
+     [
+      "Node[2]{name:\"Michael Douglas\"}"
+     ],
+     [
+      "Node[3]{name:\"Oliver Stone\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-18",
+   "chapter": "MATCH",
+   "title": "Named paths",
+   "page": 66,
+   "graph": "fig5",
+   "query": "MATCH p = (michael {name: 'Michael Douglas'})-[]->()\nRETURN p",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p"
+    ],
+    "rows": [
+     [
+      "[Node[2]{name:\"Michael Douglas\"},:ACTED_IN[5]{role:\"President Andrew Shepherd\"},Node[6]{title:\"The American President\"}]"
+     ],
+     [
+      "[Node[2]{name:\"Michael Douglas\"},:ACTED_IN[2]{role:\"Gordon Gekko\"},Node[5]{title:\"Wall Street\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-19",
+   "chapter": "MATCH",
+   "title": "Matching on a bound relationship",
+   "page": 66,
+   "graph": "fig5",
+   "query": "MATCH (a)-[r]-(b)\nWHERE id(r)= 0\nRETURN a,b",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a",
+     "b"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Charlie Sheen\"}",
+      "Node[5]{title:\"Wall Street\"}"
+     ],
+     [
+      "Node[5]{title:\"Wall Street\"}",
+      "Node[0]{name:\"Charlie Sheen\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-20",
+   "chapter": "MATCH",
+   "title": "Single shortest path",
+   "page": 67,
+   "graph": "fig5",
+   "query": "MATCH (martin:Person {name: 'Martin Sheen'}), (oliver:Person {name: 'Oliver Stone'}),\np = shortestPath((martin)-[*..15]-(oliver))\nRETURN p",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p"
+    ],
+    "rows": [
+     [
+      "[Node[1]{name:\"Martin Sheen\"},:ACTED_IN[1]{role:\"Carl Fox\"},Node[5]{title:\"Wall Street\"},:DIRECTED[3]{},Node[3]{name:\"Oliver Stone\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-21",
+   "chapter": "MATCH",
+   "title": "All shortest paths",
+   "page": 67,
+   "graph": "fig5",
+   "query": "MATCH (martin:Person {name: 'Martin Sheen'}), (michael:Person {name: 'Michael Douglas'}), p = allShortestPaths((martin)-[*]-(michael))\nRETURN p",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p"
+    ],
+    "rows": [
+     [
+      "[Node[1]{name:\"Martin Sheen\"},:ACTED_IN[1]{role:\"Carl Fox\"},Node[5]{title:\"Wall Street\"},:ACTED_IN[2]{role:\"Gordon Gekko\"},Node[2]{name:\"Michael Douglas\"}]"
+     ],
+     [
+      "[Node[1]{name:\"Martin Sheen\"},:ACTED_IN[4]{role:\"A.J. MacInerney\"},Node[6]{title:\"The American President\"},:ACTED_IN[5]{role:\"President Andrew Shepherd\"},Node[2]{name:\"Michael Douglas\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The PDF wraps the first query line inside the string literal 'Michael Douglas'; that soft wrap is joined with a space here."
+  },
+  {
+   "id": "match-22",
+   "chapter": "MATCH",
+   "title": "Node by id",
+   "page": 68,
+   "graph": "fig5",
+   "query": "MATCH (n)\nWHERE id(n)= 0\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Charlie Sheen\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-23",
+   "chapter": "MATCH",
+   "title": "Relationship by id",
+   "page": 68,
+   "graph": "fig5",
+   "query": "MATCH ()-[r]->()\nWHERE id(r)= 0\nRETURN r",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "r"
+    ],
+    "rows": [
+     [
+      ":ACTED_IN[0]{role:\"Bud Fox\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "match-24",
+   "chapter": "MATCH",
+   "title": "Multiple nodes by id",
+   "page": 68,
+   "graph": "fig5",
+   "query": "MATCH (n)\nWHERE id(n) IN [0, 3, 5]\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Charlie Sheen\"}"
+     ],
+     [
+      "Node[3]{name:\"Oliver Stone\"}"
+     ],
+     [
+      "Node[5]{title:\"Wall Street\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "optional-match-01",
+   "chapter": "OPTIONAL MATCH",
+   "title": "Optional relationships",
+   "page": 70,
+   "graph": "fig8",
+   "query": "MATCH (a:Movie {title: 'Wall Street'})\nOPTIONAL MATCH (a)-[]->(x)\nRETURN x",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "x"
+    ],
+    "rows": [
+     [
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "optional-match-02",
+   "chapter": "OPTIONAL MATCH",
+   "title": "Properties on optional elements",
+   "page": 70,
+   "graph": "fig8",
+   "query": "MATCH (a:Movie {title: 'Wall Street'})\nOPTIONAL MATCH (a)-[]->(x)\nRETURN x, x.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "x",
+     "x.name"
+    ],
+    "rows": [
+     [
+      "<null>",
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "optional-match-03",
+   "chapter": "OPTIONAL MATCH",
+   "title": "Optional typed and named relationship",
+   "page": 70,
+   "graph": "fig8",
+   "query": "MATCH (a:Movie {title: 'Wall Street'})\nOPTIONAL MATCH (a)-[r:ACTS_IN]->()\nRETURN a.title, r",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.title",
+     "r"
+    ],
+    "rows": [
+     [
+      "\"Wall Street\"",
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "mandatory-match-01",
+   "chapter": "MANDATORY MATCH",
+   "title": "Introduction",
+   "page": 72,
+   "graph": null,
+   "query": "MATCH (u:User {id: $user})\nMATCH (old:Product {id: $product})<-[:BOUGHT]-(u)\nMATCH (store)-[:IN]->(c:City {name: $city}),\n(store)-[:SELLS]->(new:Product),\n(new)-[:MADE_BY]->(brand)<-[:MADE_BY]-(old)\nWHERE new.availability > 0 AND new.category = old.category\nRETURN store, count(DISTINCT new) AS offers\nORDER BY offers",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "'Query 1' of the recommendations example. The reference gives no graph, no parameter values and no result; it relies on User/Product/City/store data and on the parameters $user, $product and $city, which are not given (a runner may need to supply values to avoid a missing-parameter error). On an empty graph it returns no rows."
+  },
+  {
+   "id": "mandatory-match-02",
+   "chapter": "MANDATORY MATCH",
+   "title": "How MANDATORY MATCH works",
+   "page": 74,
+   "graph": null,
+   "query": "MANDATORY MATCH (u:User {id: $user})\nMANDATORY MATCH (c:City {name: $city})\nMANDATORY MATCH (old:Product {id: $product})<-[:BOUGHT]-(u)\nMATCH (store)-[:IN]->(c),\n(store)-[:SELLS]->(new:Product),\n(new)-[:MADE_BY]->(brand)<-[:MADE_BY]-(old)\nWHERE new.availability > 0 AND new.category = old.category\nRETURN store, count(DISTINCT new) AS offers\nORDER BY offers",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [],
+    "rows": [],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "'Query 2', the MANDATORY MATCH rewrite of Query 1. The reference gives no graph, no parameter values ($user, $city, $product) and no result. By the described semantics it fails when any MANDATORY MATCH finds nothing, so on an empty graph it would raise an error; it only runs cleanly with matching data and parameters."
+  },
+  {
+   "id": "return-01",
+   "chapter": "RETURN",
+   "title": "Return nodes",
+   "page": 75,
+   "graph": "fig9",
+   "query": "MATCH (n {name: 'B'})\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[1]{name:\"B\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "return-02",
+   "chapter": "RETURN",
+   "title": "Return relationships",
+   "page": 75,
+   "graph": "fig9",
+   "query": "MATCH (n {name: 'A'})-[r:KNOWS]->(c)\nRETURN r",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "r"
+    ],
+    "rows": [
+     [
+      ":KNOWS[0]{}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "return-03",
+   "chapter": "RETURN",
+   "title": "Return property",
+   "page": 76,
+   "graph": "fig9",
+   "query": "MATCH (n {name: 'A'})\nRETURN n.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name"
+    ],
+    "rows": [
+     [
+      "\"A\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "return-04",
+   "chapter": "RETURN",
+   "title": "Return all elements",
+   "page": 76,
+   "graph": "fig9",
+   "query": "MATCH p = (a {name: 'A'})-[r]->(b)\nRETURN *",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a",
+     "b",
+     "p",
+     "r"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"A\",happy:\"Yes!\",age:55}",
+      "Node[1]{name:\"B\"}",
+      "[Node[0]{name:\"A\",happy:\"Yes!\",age:55},:BLOCKS[1]{},Node[1]{name:\"B\"}]",
+      ":BLOCKS[1]{}"
+     ],
+     [
+      "Node[0]{name:\"A\",happy:\"Yes!\",age:55}",
+      "Node[1]{name:\"B\"}",
+      "[Node[0]{name:\"A\",happy:\"Yes!\",age:55},:KNOWS[0]{},Node[1]{name:\"B\"}]",
+      ":KNOWS[0]{}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "Cells wrap mid-token in the PDF; rejoined without spaces."
+  },
+  {
+   "id": "return-05",
+   "chapter": "RETURN",
+   "title": "Variable with uncommon characters",
+   "page": 76,
+   "graph": "fig9",
+   "query": "MATCH (`This isn\\'t a common variable`)\nWHERE `This isn\\'t a common variable`.name = 'A'\nRETURN `This isn\\'t a common variable`.happy",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "`This isn\\'t a common variable`.happy"
+    ],
+    "rows": [
+     [
+      "\"Yes!\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "return-06",
+   "chapter": "RETURN",
+   "title": "Aliasing a field",
+   "page": 77,
+   "graph": "fig9",
+   "query": "MATCH (a {name: 'A'})\nRETURN a.age AS SomethingTotallyDifferent",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "SomethingTotallyDifferent"
+    ],
+    "rows": [
+     [
+      "55"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "return-07",
+   "chapter": "RETURN",
+   "title": "Optional properties",
+   "page": 77,
+   "graph": "fig9",
+   "query": "MATCH (n)\nRETURN n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.age"
+    ],
+    "rows": [
+     [
+      "55"
+     ],
+     [
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "return-08",
+   "chapter": "RETURN",
+   "title": "Other expressions",
+   "page": 78,
+   "graph": "fig9",
+   "query": "MATCH (a {name: 'A'})\nRETURN a.age > 30, \"I'm a literal\", (a)-[]->()",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.age > 30",
+     "\"I'm a literal\"",
+     "(a)-[]->()"
+    ],
+    "rows": [
+     [
+      "true",
+      "\"I'm a literal\"",
+      "[[Node[0]{name:\"A\",happy:\"Yes!\",age:55},:BLOCKS[1]{},Node[1]{name:\"B\"}],[Node[0]{name:\"A\",happy:\"Yes!\",age:55},:KNOWS[0]{},Node[1]{name:\"B\"}]]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The list cell wraps mid-token in the PDF; rejoined without spaces. The order of the two paths inside the list is not guaranteed by the query."
+  },
+  {
+   "id": "return-09",
+   "chapter": "RETURN",
+   "title": "Unique results",
+   "page": 78,
+   "graph": "fig9",
+   "query": "MATCH (a {name: 'A'})-[]->(b)\nRETURN DISTINCT b",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "b"
+    ],
+    "rows": [
+     [
+      "Node[1]{name:\"B\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "with-01",
+   "chapter": "WITH",
+   "title": "Filter on aggregate function results",
+   "page": 79,
+   "graph": "fig10",
+   "query": "MATCH (david {name: 'David'})-[]-(otherPerson)-[]->()\nWITH otherPerson, count(*) AS foaf\nWHERE foaf > 1\nRETURN otherPerson.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "otherPerson.name"
+    ],
+    "rows": [
+     [
+      "\"Anders\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "with-02",
+   "chapter": "WITH",
+   "title": "Sort results before using collect on them",
+   "page": 80,
+   "graph": "fig10",
+   "query": "MATCH (n)\nWITH n\nORDER BY n.name DESC LIMIT 3\nRETURN collect(n.name)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "collect(n.name)"
+    ],
+    "rows": [
+     [
+      "[\"Emil\",\"David\",\"Ceasar\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "with-03",
+   "chapter": "WITH",
+   "title": "Limit branching of a path search",
+   "page": 80,
+   "graph": "fig10",
+   "query": "MATCH (n {name: 'Anders'})-[]-(m)\nWITH m\nORDER BY m.name DESC LIMIT 1\nMATCH (m)-[]-(o)\nRETURN o.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "o.name"
+    ],
+    "rows": [
+     [
+      "\"Bossman\""
+     ],
+     [
+      "\"Anders\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "unwind-01",
+   "chapter": "UNWIND",
+   "title": "Unwind a list",
+   "page": 81,
+   "graph": null,
+   "query": "UNWIND [1, 2, 3] AS x\nRETURN x",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "x"
+    ],
+    "rows": [
+     [
+      "1"
+     ],
+     [
+      "2"
+     ],
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The reference prints this result as an ASCII table."
+  },
+  {
+   "id": "unwind-02",
+   "chapter": "UNWIND",
+   "title": "Create a distinct list",
+   "page": 82,
+   "graph": null,
+   "query": "WITH [1, 1, 2, 2] AS coll\nUNWIND coll AS x\nWITH DISTINCT x\nRETURN collect(x) AS SET",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "set"
+    ],
+    "rows": [
+     [
+      "[1,2]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The reference prints the column header in lower case (\"set\") although the query aliases it AS SET."
+  },
+  {
+   "id": "unwind-03",
+   "chapter": "UNWIND",
+   "title": "Create nodes from a list parameter",
+   "page": 82,
+   "graph": null,
+   "query": "UNWIND $events AS event\nMERGE (y:Year {year: event.year})\nMERGE (y)<-[:IN]-(e:Event {id: event.id})\nRETURN e.id AS x\nORDER BY x",
+   "params": {
+    "events": [
+     {
+      "year": 2014,
+      "id": 1
+     },
+     {
+      "year": 2014,
+      "id": 2
+     }
+    ]
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "x"
+    ],
+    "rows": [
+     [
+      "1"
+     ],
+     [
+      "2"
+     ]
+    ],
+    "ordered": true,
+    "stats": {
+     "Nodes created": 3,
+     "Relationships created": 2,
+     "Properties set": 3,
+     "Labels added": 3
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-01",
+   "chapter": "WHERE",
+   "title": "Boolean operations",
+   "page": 85,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.name = 'Peter' XOR (n.age < 30 AND n.name = 'Tobias') OR NOT (n.name =\n'Tobias' OR n.name = 'Peter')\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "36"
+     ],
+     [
+      "\"Tobias\"",
+      "25"
+     ],
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-02",
+   "chapter": "WHERE",
+   "title": "Filter on node label",
+   "page": 85,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n:Swedish\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "36"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-03",
+   "chapter": "WHERE",
+   "title": "Filter on node property",
+   "page": 85,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.age < 30\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Tobias\"",
+      "25"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-04",
+   "chapter": "WHERE",
+   "title": "Filter on relationship property",
+   "page": 86,
+   "graph": "fig11",
+   "query": "MATCH (n)-[k:KNOWS]->(f)\nWHERE k.since < 2000\nRETURN f.name, f.age, f.email",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "f.name",
+     "f.age",
+     "f.email"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35",
+      "\"peter_n@example.com\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-05",
+   "chapter": "WHERE",
+   "title": "Filter on dynamically-computed node property",
+   "page": 86,
+   "graph": "fig11",
+   "query": "WITH 'AGE' AS propname\nMATCH (n)\nWHERE n[toLower(propname)]< 30\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Tobias\"",
+      "25"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-06",
+   "chapter": "WHERE",
+   "title": "Property existence checking",
+   "page": 87,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE exists(n.belt)\nRETURN n.name, n.belt",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.belt"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "\"white\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-07",
+   "chapter": "WHERE",
+   "title": "Match the beginning of a string",
+   "page": 87,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.name STARTS WITH 'Pet'\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-08",
+   "chapter": "WHERE",
+   "title": "Match the ending of a string",
+   "page": 87,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.name ENDS WITH 'ter'\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-09",
+   "chapter": "WHERE",
+   "title": "Match anywhere within a string",
+   "page": 88,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.name CONTAINS 'ete'\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-10",
+   "chapter": "WHERE",
+   "title": "String matching negation",
+   "page": 88,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE NOT n.name ENDS WITH 's'\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-11",
+   "chapter": "WHERE",
+   "title": "Filter on patterns",
+   "page": 89,
+   "graph": "fig11",
+   "query": "MATCH (tobias {name: 'Tobias'}), (others)\nWHERE others.name IN ['Andres', 'Peter'] AND (tobias)<-[]-(others)\nRETURN others.name, others.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "others.name",
+     "others.age"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "36"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-12",
+   "chapter": "WHERE",
+   "title": "Filter on patterns using NOT",
+   "page": 89,
+   "graph": "fig11",
+   "query": "MATCH (persons), (peter {name: 'Peter'})\nWHERE NOT (persons)-[]->(peter)\nRETURN persons.name, persons.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "persons.name",
+     "persons.age"
+    ],
+    "rows": [
+     [
+      "\"Tobias\"",
+      "25"
+     ],
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-13",
+   "chapter": "WHERE",
+   "title": "Filter on patterns with properties",
+   "page": 90,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE (n)-[:KNOWS]-({name: 'Tobias'})\nRETURN n.name, n.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "36"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-14",
+   "chapter": "WHERE",
+   "title": "Filter on relationship type",
+   "page": 90,
+   "graph": "fig11",
+   "query": "MATCH (n)-[r]->()\nWHERE n.name='Andres' AND type(r) STARTS WITH 'K'\nRETURN type(r), r.since",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "type(r)",
+     "r.since"
+    ],
+    "rows": [
+     [
+      "\"KNOWS\"",
+      "1999"
+     ],
+     [
+      "\"KNOWS\"",
+      "2012"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-15",
+   "chapter": "WHERE",
+   "title": "IN operator",
+   "page": 91,
+   "graph": "fig11",
+   "query": "MATCH (a)\nWHERE a.name IN ['Peter', 'Tobias']\nRETURN a.name, a.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.name",
+     "a.age"
+    ],
+    "rows": [
+     [
+      "\"Tobias\"",
+      "25"
+     ],
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-16",
+   "chapter": "WHERE",
+   "title": "Default to false if property is missing",
+   "page": 91,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.belt = 'white'\nRETURN n.name, n.age, n.belt",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age",
+     "n.belt"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "36",
+      "\"white\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-17",
+   "chapter": "WHERE",
+   "title": "Default to true if property is missing",
+   "page": 91,
+   "graph": "fig11",
+   "query": "MATCH (n)\nWHERE n.belt = 'white' OR n.belt IS NULL RETURN n.name, n.age, n.belt\nORDER BY n.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age",
+     "n.belt"
+    ],
+    "rows": [
+     [
+      "\"Andres\"",
+      "36",
+      "\"white\""
+     ],
+     [
+      "\"Peter\"",
+      "35",
+      "<null>"
+     ],
+     [
+      "\"Tobias\"",
+      "25",
+      "<null>"
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-18",
+   "chapter": "WHERE",
+   "title": "Filter on null",
+   "page": 92,
+   "graph": "fig11",
+   "query": "MATCH (person)\nWHERE person.name = 'Peter' AND person.belt IS NULL RETURN person.name, person.age,\nperson.belt",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "person.name",
+     "person.age",
+     "person.belt"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35",
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-19",
+   "chapter": "WHERE",
+   "title": "Simple range",
+   "page": 92,
+   "graph": "fig11",
+   "query": "MATCH (a)\nWHERE a.name >= 'Peter'\nRETURN a.name, a.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.name",
+     "a.age"
+    ],
+    "rows": [
+     [
+      "\"Tobias\"",
+      "25"
+     ],
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "where-20",
+   "chapter": "WHERE",
+   "title": "Composite range",
+   "page": 93,
+   "graph": "fig11",
+   "query": "MATCH (a)\nWHERE a.name > 'Andres' AND a.name < 'Tobias'\nRETURN a.name, a.age",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.name",
+     "a.age"
+    ],
+    "rows": [
+     [
+      "\"Peter\"",
+      "35"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "order-by-01",
+   "chapter": "ORDER BY",
+   "title": "Order nodes by property",
+   "page": 94,
+   "graph": "fig12",
+   "query": "MATCH (n)\nRETURN n.name, n.age\nORDER BY n.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"A\"",
+      "34"
+     ],
+     [
+      "\"B\"",
+      "34"
+     ],
+     [
+      "\"C\"",
+      "32"
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "order-by-02",
+   "chapter": "ORDER BY",
+   "title": "Order nodes by multiple properties",
+   "page": 95,
+   "graph": "fig12",
+   "query": "MATCH (n)\nRETURN n.name, n.age\nORDER BY n.age, n.name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"C\"",
+      "32"
+     ],
+     [
+      "\"A\"",
+      "34"
+     ],
+     [
+      "\"B\"",
+      "34"
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "order-by-03",
+   "chapter": "ORDER BY",
+   "title": "Order nodes in descending order",
+   "page": 95,
+   "graph": "fig12",
+   "query": "MATCH (n)\nRETURN n.name, n.age\nORDER BY n.name DESC",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "\"C\"",
+      "32"
+     ],
+     [
+      "\"B\"",
+      "34"
+     ],
+     [
+      "\"A\"",
+      "34"
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "order-by-04",
+   "chapter": "ORDER BY",
+   "title": "Ordering null",
+   "page": 95,
+   "graph": "fig12",
+   "query": "MATCH (n)\nRETURN n.length, n.name, n.age\nORDER BY n.length",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.length",
+     "n.name",
+     "n.age"
+    ],
+    "rows": [
+     [
+      "170",
+      "\"A\"",
+      "34"
+     ],
+     [
+      "185",
+      "\"C\"",
+      "32"
+     ],
+     [
+      "<null>",
+      "\"B\"",
+      "34"
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "skip-01",
+   "chapter": "SKIP",
+   "title": "Skip first three rows",
+   "page": 96,
+   "graph": "fig13",
+   "query": "MATCH (n)\nRETURN n.name\nORDER BY n.name\nSKIP 3",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name"
+    ],
+    "rows": [
+     [
+      "\"D\""
+     ],
+     [
+      "\"E\""
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "skip-02",
+   "chapter": "SKIP",
+   "title": "Return middle two rows",
+   "page": 97,
+   "graph": "fig13",
+   "query": "MATCH (n)\nRETURN n.name\nORDER BY n.name\nSKIP 1\nLIMIT 2",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name"
+    ],
+    "rows": [
+     [
+      "\"B\""
+     ],
+     [
+      "\"C\""
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "skip-03",
+   "chapter": "SKIP",
+   "title": "Using an expression with SKIP to return a subset of the rows",
+   "page": 97,
+   "graph": "fig13",
+   "query": "MATCH (n)\nRETURN n.name\nORDER BY n.name\nSKIP toInteger(3*rand())+ 1",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name"
+    ],
+    "rows": [
+     [
+      "\"C\""
+     ],
+     [
+      "\"D\""
+     ],
+     [
+      "\"E\""
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The SKIP amount depends on rand() (1 to 3 rows skipped), so values and row count vary; the reference shows one possible outcome (3 rows)."
+  },
+  {
+   "id": "limit-01",
+   "chapter": "LIMIT",
+   "title": "Return a subset of the rows",
+   "page": 98,
+   "graph": "fig14",
+   "query": "MATCH (n)\nRETURN n.name\nORDER BY n.name\nLIMIT 3",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name"
+    ],
+    "rows": [
+     [
+      "\"A\""
+     ],
+     [
+      "\"B\""
+     ],
+     [
+      "\"C\""
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The result table continues onto printed page 99."
+  },
+  {
+   "id": "limit-02",
+   "chapter": "LIMIT",
+   "title": "Using an expression with LIMIT to return a subset of the rows",
+   "page": 99,
+   "graph": "fig14",
+   "query": "MATCH (n)\nRETURN n.name\nORDER BY n.name\nLIMIT toInteger(3 * rand())+ 1",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n.name"
+    ],
+    "rows": [
+     [
+      "\"A\""
+     ],
+     [
+      "\"B\""
+     ]
+    ],
+    "ordered": true,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The LIMIT amount depends on rand() (1 to 3 rows), so the row count varies; the reference shows one possible outcome (2 rows)."
+  },
+  {
+   "id": "create-01",
+   "chapter": "CREATE",
+   "title": "Create single node",
+   "page": 100,
+   "graph": null,
+   "query": "CREATE (n)",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-02",
+   "chapter": "CREATE",
+   "title": "Create multiple nodes",
+   "page": 100,
+   "graph": null,
+   "query": "CREATE (n), (m)",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-03",
+   "chapter": "CREATE",
+   "title": "Create a node with a label",
+   "page": 100,
+   "graph": null,
+   "query": "CREATE (n:Person)",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-04",
+   "chapter": "CREATE",
+   "title": "Create a node with multiple labels",
+   "page": 101,
+   "graph": null,
+   "query": "CREATE (n:Person:Swedish)",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Labels added": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-05",
+   "chapter": "CREATE",
+   "title": "Create node and add labels and properties",
+   "page": 101,
+   "graph": null,
+   "query": "CREATE (n:Person {name: 'Andres', title: 'Developer'})",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Properties set": 2,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-06",
+   "chapter": "CREATE",
+   "title": "Return created node",
+   "page": 102,
+   "graph": null,
+   "query": "CREATE (a {name: 'Andres'})\nRETURN a",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Andres\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Properties set": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-07",
+   "chapter": "CREATE",
+   "title": "Create a relationship between two nodes",
+   "page": 102,
+   "graph": null,
+   "query": "MATCH (a:Person), (b:Person)\nWHERE a.name = 'Node A' AND b.name = 'Node B'\nCREATE (a)-[r:RELTYPE]->(b)\nRETURN r",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "r"
+    ],
+    "rows": [
+     [
+      ":RELTYPE[0]{}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Relationships created": 1
+    }
+   },
+   "check": "no-error",
+   "notes": "Relies on two Person nodes named 'Node A' and 'Node B' that the reference does not define in any figure; expected result kept for reference only."
+  },
+  {
+   "id": "create-08",
+   "chapter": "CREATE",
+   "title": "Create a relationship and set properties",
+   "page": 103,
+   "graph": null,
+   "query": "MATCH (a:Person), (b:Person)\nWHERE a.name = 'Node A' AND b.name = 'Node B'\nCREATE (a)-[r:RELTYPE {name: a.name + '<->' + b.name}]->(b)\nRETURN r",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "r"
+    ],
+    "rows": [
+     [
+      ":RELTYPE[0]{name:\"Node A<->Node B\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Relationships created": 1,
+     "Properties set": 1
+    }
+   },
+   "check": "no-error",
+   "notes": "Relies on two Person nodes named 'Node A' and 'Node B' that the reference does not define in any figure; expected result kept for reference only."
+  },
+  {
+   "id": "create-09",
+   "chapter": "CREATE",
+   "title": "Create a full path",
+   "page": 103,
+   "graph": null,
+   "query": "CREATE p = (andres {name:'Andres'})-[:WORKS_AT]->(neo)<-[:WORKS_AT]-(michael {name: 'Michael'})\nRETURN p",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "p"
+    ],
+    "rows": [
+     [
+      "[Node[0]{name:\"Andres\"},:WORKS_AT[0]{},Node[1]{},:WORKS_AT[1]{},Node[2]{name:\"Michael\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 3,
+     "Relationships created": 2,
+     "Properties set": 2
+    }
+   },
+   "check": "exact",
+   "notes": "The first query line is wrapped after 'name:' in the PDF; rejoined with a single space."
+  },
+  {
+   "id": "create-10",
+   "chapter": "CREATE",
+   "title": "Create node with a parameter for the properties",
+   "page": 104,
+   "graph": null,
+   "query": "CREATE (n:Person $props)\nRETURN n",
+   "params": {
+    "props": {
+     "name": "Andres",
+     "position": "Developer"
+    }
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Andres\",position:\"Developer\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Properties set": 2,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "create-11",
+   "chapter": "CREATE",
+   "title": "Create multiple nodes with a parameter for their properties",
+   "page": 105,
+   "graph": null,
+   "query": "UNWIND $props AS map\nCREATE (n)\nSET n = map",
+   "params": {
+    "props": [
+     {
+      "name": "Andres",
+      "position": "Developer"
+     },
+     {
+      "name": "Michael",
+      "position": "Developer"
+     }
+    ]
+   },
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 2,
+     "Properties set": 4
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "delete-01",
+   "chapter": "DELETE",
+   "title": "Delete single node",
+   "page": 106,
+   "graph": null,
+   "query": "MATCH (n:Useless)\nDELETE n",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes deleted": 1
+    }
+   },
+   "check": "no-error",
+   "notes": "Relies on a node labelled Useless that is not in the chapter's starting database (delete-start); stats kept for reference only."
+  },
+  {
+   "id": "delete-02",
+   "chapter": "DELETE",
+   "title": "Delete all nodes and relationships",
+   "page": 106,
+   "graph": "delete-start",
+   "query": "MATCH (n)\nDETACH DELETE n",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes deleted": 3,
+     "Relationships deleted": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "delete-03",
+   "chapter": "DELETE",
+   "title": "Delete a node with all its relationships",
+   "page": 107,
+   "graph": "delete-start",
+   "query": "MATCH (n {name: 'Andres'})\nDETACH DELETE n",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes deleted": 1,
+     "Relationships deleted": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "delete-04",
+   "chapter": "DELETE",
+   "title": "Delete relationships only",
+   "page": 107,
+   "graph": "delete-start",
+   "query": "MATCH (n {name: 'Andres'})-[r:KNOWS]->()\nDELETE r",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Relationships deleted": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-01",
+   "chapter": "SET",
+   "title": "Set a property",
+   "page": 108,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Andres'})\nSET n.surname = 'Taylor'\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{surname:\"Taylor\",name:\"Andres\",age:36,hungry:true}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Properties set": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-02",
+   "chapter": "SET",
+   "title": "Remove a property",
+   "page": 109,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Andres'})\nSET n.name = NULL\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{hungry:true,age:36}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Properties set": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-03",
+   "chapter": "SET",
+   "title": "Copying properties between nodes and relationships",
+   "page": 109,
+   "graph": "set-start",
+   "query": "MATCH (at {name: 'Andres'}), (pn {name: 'Peter'})\nSET at = pn\nRETURN at, pn",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "at",
+     "pn"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Peter\",age:34}",
+      "Node[2]{name:\"Peter\",age:34}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Properties set": 3
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-04",
+   "chapter": "SET",
+   "title": "Adding properties from maps",
+   "page": 110,
+   "graph": "set-start",
+   "query": "MATCH (peter {name: 'Peter'})\nSET peter += {hungry: TRUE, position: 'Entrepreneur'}",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Properties set": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-05",
+   "chapter": "SET",
+   "title": "Set a property using a parameter",
+   "page": 110,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Andres'})\nSET n.surname = $surname\nRETURN n",
+   "params": {
+    "surname": "Taylor"
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{surname:\"Taylor\",name:\"Andres\",age:36,hungry:true}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Properties set": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-06",
+   "chapter": "SET",
+   "title": "Set all properties using a parameter",
+   "page": 111,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Andres'})\nSET n = $props\nRETURN n",
+   "params": {
+    "props": {
+     "name": "Andres",
+     "position": "Developer"
+    }
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Andres\",position:\"Developer\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Properties set": 4
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-07",
+   "chapter": "SET",
+   "title": "Set multiple properties using one SET clause",
+   "page": 112,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Andres'})\nSET n.position = 'Developer', n.surname = 'Taylor'",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Properties set": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-08",
+   "chapter": "SET",
+   "title": "Set a label on a node",
+   "page": 112,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Stefan'})\nSET n:German\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[3]{name:\"Stefan\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "set-09",
+   "chapter": "SET",
+   "title": "Set multiple labels on a node",
+   "page": 112,
+   "graph": "set-start",
+   "query": "MATCH (n {name: 'Emil'})\nSET n:Swedish:Bossman\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[1]{name:\"Emil\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Labels added": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "remove-01",
+   "chapter": "REMOVE",
+   "title": "Remove a property",
+   "page": 114,
+   "graph": "remove-start",
+   "query": "MATCH (andres {name: 'Andres'})\nREMOVE andres.age\nRETURN andres",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "andres"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Andres\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Properties set": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "remove-02",
+   "chapter": "REMOVE",
+   "title": "Remove a label from a node",
+   "page": 114,
+   "graph": "remove-start",
+   "query": "MATCH (n {name: 'Peter'})\nREMOVE n:German\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[2]{name:\"Peter\",age:34}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Labels removed": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "remove-03",
+   "chapter": "REMOVE",
+   "title": "Removing multiple labels",
+   "page": 114,
+   "graph": "remove-start",
+   "query": "MATCH (n {name: 'Peter'})\nREMOVE n:German:Swedish\nRETURN n",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "n"
+    ],
+    "rows": [
+     [
+      "Node[2]{name:\"Peter\",age:34}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Labels removed": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "merge-01",
+   "chapter": "MERGE",
+   "title": "Merge single node with a label",
+   "page": 116,
+   "graph": "fig15",
+   "query": "MERGE (robert:Critic)\nRETURN robert, labels(robert)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "robert",
+     "labels(robert)"
+    ],
+    "rows": [
+     [
+      "Node[7]{}",
+      "[\"Critic\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "merge-02",
+   "chapter": "MERGE",
+   "title": "Merge single node with properties",
+   "page": 116,
+   "graph": "fig15",
+   "query": "MERGE (charlie {name: 'Charlie Sheen', age: 10})\nRETURN charlie",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "charlie"
+    ],
+    "rows": [
+     [
+      "Node[7]{name:\"Charlie Sheen\",age:10}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Properties set": 2
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "merge-03",
+   "chapter": "MERGE",
+   "title": "Merge single node specifying both label and property",
+   "page": 117,
+   "graph": "fig15",
+   "query": "MERGE (michael:Person {name: 'Michael Douglas'})\nRETURN michael.name, michael.bornIn",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "michael.name",
+     "michael.bornIn"
+    ],
+    "rows": [
+     [
+      "\"Michael Douglas\"",
+      "\"New Jersey\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "merge-04",
+   "chapter": "MERGE",
+   "title": "Merge single node derived from an existing node property",
+   "page": 117,
+   "graph": "fig15",
+   "query": "MATCH (person:Person)\nMERGE (city:City {name: person.bornIn})\nRETURN person.name, person.bornIn, city",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "person.name",
+     "person.bornIn",
+     "city"
+    ],
+    "rows": [
+     [
+      "\"Rob Reiner\"",
+      "\"New York\"",
+      "Node[7]{name:\"New York\"}"
+     ],
+     [
+      "\"Oliver Stone\"",
+      "\"New York\"",
+      "Node[7]{name:\"New York\"}"
+     ],
+     [
+      "\"Charlie Sheen\"",
+      "\"New York\"",
+      "Node[7]{name:\"New York\"}"
+     ],
+     [
+      "\"Michael Douglas\"",
+      "\"New Jersey\"",
+      "Node[8]{name:\"New Jersey\"}"
+     ],
+     [
+      "\"Martin Sheen\"",
+      "\"Ohio\"",
+      "Node[9]{name:\"Ohio\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 3,
+     "Properties set": 3,
+     "Labels added": 3
+    }
+   },
+   "check": "exact",
+   "notes": "New City node ids (7, 8, 9) depend on Person nodes being processed in id order (Rob Reiner, Oliver Stone, Charlie Sheen, Michael Douglas, Martin Sheen), as the reference's row order suggests."
+  },
+  {
+   "id": "merge-05",
+   "chapter": "MERGE",
+   "title": "Merge on a relationship",
+   "page": 118,
+   "graph": "fig15",
+   "query": "MATCH (charlie:Person {name: 'Charlie Sheen'}), (wallStreet:Movie {title: 'Wall Street'})\nMERGE (charlie)-[r:ACTED_IN]->(wallStreet)\nRETURN charlie.name, type(r), wallStreet.title",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "charlie.name",
+     "type(r)",
+     "wallStreet.title"
+    ],
+    "rows": [
+     [
+      "\"Charlie Sheen\"",
+      "\"ACTED_IN\"",
+      "\"Wall Street\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The first query line is wrapped inside the string 'Wall Street' in the PDF; rejoined with a single space."
+  },
+  {
+   "id": "merge-06",
+   "chapter": "MERGE",
+   "title": "Merge on multiple relationships",
+   "page": 119,
+   "graph": "fig15",
+   "query": "MATCH (oliver:Person {name: 'Oliver Stone'}), (reiner:Person {name: 'Rob Reiner'})\nMERGE (oliver)-[:DIRECTED]->(movie:Movie)<-[:ACTED_IN]-(reiner)\nRETURN movie",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "movie"
+    ],
+    "rows": [
+     [
+      "Node[7]{}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Relationships created": 2,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "merge-07",
+   "chapter": "MERGE",
+   "title": "Merge on an undirected relationship",
+   "page": 119,
+   "graph": "fig15",
+   "query": "MATCH (charlie:Person {name: 'Charlie Sheen'}), (oliver:Person {name: 'Oliver Stone'})\nMERGE (charlie)-[r:KNOWS]-(oliver)\nRETURN r",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "r"
+    ],
+    "rows": [
+     [
+      ":KNOWS[8]{}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Relationships created": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "merge-08",
+   "chapter": "MERGE",
+   "title": "Merge on a relationship between two existing nodes",
+   "page": 120,
+   "graph": "fig15",
+   "query": "MATCH (person:Person)\nMERGE (city:City {name: person.bornIn})\nMERGE (person)-[r:BORN_IN]->(city)\nRETURN person.name, person.bornIn, city",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "person.name",
+     "person.bornIn",
+     "city"
+    ],
+    "rows": [
+     [
+      "\"Rob Reiner\"",
+      "\"New York\"",
+      "Node[7]{name:\"New York\"}"
+     ],
+     [
+      "\"Oliver Stone\"",
+      "\"New York\"",
+      "Node[7]{name:\"New York\"}"
+     ],
+     [
+      "\"Charlie Sheen\"",
+      "\"New York\"",
+      "Node[7]{name:\"New York\"}"
+     ],
+     [
+      "\"Michael Douglas\"",
+      "\"New Jersey\"",
+      "Node[8]{name:\"New Jersey\"}"
+     ],
+     [
+      "\"Martin Sheen\"",
+      "\"Ohio\"",
+      "Node[9]{name:\"Ohio\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 3,
+     "Relationships created": 5,
+     "Properties set": 3,
+     "Labels added": 3
+    }
+   },
+   "check": "exact",
+   "notes": "New City node ids (7, 8, 9) depend on Person nodes being processed in id order."
+  },
+  {
+   "id": "merge-09",
+   "chapter": "MERGE",
+   "title": "Merge on a relationship between an existing node and a merged node derived from a node property",
+   "page": 120,
+   "graph": "fig15",
+   "query": "MATCH (person:Person)\nMERGE (person)-[r:HAS_CHAUFFEUR]->(chauffeur:Chauffeur {name: person.chauffeurName})\nRETURN person.name, person.chauffeurName, chauffeur",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "person.name",
+     "person.chauffeurName",
+     "chauffeur"
+    ],
+    "rows": [
+     [
+      "\"Rob Reiner\"",
+      "\"Ted Green\"",
+      "Node[7]{name:\"Ted Green\"}"
+     ],
+     [
+      "\"Oliver Stone\"",
+      "\"Bill White\"",
+      "Node[8]{name:\"Bill White\"}"
+     ],
+     [
+      "\"Charlie Sheen\"",
+      "\"John Brown\"",
+      "Node[9]{name:\"John Brown\"}"
+     ],
+     [
+      "\"Michael Douglas\"",
+      "\"John Brown\"",
+      "Node[10]{name:\"John Brown\"}"
+     ],
+     [
+      "\"Martin Sheen\"",
+      "\"Bob Brown\"",
+      "Node[11]{name:\"Bob Brown\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 5,
+     "Relationships created": 5,
+     "Properties set": 5,
+     "Labels added": 5
+    }
+   },
+   "check": "exact",
+   "notes": "New Chauffeur node ids (7-11) depend on Person nodes being processed in id order."
+  },
+  {
+   "id": "merge-10",
+   "chapter": "MERGE",
+   "title": "Using map parameters with MERGE",
+   "page": 121,
+   "graph": "fig15",
+   "query": "MERGE (person:Person {name: $param.name, role: $param.role})\nRETURN person.name, person.role",
+   "params": {
+    "param": {
+     "name": "Keanu Reeves",
+     "role": "Neo"
+    }
+   },
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "person.name",
+     "person.role"
+    ],
+    "rows": [
+     [
+      "\"Keanu Reeves\"",
+      "\"Neo\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Properties set": 2,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "call-01",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure using CALL",
+   "page": 123,
+   "graph": null,
+   "query": "CALL db.labels",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "label"
+    ],
+    "rows": [
+     [
+      "\"User\""
+     ],
+     [
+      "\"Administrator\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the db.labels procedure and a database whose labels are User and Administrator, which no figure defines; expected result kept for reference only."
+  },
+  {
+   "id": "call-02",
+   "chapter": "CALL[...YIELD]",
+   "title": "View the signature for a procedure",
+   "page": 124,
+   "graph": null,
+   "query": "CALL dbms.procedures() YIELD name, signature\nWHERE name='dbms.listConfig'\nRETURN signature",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "signature"
+    ],
+    "rows": [
+     [
+      "\"dbms.listConfig(searchString = :: STRING?) :: (name :: STRING?, description :: STRING?, value :: STRING?)\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the implementation-specific dbms.procedures and dbms.listConfig procedures. The result cell wraps in the PDF; rejoined with a single space."
+  },
+  {
+   "id": "call-03",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure using a quoted namespace and name",
+   "page": 124,
+   "graph": null,
+   "query": "CALL `db`.`labels`",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "label"
+    ],
+    "rows": [
+     [
+      "\"User\""
+     ],
+     [
+      "\"Administrator\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the db.labels procedure and a database whose labels are User and Administrator, which no figure defines; expected result kept for reference only."
+  },
+  {
+   "id": "call-04",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure with literal arguments",
+   "page": 125,
+   "graph": null,
+   "query": "CALL org.opencypher.procedure.example.addNodeToIndex('users', 0, 'name')",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the example procedure org.opencypher.procedure.example.addNodeToIndex and a node with id 0, neither of which is defined by the reference. Reference prints 'No data returned, and nothing was changed.'"
+  },
+  {
+   "id": "call-05",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure with parameter arguments",
+   "page": 125,
+   "graph": null,
+   "query": "CALL org.opencypher.procedure.example.addNodeToIndex",
+   "params": {
+    "indexName": "users",
+    "node": 0,
+    "propKey": "name"
+   },
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the example procedure org.opencypher.procedure.example.addNodeToIndex and a node with id 0, neither of which is defined by the reference. Reference prints 'No data returned, and nothing was changed.'"
+  },
+  {
+   "id": "call-06",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure with mixed literal and parameter arguments",
+   "page": 126,
+   "graph": null,
+   "query": "CALL org.opencypher.procedure.example.addNodeToIndex('users', $node, 'name')",
+   "params": {
+    "node": 0
+   },
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the example procedure org.opencypher.procedure.example.addNodeToIndex and a node with id 0, neither of which is defined by the reference. Reference prints 'No data returned, and nothing was changed.'"
+  },
+  {
+   "id": "call-07",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure with literal and default arguments",
+   "page": 126,
+   "graph": null,
+   "query": "CALL org.opencypher.procedure.example.addNodeToIndex('users', 0)",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the example procedure org.opencypher.procedure.example.addNodeToIndex and a node with id 0, neither of which is defined by the reference. Reference prints 'No data returned, and nothing was changed.'"
+  },
+  {
+   "id": "call-08",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure within a complex query using CALL YIELD",
+   "page": 126,
+   "graph": null,
+   "query": "CALL db.labels() YIELD label\nRETURN count(label) AS numLabels",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "numLabels"
+    ],
+    "rows": [
+     [
+      "2"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the db.labels procedure and a database whose labels are User and Administrator, which no figure defines; expected result kept for reference only."
+  },
+  {
+   "id": "call-09",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure and filter its results",
+   "page": 127,
+   "graph": null,
+   "query": "CALL db.labels() YIELD label\nWHERE label CONTAINS 'User'\nRETURN count(label) AS numLabels",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "numLabels"
+    ],
+    "rows": [
+     [
+      "1"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the db.labels procedure and a database whose labels are User and Administrator, which no figure defines; expected result kept for reference only."
+  },
+  {
+   "id": "call-10",
+   "chapter": "CALL[...YIELD]",
+   "title": "Call a procedure within a complex query and rename its outputs",
+   "page": 127,
+   "graph": null,
+   "query": "CALL db.propertyKeys() YIELD propertyKey AS prop\nMATCH (n)\nWHERE n[prop] IS NOT NULL RETURN prop, count(n) AS numNodes",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "prop",
+     "numNodes"
+    ],
+    "rows": [
+     [
+      "\"name\"",
+      "1"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs the db.propertyKeys procedure and a database with exactly one node having a name property, which no figure defines."
+  },
+  {
+   "id": "union-01",
+   "chapter": "UNION",
+   "title": "Combine two queries and retain duplicates",
+   "page": 129,
+   "graph": "fig16",
+   "query": "MATCH (n:Actor)\nRETURN n.name AS name\nUNION ALL MATCH (n:Movie)\nRETURN n.title AS name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "name"
+    ],
+    "rows": [
+     [
+      "\"Anthony Hopkins\""
+     ],
+     [
+      "\"Helen Mirren\""
+     ],
+     [
+      "\"Hitchcock\""
+     ],
+     [
+      "\"Hitchcock\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "union-02",
+   "chapter": "UNION",
+   "title": "Combine two queries and remove duplicates",
+   "page": 129,
+   "graph": "fig16",
+   "query": "MATCH (n:Actor)\nRETURN n.name AS name\nUNION\nMATCH (n:Movie)\nRETURN n.title AS name",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "name"
+    ],
+    "rows": [
+     [
+      "\"Anthony Hopkins\""
+     ],
+     [
+      "\"Helen Mirren\""
+     ],
+     [
+      "\"Hitchcock\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "state-visibility-01",
+   "chapter": "State visibility and behaviour between clauses",
+   "title": "Example query 1",
+   "page": 130,
+   "graph": null,
+   "query": "MATCH (a)\nCREATE ()",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result; it only explains that a lazy MATCH would loop forever."
+  },
+  {
+   "id": "state-visibility-02",
+   "chapter": "State visibility and behaviour between clauses",
+   "title": "Example query 2",
+   "page": 131,
+   "graph": "state-visibility-start",
+   "query": "MATCH ()\nCREATE ()\nWITH *\nMATCH ()\nCREATE ()",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 10
+    }
+   },
+   "check": "exact",
+   "notes": "The reference gives no result block; 'Given a database containing two nodes', its table states the outcome: 10 nodes created (12 nodes in total). No RETURN, so no rows."
+  },
+  {
+   "id": "state-visibility-03",
+   "chapter": "State visibility and behaviour between clauses",
+   "title": "Example query 3",
+   "page": 131,
+   "graph": null,
+   "query": "CREATE (a:X)\nRETURN a AS column\nUNION\nMATCH (x:X)\nCREATE ()\nRETURN x as column",
+   "params": {},
+   "expect": {
+    "kind": "empty",
+    "columns": [],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result; it only says the MATCH after UNION finds the node created before the UNION."
+  },
+  {
+   "id": "predicate-functions-01",
+   "chapter": "Predicate functions",
+   "title": "exists()",
+   "page": 137,
+   "graph": "fig17",
+   "query": "MATCH (n)\nWHERE exists(n.surname)\nRETURN n.name AS name, n.surname AS surname",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "name",
+     "surname"
+    ],
+    "rows": [
+     [
+      "\"Bob\"",
+      "\"Smith\""
+     ],
+     [
+      "\"Charlie\"",
+      "\"Brown\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The reference prints the surname cells without double quotes (Smith, Brown) although they are strings; copied verbatim. The reference prints the surname cells without quotes; they are strings, so quotes were added."
+  },
+  {
+   "id": "scalar-functions-01",
+   "chapter": "Scalar functions",
+   "title": "coalesce()",
+   "page": 139,
+   "graph": "fig18",
+   "query": "MATCH (a)\nWHERE a.name = 'Alice'\nRETURN coalesce(a.hairColor, a.eyes)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "coalesce(a.hairColor, a.eyes)"
+    ],
+    "rows": [
+     [
+      "\"brown\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-02",
+   "chapter": "Scalar functions",
+   "title": "endNode()",
+   "page": 139,
+   "graph": "fig18",
+   "query": "MATCH (x:Developer)-[r]-()\nRETURN endNode(r)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "endNode(r)"
+    ],
+    "rows": [
+     [
+      "Node[2]{name:\"Charlie\",age:53,eyes:\"green\"}"
+     ],
+     [
+      "Node[1]{name:\"Bob\",age:25,eyes:\"blue\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-03",
+   "chapter": "Scalar functions",
+   "title": "head()",
+   "page": 140,
+   "graph": "fig18",
+   "query": "MATCH (a)\nWHERE a.name = 'Eskil'\nRETURN a.array, head(a.array)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.array",
+     "head(a.array)"
+    ],
+    "rows": [
+     [
+      "[\"one\",\"two\",\"three\"]",
+      "\"one\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-04",
+   "chapter": "Scalar functions",
+   "title": "id()",
+   "page": 141,
+   "graph": "fig18",
+   "query": "MATCH (a)\nRETURN id(a)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "id(a)"
+    ],
+    "rows": [
+     [
+      "0"
+     ],
+     [
+      "1"
+     ],
+     [
+      "2"
+     ],
+     [
+      "3"
+     ],
+     [
+      "4"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-05",
+   "chapter": "Scalar functions",
+   "title": "last()",
+   "page": 142,
+   "graph": "fig18",
+   "query": "MATCH (a)\nWHERE a.name = 'Eskil'\nRETURN a.array, last(a.array)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.array",
+     "last(a.array)"
+    ],
+    "rows": [
+     [
+      "[\"one\",\"two\",\"three\"]",
+      "\"three\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-06",
+   "chapter": "Scalar functions",
+   "title": "length()",
+   "page": 142,
+   "graph": "fig18",
+   "query": "MATCH p = (a)-[]->(b)-[]->(c)\nWHERE a.name = 'Alice'\nRETURN length(p)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "length(p)"
+    ],
+    "rows": [
+     [
+      "2"
+     ],
+     [
+      "2"
+     ],
+     [
+      "2"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-07",
+   "chapter": "Scalar functions",
+   "title": "properties()",
+   "page": 143,
+   "graph": "fig18",
+   "query": "CREATE (p:Person {name: 'Stefan', city: 'Berlin'})\nRETURN properties(p)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "properties(p)"
+    ],
+    "rows": [
+     [
+      "{name -> \"Stefan\", city -> \"Berlin\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {
+     "Nodes created": 1,
+     "Properties set": 2,
+     "Labels added": 1
+    }
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-08",
+   "chapter": "Scalar functions",
+   "title": "size()",
+   "page": 144,
+   "graph": "fig18",
+   "query": "RETURN size(['Alice', 'Bob'])",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "size(['Alice', 'Bob'])"
+    ],
+    "rows": [
+     [
+      "2"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-09",
+   "chapter": "Scalar functions",
+   "title": "size() applied to pattern expression",
+   "page": 144,
+   "graph": "fig18",
+   "query": "MATCH (a)\nWHERE a.name = 'Alice'\nRETURN size((a)-[]->()-[]->()) AS fof",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "fof"
+    ],
+    "rows": [
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-10",
+   "chapter": "Scalar functions",
+   "title": "size() applied to string",
+   "page": 145,
+   "graph": "fig18",
+   "query": "MATCH (a)\nWHERE size(a.name)> 6\nRETURN size(a.name)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "size(a.name)"
+    ],
+    "rows": [
+     [
+      "7"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-11",
+   "chapter": "Scalar functions",
+   "title": "startNode()",
+   "page": 146,
+   "graph": "fig18",
+   "query": "MATCH (x:Developer)-[r]-()\nRETURN startNode(r)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "startNode(r)"
+    ],
+    "rows": [
+     [
+      "Node[0]{name:\"Alice\",age:38,eyes:\"brown\"}"
+     ],
+     [
+      "Node[0]{name:\"Alice\",age:38,eyes:\"brown\"}"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-12",
+   "chapter": "Scalar functions",
+   "title": "timestamp()",
+   "page": 146,
+   "graph": "fig18",
+   "query": "RETURN timestamp()",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "timestamp()"
+    ],
+    "rows": [
+     [
+      "1509846444978"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "rowcount",
+   "notes": "timestamp() depends on the current time."
+  },
+  {
+   "id": "scalar-functions-13",
+   "chapter": "Scalar functions",
+   "title": "toBoolean()",
+   "page": 147,
+   "graph": "fig18",
+   "query": "RETURN toBoolean('TRUE'), toBoolean('not a boolean')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "toBoolean('TRUE')",
+     "toBoolean('not a boolean')"
+    ],
+    "rows": [
+     [
+      "true",
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-14",
+   "chapter": "Scalar functions",
+   "title": "toFloat()",
+   "page": 148,
+   "graph": "fig18",
+   "query": "RETURN toFloat('11.5'), toFloat('not a number')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "toFloat('11.5')",
+     "toFloat('not a number')"
+    ],
+    "rows": [
+     [
+      "11.5",
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-15",
+   "chapter": "Scalar functions",
+   "title": "toInteger()",
+   "page": 149,
+   "graph": "fig18",
+   "query": "RETURN toInteger('42'), toInteger('not a number')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "toInteger('42')",
+     "toInteger('not a number')"
+    ],
+    "rows": [
+     [
+      "42",
+      "<null>"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "scalar-functions-16",
+   "chapter": "Scalar functions",
+   "title": "type()",
+   "page": 149,
+   "graph": "fig18",
+   "query": "MATCH (n)-[r]->()\nWHERE n.name = 'Alice'\nRETURN type(r)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "type(r)"
+    ],
+    "rows": [
+     [
+      "\"KNOWS\""
+     ],
+     [
+      "\"KNOWS\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-01",
+   "chapter": "Aggregating functions",
+   "title": "avg()",
+   "page": 151,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN avg(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "avg(n.age)"
+    ],
+    "rows": [
+     [
+      "30.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-02",
+   "chapter": "Aggregating functions",
+   "title": "collect()",
+   "page": 152,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN collect(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "collect(n.age)"
+    ],
+    "rows": [
+     [
+      "[13,33,44]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-03",
+   "chapter": "Aggregating functions",
+   "title": "Using count(*) to return the number of nodes",
+   "page": 153,
+   "graph": "fig19",
+   "query": "MATCH (n {name: 'A'})-[]->(x)\nRETURN labels(n), n.age, count(*)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "labels(n)",
+     "n.age",
+     "count(*)"
+    ],
+    "rows": [
+     [
+      "[\"Person\"]",
+      "13",
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-04",
+   "chapter": "Aggregating functions",
+   "title": "Using count(*) to group and count relationship types",
+   "page": 153,
+   "graph": "fig19",
+   "query": "MATCH (n {name: 'A'})-[r]->()\nRETURN type(r), count(*)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "type(r)",
+     "count(*)"
+    ],
+    "rows": [
+     [
+      "\"KNOWS\"",
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-05",
+   "chapter": "Aggregating functions",
+   "title": "Using count(expression) to return the number of values",
+   "page": 154,
+   "graph": "fig19",
+   "query": "MATCH (n {name: 'A'})-[]->(x)\nRETURN count(x)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "count(x)"
+    ],
+    "rows": [
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-06",
+   "chapter": "Aggregating functions",
+   "title": "Counting non-null values",
+   "page": 154,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN count(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "count(n.age)"
+    ],
+    "rows": [
+     [
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-07",
+   "chapter": "Aggregating functions",
+   "title": "Counting with and without duplicates",
+   "page": 155,
+   "graph": "fig19",
+   "query": "MATCH (me:Person)-[]->(friend:Person)-[]->(friend_of_friend:Person)\nWHERE me.name = 'A'\nRETURN count(DISTINCT friend_of_friend), count(friend_of_friend)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "count(DISTINCT friend_of_friend)",
+     "count(friend_of_friend)"
+    ],
+    "rows": [
+     [
+      "1",
+      "2"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-08",
+   "chapter": "Aggregating functions",
+   "title": "max()",
+   "page": 155,
+   "graph": "fig19",
+   "query": "UNWIND [1, 'a', NULL, 0.2, 'b', '1', '99'] AS val\nRETURN max(val)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "max(val)"
+    ],
+    "rows": [
+     [
+      "1"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-09",
+   "chapter": "Aggregating functions",
+   "title": "max()",
+   "page": 156,
+   "graph": "fig19",
+   "query": "UNWIND [[1, 'a', 89],[1, 2]] AS val\nRETURN max(val)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "max(val)"
+    ],
+    "rows": [
+     [
+      "[1,2]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-10",
+   "chapter": "Aggregating functions",
+   "title": "max()",
+   "page": 156,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN max(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "max(n.age)"
+    ],
+    "rows": [
+     [
+      "44"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-11",
+   "chapter": "Aggregating functions",
+   "title": "min()",
+   "page": 157,
+   "graph": "fig19",
+   "query": "UNWIND [1, 'a', NULL, 0.2, 'b', '1', '99'] AS val\nRETURN min(val)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "min(val)"
+    ],
+    "rows": [
+     [
+      "\"1\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-12",
+   "chapter": "Aggregating functions",
+   "title": "min()",
+   "page": 157,
+   "graph": "fig19",
+   "query": "UNWIND ['d',[1, 2],['a', 'c', 23]] AS val\nRETURN min(val)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "min(val)"
+    ],
+    "rows": [
+     [
+      "[\"a\",\"c\",23]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-13",
+   "chapter": "Aggregating functions",
+   "title": "min()",
+   "page": 158,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN min(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "min(n.age)"
+    ],
+    "rows": [
+     [
+      "13"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-14",
+   "chapter": "Aggregating functions",
+   "title": "percentileCont()",
+   "page": 158,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN percentileCont(n.age, 0.4)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "percentileCont(n.age, 0.4)"
+    ],
+    "rows": [
+     [
+      "29.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-15",
+   "chapter": "Aggregating functions",
+   "title": "percentileDisc()",
+   "page": 159,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN percentileDisc(n.age, 0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "percentileDisc(n.age, 0.5)"
+    ],
+    "rows": [
+     [
+      "33"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-16",
+   "chapter": "Aggregating functions",
+   "title": "stDev()",
+   "page": 160,
+   "graph": "fig19",
+   "query": "MATCH (n)\nWHERE n.name IN ['A', 'B', 'C']\nRETURN stDev(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "stDev(n.age)"
+    ],
+    "rows": [
+     [
+      "15.716233645501712"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-17",
+   "chapter": "Aggregating functions",
+   "title": "stDevP()",
+   "page": 161,
+   "graph": "fig19",
+   "query": "MATCH (n)\nWHERE n.name IN ['A', 'B', 'C']\nRETURN stDevP(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "stDevP(n.age)"
+    ],
+    "rows": [
+     [
+      "12.832251036613439"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "aggregating-functions-18",
+   "chapter": "Aggregating functions",
+   "title": "sum()",
+   "page": 162,
+   "graph": "fig19",
+   "query": "MATCH (n:Person)\nRETURN sum(n.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "sum(n.age)"
+    ],
+    "rows": [
+     [
+      "90"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "list-functions-01",
+   "chapter": "List functions",
+   "title": "keys()",
+   "page": 163,
+   "graph": "fig20",
+   "query": "MATCH (a)\nWHERE a.name = 'Alice'\nRETURN keys(a)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "keys(a)"
+    ],
+    "rows": [
+     [
+      "[\"name\",\"age\",\"eyes\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "list-functions-02",
+   "chapter": "List functions",
+   "title": "labels()",
+   "page": 164,
+   "graph": "fig20",
+   "query": "MATCH (a)\nWHERE a.name = 'Alice'\nRETURN labels(a)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "labels(a)"
+    ],
+    "rows": [
+     [
+      "[\"Person\",\"Developer\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "list-functions-03",
+   "chapter": "List functions",
+   "title": "nodes()",
+   "page": 164,
+   "graph": "fig20",
+   "query": "MATCH p = (a)-[]->(b)-[]->(c)\nWHERE a.name = 'Alice' AND c.name = 'Eskil'\nRETURN nodes(p)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "nodes(p)"
+    ],
+    "rows": [
+     [
+      "[Node[0]{name:\"Alice\",age:38,eyes:\"brown\"},Node[1]{name:\"Bob\",age:25,eyes:\"blue\"},Node[4]{array:[\"one\",\"two\",\"three\"],name:\"Eskil\",age:41,eyes:\"blue\"}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The cell wraps across two lines in the reference; rejoined."
+  },
+  {
+   "id": "list-functions-04",
+   "chapter": "List functions",
+   "title": "range()",
+   "page": 165,
+   "graph": "fig20",
+   "query": "RETURN range(0, 10), range(2, 18, 3)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "range(0, 10)",
+     "range(2, 18, 3)"
+    ],
+    "rows": [
+     [
+      "[0,1,2,3,4,5,6,7,8,9,10]",
+      "[2,5,8,11,14,17]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "list-functions-05",
+   "chapter": "List functions",
+   "title": "relationships()",
+   "page": 166,
+   "graph": "fig20",
+   "query": "MATCH p = (a)-[]->(b)-[]->(c)\nWHERE a.name = 'Alice' AND c.name = 'Eskil'\nRETURN relationships(p)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "relationships(p)"
+    ],
+    "rows": [
+     [
+      "[:KNOWS[0]{},:MARRIED[4]{}]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "list-functions-06",
+   "chapter": "List functions",
+   "title": "reverse()",
+   "page": 167,
+   "graph": null,
+   "query": "WITH [4923, 'abc', 521, NULL, 487] AS ids\nRETURN reverse(ids)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "reverse(ids)"
+    ],
+    "rows": [
+     [
+      "[487,<null>,521,\"abc\",4923]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "list-functions-07",
+   "chapter": "List functions",
+   "title": "tail()",
+   "page": 167,
+   "graph": "fig20",
+   "query": "MATCH (a)\nWHERE a.name = 'Eskil'\nRETURN a.array, tail(a.array)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.array",
+     "tail(a.array)"
+    ],
+    "rows": [
+     [
+      "[\"one\",\"two\",\"three\"]",
+      "[\"two\",\"three\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "Uses Figure 20 (List functions chapter graph), which is defined outside part 6."
+  },
+  {
+   "id": "math-numeric-01",
+   "chapter": "Mathematical functions - numeric",
+   "title": "abs()",
+   "page": 169,
+   "graph": "fig21",
+   "query": "MATCH (a), (e)\nWHERE a.name = 'Alice' AND e.name = 'Eskil'\nRETURN a.age, e.age, abs(a.age - e.age)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a.age",
+     "e.age",
+     "abs(a.age - e.age)"
+    ],
+    "rows": [
+     [
+      "38",
+      "41",
+      "3"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-numeric-02",
+   "chapter": "Mathematical functions - numeric",
+   "title": "ceil()",
+   "page": 169,
+   "graph": "fig21",
+   "query": "RETURN ceil(0.1)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "ceil(0.1)"
+    ],
+    "rows": [
+     [
+      "1.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-numeric-03",
+   "chapter": "Mathematical functions - numeric",
+   "title": "floor()",
+   "page": 170,
+   "graph": "fig21",
+   "query": "RETURN floor(0.9)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "floor(0.9)"
+    ],
+    "rows": [
+     [
+      "0.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-numeric-04",
+   "chapter": "Mathematical functions - numeric",
+   "title": "rand()",
+   "page": 170,
+   "graph": "fig21",
+   "query": "RETURN rand()",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "rand()"
+    ],
+    "rows": [
+     [
+      "0.3586784748902053"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "rowcount",
+   "notes": "rand() returns a random value; only the row count is checked."
+  },
+  {
+   "id": "math-numeric-05",
+   "chapter": "Mathematical functions - numeric",
+   "title": "round()",
+   "page": 171,
+   "graph": "fig21",
+   "query": "RETURN round(3.141592)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "round(3.141592)"
+    ],
+    "rows": [
+     [
+      "3.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-numeric-06",
+   "chapter": "Mathematical functions - numeric",
+   "title": "sign()",
+   "page": 172,
+   "graph": "fig21",
+   "query": "RETURN sign(-17), sign(0.1)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "sign(-17)",
+     "sign(0.1)"
+    ],
+    "rows": [
+     [
+      "-1",
+      "1"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-logarithmic-01",
+   "chapter": "Mathematical functions - logarithmic",
+   "title": "e()",
+   "page": 173,
+   "graph": null,
+   "query": "RETURN e()",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "e()"
+    ],
+    "rows": [
+     [
+      "2.718281828459045"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-logarithmic-02",
+   "chapter": "Mathematical functions - logarithmic",
+   "title": "exp()",
+   "page": 173,
+   "graph": null,
+   "query": "RETURN exp(2)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "exp(2)"
+    ],
+    "rows": [
+     [
+      "7.38905609893065"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-logarithmic-03",
+   "chapter": "Mathematical functions - logarithmic",
+   "title": "log()",
+   "page": 174,
+   "graph": null,
+   "query": "RETURN log(27)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "log(27)"
+    ],
+    "rows": [
+     [
+      "3.295836866004329"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-logarithmic-04",
+   "chapter": "Mathematical functions - logarithmic",
+   "title": "log10()",
+   "page": 175,
+   "graph": null,
+   "query": "RETURN log10(27)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "log10(27)"
+    ],
+    "rows": [
+     [
+      "1.4313637641589874"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-logarithmic-05",
+   "chapter": "Mathematical functions - logarithmic",
+   "title": "sqrt()",
+   "page": 175,
+   "graph": null,
+   "query": "RETURN sqrt(256)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "sqrt(256)"
+    ],
+    "rows": [
+     [
+      "16.0"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-01",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "acos()",
+   "page": 177,
+   "graph": null,
+   "query": "RETURN acos(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "acos(0.5)"
+    ],
+    "rows": [
+     [
+      "1.0471975511965979"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-02",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "asin()",
+   "page": 177,
+   "graph": null,
+   "query": "RETURN asin(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "asin(0.5)"
+    ],
+    "rows": [
+     [
+      "0.5235987755982989"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-03",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "atan()",
+   "page": 178,
+   "graph": null,
+   "query": "RETURN atan(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "atan(0.5)"
+    ],
+    "rows": [
+     [
+      "0.4636476090008061"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-04",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "atan2()",
+   "page": 179,
+   "graph": null,
+   "query": "RETURN atan2(0.5, 0.6)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "atan2(0.5, 0.6)"
+    ],
+    "rows": [
+     [
+      "0.6947382761967033"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-05",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "cos()",
+   "page": 179,
+   "graph": null,
+   "query": "RETURN cos(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "cos(0.5)"
+    ],
+    "rows": [
+     [
+      "0.8775825618903728"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-06",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "cot()",
+   "page": 180,
+   "graph": null,
+   "query": "RETURN cot(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "cot(0.5)"
+    ],
+    "rows": [
+     [
+      "1.830487721712452"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-07",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "degrees()",
+   "page": 181,
+   "graph": null,
+   "query": "RETURN degrees(3.14159)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "degrees(3.14159)"
+    ],
+    "rows": [
+     [
+      "179.99984796050427"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-08",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "pi()",
+   "page": 181,
+   "graph": null,
+   "query": "RETURN pi()",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "pi()"
+    ],
+    "rows": [
+     [
+      "3.141592653589793"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-09",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "radians()",
+   "page": 182,
+   "graph": null,
+   "query": "RETURN radians(180)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "radians(180)"
+    ],
+    "rows": [
+     [
+      "3.141592653589793"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-10",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "sin()",
+   "page": 183,
+   "graph": null,
+   "query": "RETURN sin(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "sin(0.5)"
+    ],
+    "rows": [
+     [
+      "0.479425538604203"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "math-trigonometric-11",
+   "chapter": "Mathematical functions - trigonometric",
+   "title": "tan()",
+   "page": 183,
+   "graph": null,
+   "query": "RETURN tan(0.5)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "tan(0.5)"
+    ],
+    "rows": [
+     [
+      "0.5463024898437905"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-01",
+   "chapter": "String functions",
+   "title": "left()",
+   "page": 185,
+   "graph": null,
+   "query": "RETURN left('hello', 3)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "left('hello', 3)"
+    ],
+    "rows": [
+     [
+      "\"hel\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-02",
+   "chapter": "String functions",
+   "title": "lTrim()",
+   "page": 185,
+   "graph": null,
+   "query": "RETURN lTrim(' hello')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "lTrim(' hello')"
+    ],
+    "rows": [
+     [
+      "\"hello\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-03",
+   "chapter": "String functions",
+   "title": "replace()",
+   "page": 186,
+   "graph": null,
+   "query": "RETURN replace(\"hello\", \"l\", \"w\")",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "replace(\"hello\", \"l\", \"w\")"
+    ],
+    "rows": [
+     [
+      "\"hewwo\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-04",
+   "chapter": "String functions",
+   "title": "reverse()",
+   "page": 187,
+   "graph": null,
+   "query": "RETURN reverse('anagram')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "reverse('anagram')"
+    ],
+    "rows": [
+     [
+      "\"margana\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-05",
+   "chapter": "String functions",
+   "title": "right()",
+   "page": 188,
+   "graph": null,
+   "query": "RETURN right('hello', 3)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "right('hello', 3)"
+    ],
+    "rows": [
+     [
+      "\"llo\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-06",
+   "chapter": "String functions",
+   "title": "rTrim()",
+   "page": 188,
+   "graph": null,
+   "query": "RETURN rTrim('hello ')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "rTrim('hello ')"
+    ],
+    "rows": [
+     [
+      "\"hello\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-07",
+   "chapter": "String functions",
+   "title": "split()",
+   "page": 189,
+   "graph": null,
+   "query": "RETURN split('one,two', ',')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "split('one,two', ',')"
+    ],
+    "rows": [
+     [
+      "[\"one\",\"two\"]"
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-08",
+   "chapter": "String functions",
+   "title": "substring()",
+   "page": 190,
+   "graph": null,
+   "query": "RETURN substring('hello', 1, 3), substring('hello', 2)",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "substring('hello', 1, 3)",
+     "substring('hello', 2)"
+    ],
+    "rows": [
+     [
+      "\"ell\"",
+      "\"llo\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-09",
+   "chapter": "String functions",
+   "title": "toLower()",
+   "page": 190,
+   "graph": null,
+   "query": "RETURN toLower('HELLO')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "toLower('HELLO')"
+    ],
+    "rows": [
+     [
+      "\"hello\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-10",
+   "chapter": "String functions",
+   "title": "toString()",
+   "page": 191,
+   "graph": null,
+   "query": "RETURN toString(11.5), toString('already a string'), toString(TRUE )",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "toString(11.5)",
+     "toString('already a string')",
+     "toString(true)"
+    ],
+    "rows": [
+     [
+      "\"11.5\"",
+      "\"already a string\"",
+      "\"true\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": "The reference prints the third column header as toString(true) although the query text is toString(TRUE )."
+  },
+  {
+   "id": "string-functions-11",
+   "chapter": "String functions",
+   "title": "toUpper()",
+   "page": 192,
+   "graph": null,
+   "query": "RETURN toUpper('hello')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "toUpper('hello')"
+    ],
+    "rows": [
+     [
+      "\"HELLO\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "string-functions-12",
+   "chapter": "String functions",
+   "title": "trim()",
+   "page": 192,
+   "graph": null,
+   "query": "RETURN trim(' hello ')",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "trim(' hello ')"
+    ],
+    "rows": [
+     [
+      "\"hello\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "exact",
+   "notes": ""
+  },
+  {
+   "id": "user-defined-functions-01",
+   "chapter": "User-defined functions",
+   "title": "Call a user-defined function",
+   "page": 193,
+   "graph": null,
+   "query": "MATCH (n:Member)\nRETURN org.opencypher.function.example.join(collect(n.name)) AS members",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "members"
+    ],
+    "rows": [
+     [
+      "\"John,Paul,George,Ringo\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs :Member nodes (John, Paul, George, Ringo) that are not given in any figure, and the user-defined function org.opencypher.function.example.join; the reference result is kept for information only."
+  },
+  {
+   "id": "user-defined-functions-02",
+   "chapter": "User-defined functions",
+   "title": "Call a user-defined aggregation function",
+   "page": 193,
+   "graph": null,
+   "query": "MATCH (n:Member)\nRETURN org.opencypher.function.example.longestString(n.name) AS member",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "member"
+    ],
+    "rows": [
+     [
+      "\"George\""
+     ]
+    ],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "Needs :Member nodes that are not given in any figure, and the user-defined aggregation function org.opencypher.function.example.longestString; the reference result is kept for information only."
+  },
+  {
+   "id": "compatibility-01",
+   "chapter": "Compatibility and versioning",
+   "title": "Specify the Cypher version",
+   "page": 196,
+   "graph": null,
+   "query": "CYPHER 9\nMATCH (a)-[]->(b)\nRETURN a, b",
+   "params": {},
+   "expect": {
+    "kind": "rows",
+    "columns": [
+     "a",
+     "b"
+    ],
+    "rows": [],
+    "ordered": false,
+    "stats": {}
+   },
+   "check": "no-error",
+   "notes": "The reference shows no result for this example; it only checks that the CYPHER 9 version prefix is accepted."
+  }
+ ]
+}

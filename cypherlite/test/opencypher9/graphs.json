@@ -1,0 +1,2187 @@
+{
+ "fig1": {
+  "chapter": "Patterns",
+  "page": 12,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "Anders"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Dilshad"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Cesar"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "Becky"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "name": "Filipa"
+    }
+   },
+   {
+    "id": 5,
+    "labels": [],
+    "properties": {
+     "name": "Emil"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 5,
+    "type": "KNOWS",
+    "start": 3,
+    "end": 5,
+    "properties": {}
+   }
+  ]
+ },
+ "fig2": {
+  "chapter": "Lists",
+  "page": 20,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Martin Sheen"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "realName": "Carlos Irwin Estévez",
+     "name": "Charlie Sheen"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Wall Street",
+     "year": 1987
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Apocalypse Now",
+     "year": 1979
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Red Dawn",
+     "year": 1984
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 2,
+    "properties": {}
+   }
+  ]
+ },
+ "fig3": {
+  "chapter": "Maps",
+  "page": 20,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Martin Sheen"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "realName": "Carlos Irwin Estévez",
+     "name": "Charlie Sheen"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Wall Street",
+     "year": 1987
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Apocalypse Now",
+     "year": 1979
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Red Dawn",
+     "year": 1984
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 2,
+    "properties": {}
+   }
+  ]
+ },
+ "fig4": {
+  "chapter": "CASE expressions",
+  "page": 38,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "A"
+    ],
+    "properties": {
+     "name": "Alice",
+     "age": 38,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "B"
+    ],
+    "properties": {
+     "name": "Bob",
+     "age": 25,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "C"
+    ],
+    "properties": {
+     "name": "Charlie",
+     "age": 53,
+     "eyes": "green"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "D"
+    ],
+    "properties": {
+     "name": "Daniel",
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "E"
+    ],
+    "properties": {
+     "array": [
+      "one",
+      "two",
+      "three"
+     ],
+     "name": "Eskil",
+     "age": 41,
+     "eyes": "blue"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "MARRIED",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig5": {
+  "chapter": "MATCH",
+  "page": 58,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Charlie Sheen"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Martin Sheen"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Michael Douglas"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Oliver Stone"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Rob Reiner"
+    }
+   },
+   {
+    "id": 5,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Wall Street"
+    }
+   },
+   {
+    "id": 6,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "The American President"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 5,
+    "properties": {
+     "role": "Bud Fox"
+    }
+   },
+   {
+    "id": 1,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 5,
+    "properties": {
+     "role": "Carl Fox"
+    }
+   },
+   {
+    "id": 2,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 5,
+    "properties": {
+     "role": "Gordon Gekko"
+    }
+   },
+   {
+    "id": 3,
+    "type": "DIRECTED",
+    "start": 3,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 6,
+    "properties": {
+     "role": "A.J. MacInerney"
+    }
+   },
+   {
+    "id": 5,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 6,
+    "properties": {
+     "role": "President Andrew Shepherd"
+    }
+   },
+   {
+    "id": 6,
+    "type": "DIRECTED",
+    "start": 4,
+    "end": 6,
+    "properties": {}
+   }
+  ]
+ },
+ "fig6": {
+  "chapter": "MATCH",
+  "page": 63,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Charlie Sheen"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Martin Sheen"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Michael Douglas"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Oliver Stone"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Rob Reiner"
+    }
+   },
+   {
+    "id": 5,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Wall Street"
+    }
+   },
+   {
+    "id": 6,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "The American President"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 5,
+    "properties": {
+     "role": "Bud Fox"
+    }
+   },
+   {
+    "id": 1,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 5,
+    "properties": {
+     "role": "Carl Fox"
+    }
+   },
+   {
+    "id": 2,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 5,
+    "properties": {
+     "role": "Gordon Gekko"
+    }
+   },
+   {
+    "id": 3,
+    "type": "DIRECTED",
+    "start": 3,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 6,
+    "properties": {
+     "role": "A.J. MacInerney"
+    }
+   },
+   {
+    "id": 5,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 6,
+    "properties": {
+     "role": "President Andrew Shepherd"
+    }
+   },
+   {
+    "id": 6,
+    "type": "DIRECTED",
+    "start": 4,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 7,
+    "type": "TYPE WITH SPACE",
+    "start": 4,
+    "end": 0,
+    "properties": {}
+   }
+  ]
+ },
+ "fig7": {
+  "chapter": "MATCH",
+  "page": 65,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Charlie Sheen"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Martin Sheen"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Michael Douglas"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Oliver Stone"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Rob Reiner"
+    }
+   },
+   {
+    "id": 5,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Wall Street"
+    }
+   },
+   {
+    "id": 6,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "The American President"
+    }
+   },
+   {
+    "id": 20,
+    "labels": [
+     "UNBLOCKED"
+    ],
+    "properties": {}
+   },
+   {
+    "id": 21,
+    "labels": [
+     "BLOCKED"
+    ],
+    "properties": {}
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 5,
+    "properties": {
+     "role": "Bud Fox"
+    }
+   },
+   {
+    "id": 1,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 5,
+    "properties": {
+     "role": "Carl Fox"
+    }
+   },
+   {
+    "id": 2,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 5,
+    "properties": {
+     "role": "Gordon Gekko"
+    }
+   },
+   {
+    "id": 3,
+    "type": "DIRECTED",
+    "start": 3,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 6,
+    "properties": {
+     "role": "A.J. MacInerney"
+    }
+   },
+   {
+    "id": 5,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 6,
+    "properties": {
+     "role": "President Andrew Shepherd"
+    }
+   },
+   {
+    "id": 6,
+    "type": "DIRECTED",
+    "start": 4,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 20,
+    "type": "X",
+    "start": 0,
+    "end": 20,
+    "properties": {
+     "blocked": false
+    }
+   },
+   {
+    "id": 21,
+    "type": "X",
+    "start": 1,
+    "end": 20,
+    "properties": {
+     "blocked": false
+    }
+   },
+   {
+    "id": 22,
+    "type": "X",
+    "start": 0,
+    "end": 21,
+    "properties": {
+     "blocked": true
+    }
+   },
+   {
+    "id": 23,
+    "type": "X",
+    "start": 1,
+    "end": 21,
+    "properties": {
+     "blocked": false
+    }
+   }
+  ]
+ },
+ "fig8": {
+  "chapter": "OPTIONAL MATCH",
+  "page": 69,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Charlie Sheen"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Martin Sheen"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Michael Douglas"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Oliver Stone"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "Rob Reiner"
+    }
+   },
+   {
+    "id": 5,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Wall Street"
+    }
+   },
+   {
+    "id": 6,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "The American President"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 0,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "DIRECTED",
+    "start": 3,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 1,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 5,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 6,
+    "type": "DIRECTED",
+    "start": 4,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 7,
+    "type": "FATHER",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   }
+  ]
+ },
+ "fig9": {
+  "chapter": "RETURN",
+  "page": 75,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "A",
+     "happy": "Yes!",
+     "age": 55
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "B"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "BLOCKS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   }
+  ]
+ },
+ "fig10": {
+  "chapter": "WITH",
+  "page": 79,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "Anders"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Bossman"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Ceasar"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "David"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "name": "Emil"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "BLOCKS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 3,
+    "end": 0,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 5,
+    "type": "BLOCKS",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   }
+  ]
+ },
+ "fig11": {
+  "chapter": "WHERE",
+  "page": 84,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Swedish"
+    ],
+    "properties": {
+     "name": "Andres",
+     "age": 36,
+     "belt": "white"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "address": "Sweden/Malmo",
+     "name": "Tobias",
+     "age": 25
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "email": "peter_n@example.com",
+     "name": "Peter",
+     "age": 35
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {
+     "since": 1999
+    }
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {
+     "since": 2012
+    }
+   }
+  ]
+ },
+ "fig12": {
+  "chapter": "ORDER BY",
+  "page": 94,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "A",
+     "age": 34,
+     "length": 170
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "B",
+     "age": 34
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "C",
+     "age": 32,
+     "length": 185
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 2,
+    "properties": {}
+   }
+  ]
+ },
+ "fig13": {
+  "chapter": "SKIP",
+  "page": 96,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "A"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "B"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "C"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "D"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "name": "E"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig14": {
+  "chapter": "LIMIT",
+  "page": 98,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "A"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "B"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "C"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "D"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "name": "E"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig15": {
+  "chapter": "MERGE",
+  "page": 116,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "chauffeurName": "Ted Green",
+     "name": "Rob Reiner",
+     "bornIn": "New York"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "chauffeurName": "Bill White",
+     "name": "Oliver Stone",
+     "bornIn": "New York"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "chauffeurName": "John Brown",
+     "name": "Charlie Sheen",
+     "bornIn": "New York"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "bornIn": "New Jersey",
+     "chauffeurName": "John Brown",
+     "name": "Michael Douglas"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "chauffeurName": "Bob Brown",
+     "name": "Martin Sheen",
+     "bornIn": "Ohio"
+    }
+   },
+   {
+    "id": 5,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "name": "WallStreet",
+     "title": "Wall Street"
+    }
+   },
+   {
+    "id": 6,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "The American President",
+     "name": "TheAmericanPresident"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "ACTED_IN",
+    "start": 2,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "FATHER",
+    "start": 2,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "DIRECTED",
+    "start": 1,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "ACTED_IN",
+    "start": 3,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "ACTED_IN",
+    "start": 3,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 5,
+    "type": "ACTED_IN",
+    "start": 4,
+    "end": 5,
+    "properties": {}
+   },
+   {
+    "id": 6,
+    "type": "ACTED_IN",
+    "start": 4,
+    "end": 6,
+    "properties": {}
+   },
+   {
+    "id": 7,
+    "type": "DIRECTED",
+    "start": 0,
+    "end": 6,
+    "properties": {}
+   }
+  ]
+ },
+ "fig16": {
+  "chapter": "UNION",
+  "page": 128,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Actor"
+    ],
+    "properties": {
+     "name": "Anthony Hopkins"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Actor"
+    ],
+    "properties": {
+     "name": "Helen Mirren"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Actor"
+    ],
+    "properties": {
+     "name": "Hitchcock"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Movie"
+    ],
+    "properties": {
+     "title": "Hitchcock"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "ACTS_IN",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "ACTS_IN",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   }
+  ]
+ },
+ "fig17": {
+  "chapter": "Predicate functions",
+  "page": 137,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "Alice",
+     "age": 38,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Bob",
+     "surname": "Smith",
+     "age": 25,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Charlie",
+     "surname": "Brown",
+     "age": 53,
+     "eyes": "green"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "Daniel",
+     "age": 54,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "array": [
+      "one",
+      "two",
+      "three"
+     ],
+     "name": "Eskil",
+     "age": 41,
+     "eyes": "blue"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "MARRIED",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig18": {
+  "chapter": "Scalar functions",
+  "page": 138,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Developer"
+    ],
+    "properties": {
+     "name": "Alice",
+     "age": 38,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Bob",
+     "age": 25,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Charlie",
+     "age": 53,
+     "eyes": "green"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "Daniel",
+     "age": 54,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "array": [
+      "one",
+      "two",
+      "three"
+     ],
+     "name": "Eskil",
+     "age": 41,
+     "eyes": "blue"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "MARRIED",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig19": {
+  "chapter": "Aggregating functions",
+  "page": 151,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "A",
+     "age": 13
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "B",
+     "age": 33,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "C",
+     "age": 44,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "D",
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "Person"
+    ],
+    "properties": {
+     "name": "D"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig20": {
+  "chapter": "List functions",
+  "page": 162,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Person",
+     "Developer"
+    ],
+    "properties": {
+     "name": "Alice",
+     "age": 38,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Bob",
+     "age": 25,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Charlie",
+     "age": 53,
+     "eyes": "green"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "Daniel",
+     "age": 54,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [],
+    "properties": {
+     "array": [
+      "one",
+      "two",
+      "three"
+     ],
+     "name": "Eskil",
+     "age": 41,
+     "eyes": "blue"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "MARRIED",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "fig21": {
+  "chapter": "Mathematical functions - numeric",
+  "page": 168,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "A"
+    ],
+    "properties": {
+     "name": "Alice",
+     "age": 38,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "B"
+    ],
+    "properties": {
+     "name": "Bob",
+     "age": 25,
+     "eyes": "blue"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "C"
+    ],
+    "properties": {
+     "name": "Charlie",
+     "age": 53,
+     "eyes": "green"
+    }
+   },
+   {
+    "id": 3,
+    "labels": [
+     "D"
+    ],
+    "properties": {
+     "name": "Daniel",
+     "age": 54,
+     "eyes": "brown"
+    }
+   },
+   {
+    "id": 4,
+    "labels": [
+     "E"
+    ],
+    "properties": {
+     "array": [
+      "one",
+      "two",
+      "three"
+     ],
+     "name": "Eskil",
+     "age": 41,
+     "eyes": "blue"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 3,
+    "type": "KNOWS",
+    "start": 2,
+    "end": 3,
+    "properties": {}
+   },
+   {
+    "id": 4,
+    "type": "MARRIED",
+    "start": 1,
+    "end": 4,
+    "properties": {}
+   }
+  ]
+ },
+ "set-start": {
+  "chapter": "SET",
+  "page": 108,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Swedish"
+    ],
+    "properties": {
+     "name": "Andres",
+     "age": 36,
+     "hungry": true
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Emil"
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Peter",
+     "age": 34
+    }
+   },
+   {
+    "id": 3,
+    "labels": [],
+    "properties": {
+     "name": "Stefan"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 3,
+    "end": 0,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   },
+   {
+    "id": 2,
+    "type": "KNOWS",
+    "start": 1,
+    "end": 2,
+    "properties": {}
+   }
+  ]
+ },
+ "delete-start": {
+  "chapter": "DELETE",
+  "page": 106,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {
+     "name": "Andres",
+     "age": 36
+    }
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {
+     "name": "Tobias",
+     "age": 25
+    }
+   },
+   {
+    "id": 2,
+    "labels": [],
+    "properties": {
+     "name": "Peter",
+     "age": 34
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   }
+  ]
+ },
+ "remove-start": {
+  "chapter": "REMOVE",
+  "page": 113,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [
+     "Swedish"
+    ],
+    "properties": {
+     "name": "Andres",
+     "age": 36
+    }
+   },
+   {
+    "id": 1,
+    "labels": [
+     "Swedish"
+    ],
+    "properties": {
+     "name": "Tobias",
+     "age": 25
+    }
+   },
+   {
+    "id": 2,
+    "labels": [
+     "Swedish",
+     "German"
+    ],
+    "properties": {
+     "name": "Peter",
+     "age": 34
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "id": 0,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 1,
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "type": "KNOWS",
+    "start": 0,
+    "end": 2,
+    "properties": {}
+   }
+  ]
+ },
+ "state-visibility-start": {
+  "chapter": "State visibility and behaviour between clauses",
+  "page": 130,
+  "nodes": [
+   {
+    "id": 0,
+    "labels": [],
+    "properties": {}
+   },
+   {
+    "id": 1,
+    "labels": [],
+    "properties": {}
+   }
+  ],
+  "relationships": []
+ }
+}

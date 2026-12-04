@@ -387,7 +387,7 @@ CypherConn *cypherConnGet(sqlite3 *db){
 }
 
 /* ----------------------------------------------------------------- */
-/* Top-level translate entry point used from prepare.c.                */
+/* Top-level translate entry point used from cypher_hook.c.            */
 /* ----------------------------------------------------------------- */
 
 int sqlite3CypherTranslate(

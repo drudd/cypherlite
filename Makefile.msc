@@ -1,0 +1,128 @@
+#
+# Cypherlite build for Windows (MSVC nmake).
+#
+# Run from an "x64 Native Tools Command Prompt for VS" in the repository
+# root. Tcl (tclsh) must be on PATH, as for any SQLite build.
+#
+#   nmake /f Makefile.msc              build vanilla SQLite and Cypherlite
+#   nmake /f Makefile.msc sqlite       vanilla SQLite only (sqlite3.exe)
+#   nmake /f Makefile.msc cypherlite   Cypherlite: cypherlite.exe, cypherlite.dll
+#                                      (+ import lib cypherlite.lib) and the
+#                                      static library libcypherlite.lib
+#   nmake /f Makefile.msc test         build Cypherlite and run all tests
+#                                      (core + openCypher 9 examples)
+#   nmake /f Makefile.msc test-core    core tests only
+#   nmake /f Makefile.msc clean        remove the build directory
+#
+# Everything is built under build\. The sqlite\ directory is used read-only:
+# vanilla SQLite is built by SQLite's own sqlite\Makefile.msc, and Cypherlite
+# is built from the amalgamation that step produces.
+#
+
+TCLSH_CMD = tclsh
+BLD = build
+SQLITE_BLD = $(BLD)\sqlite
+CYPHER_BLD = $(BLD)\cypherlite
+CYPHER_SRC = cypherlite\src
+CYPHER_TOOL = cypherlite\tool
+CYPHER_TEST = cypherlite\test
+
+CC = cl
+CFLAGS = -nologo -W4 -O2 -MT
+LDFLAGS = /NOLOGO
+
+# Compile-time options for Cypherlite. These match the options SQLite's own
+# Makefile.msc uses for sqlite3.exe, so both shells offer the same features.
+CYPHERLITE_OPTS = -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_TRIGGER_DEPTH=100 \
+  -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS4=1 -DSQLITE_ENABLE_FTS5=1 \
+  -DSQLITE_ENABLE_RTREE=1 -DSQLITE_ENABLE_GEOPOLY=1 \
+  -DSQLITE_ENABLE_STMTVTAB=1 -DSQLITE_ENABLE_DBPAGE_VTAB=1 \
+  -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_BYTECODE_VTAB=1 \
+  -DSQLITE_ENABLE_CARRAY=1 -DSQLITE_ENABLE_COLUMN_METADATA=1 \
+  -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_PERCENTILE=1 \
+  -DSQLITE_DQS=0 -DSQLITE_ENABLE_EXPLAIN_COMMENTS=1 \
+  -DSQLITE_ENABLE_OFFSET_SQL_FUNC=1 -DSQLITE_ENABLE_UNKNOWN_SQL_FUNCTION=1 \
+  -DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_STRICT_SUBTYPE=1
+
+CYPHER_HDR = $(CYPHER_SRC)\cypher.h $(CYPHER_SRC)\cypherInt.h
+
+CYPHER_OBJ = \
+  $(CYPHER_BLD)\cypher_tokenize.obj \
+  $(CYPHER_BLD)\cypher_parse.obj \
+  $(CYPHER_BLD)\cypher_storage.obj \
+  $(CYPHER_BLD)\cypher_funcs.obj \
+  $(CYPHER_BLD)\cypher_translate.obj \
+  $(CYPHER_BLD)\cypher_main.obj
+
+CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC)
+
+all: sqlite cypherlite
+
+# ---------------------------------------------------------------------------
+# Vanilla SQLite, built by SQLite's own makefile in build\sqlite.
+# Also produces the amalgamation (sqlite3.c, sqlite3.h, shell.c).
+# ---------------------------------------------------------------------------
+$(SQLITE_BLD):
+	if not exist $(SQLITE_BLD) mkdir $(SQLITE_BLD)
+
+amalgamation: $(SQLITE_BLD)
+	cd $(SQLITE_BLD) && $(MAKE) /nologo /f ..\..\sqlite\Makefile.msc TOP=..\..\sqlite "TCLSH_CMD=$(TCLSH_CMD)" sqlite3.c shell.c
+
+sqlite: amalgamation
+	cd $(SQLITE_BLD) && $(MAKE) /nologo /f ..\..\sqlite\Makefile.msc TOP=..\..\sqlite "TCLSH_CMD=$(TCLSH_CMD)" sqlite3.exe
+	@echo Built $(SQLITE_BLD)\sqlite3.exe
+
+# ---------------------------------------------------------------------------
+# Cypherlite: the SQLite amalgamation plus the Cypher front-end.
+# ---------------------------------------------------------------------------
+$(CYPHER_BLD):
+	if not exist $(CYPHER_BLD) mkdir $(CYPHER_BLD)
+
+$(CYPHER_BLD)\cypherlite.c: amalgamation $(CYPHER_BLD) $(CYPHER_SRC)\cypher.h $(CYPHER_SRC)\cypher_hook.c $(CYPHER_TOOL)\mkcypherlite.tcl
+	$(TCLSH_CMD) $(CYPHER_TOOL)\mkcypherlite.tcl $(SQLITE_BLD)\sqlite3.c $(CYPHER_SRC) $@
+
+$(CYPHER_BLD)\cypherlite.obj: $(CYPHER_BLD)\cypherlite.c
+	$(CC_CYPHER) -Fo$@ -c $(CYPHER_BLD)\cypherlite.c
+
+$(CYPHER_BLD)\cypherlite_dll.obj: $(CYPHER_BLD)\cypherlite.c
+	$(CC_CYPHER) "-DSQLITE_API=__declspec(dllexport)" -Fo$@ -c $(CYPHER_BLD)\cypherlite.c
+
+$(CYPHER_BLD)\shell.obj: $(CYPHER_BLD)\cypherlite.c
+	$(CC_CYPHER) -DHAVE_READLINE=0 -Fo$@ -c $(SQLITE_BLD)\shell.c
+
+{$(CYPHER_SRC)}.c{$(CYPHER_BLD)}.obj:
+	$(CC_CYPHER) -Fo$@ -c $<
+
+$(CYPHER_OBJ): $(CYPHER_HDR) $(CYPHER_BLD)\cypherlite.c
+
+$(CYPHER_BLD)\cypherlite.exe: $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+	link $(LDFLAGS) /OUT:$@ $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+
+$(CYPHER_BLD)\libcypherlite.lib: $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+	lib /NOLOGO /OUT:$@ $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+
+$(CYPHER_BLD)\cypherlite.dll: $(CYPHER_BLD)\cypherlite_dll.obj $(CYPHER_OBJ)
+	link $(LDFLAGS) /DLL /OUT:$@ $(CYPHER_BLD)\cypherlite_dll.obj $(CYPHER_OBJ)
+
+$(CYPHER_BLD)\sqlite3.h: amalgamation $(CYPHER_BLD)
+	copy /Y $(SQLITE_BLD)\sqlite3.h $@ >NUL
+
+cypherlite: $(CYPHER_BLD)\cypherlite.exe $(CYPHER_BLD)\libcypherlite.lib $(CYPHER_BLD)\cypherlite.dll $(CYPHER_BLD)\sqlite3.h
+	@echo Built $(CYPHER_BLD)\cypherlite.exe, cypherlite.dll, libcypherlite.lib
+
+# ---------------------------------------------------------------------------
+# Tests. Each test prints a PASS/FAIL line, and a Markdown report listing
+# every test is written to build\cypherlite\test-report.md. The build fails
+# only if a core test fails; see cypherlite\test\opencypher9\README.md.
+# ---------------------------------------------------------------------------
+test: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl $(CYPHER_BLD)\cypherlite.exe
+
+test-core: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite core $(CYPHER_BLD)\cypherlite.exe
+
+test-opencypher9: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite opencypher9 $(CYPHER_BLD)\cypherlite.exe
+
+clean:
+	if exist $(BLD) rmdir /S /Q $(BLD)

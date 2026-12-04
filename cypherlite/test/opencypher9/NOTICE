@@ -1,0 +1,25 @@
+The example queries, expected results and example graphs in this directory
+are taken from:
+
+  Cypher Query Language Reference, Version 9
+  https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf
+
+which is licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0).
+
+Attribution Notice under the terms of the Apache License 2.0 (from the
+reference):
+
+  This work was created by the collective efforts of the openCypher
+  community. Without limiting the terms of Section 6, any Derivative Work
+  that is not approved by the public consensus process of the openCypher
+  Implementers Group should not be described as "Cypher" (and Cypher(R) is a
+  registered trademark of Neo4j Inc.) or as "openCypher". Extensions by
+  implementers or prototypes or proposals for change that have been
+  documented or implemented should only be described as "implementation
+  extensions to Cypher" or as "proposed changes to Cypher that are not yet
+  approved by the openCypher community".
+
+Changes made here: the examples were transcribed from the PDF into JSON, the
+example graphs were transcribed from the reference's figures, and each
+example was annotated with how strictly its result is checked.

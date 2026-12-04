@@ -1,5 +1,16 @@
 # Cypherlite — Implementing a Cypher Query Engine for SQLite
 
+> **Implementation note (December 2026).** The integration described below
+> originally patched `sqlite/src/prepare.c`, `sqlite/src/main.c` and SQLite's
+> makefiles, with the Cypher sources under `sqlite/ext/cypher/`. Since then
+> `sqlite/` is kept identical to upstream SQLite. The Cypher sources live in
+> `cypherlite/src/`. The build generates `cypherlite.c` from SQLite's
+> amalgamation, renaming `sqlite3RunParser()` and adding `cypher_hook.c`, which
+> dispatches Cypher text to the translator (the same role as the `prepare.c`
+> hook below). Helper functions are registered through `SQLITE_EXTRA_INIT`
+> instead of the built-in extension list. See the README and
+> `cypherlite/tool/mkcypherlite.tcl`.
+
 ## Context
 
 This repository contains a vanilla SQLite source tree under `sqlite/` and a one-line README declaring the goal: a graph engine on top of SQLite that supports both SQL and openCypher queries against the same database. There is no existing Cypher or graph code in the tree — this is greenfield.
