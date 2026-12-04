@@ -65,6 +65,8 @@ void cypherStrFree(CypherStr*);
 #define CYPH_CLAUSE_SET           9
 #define CYPH_CLAUSE_DELETE        10
 #define CYPH_CLAUSE_DETACH_DELETE 11
+#define CYPH_CLAUSE_REMOVE        12
+#define CYPH_CLAUSE_UNION         13  /* separator: UNION [ALL] */
 
 /*
 ** Expression kinds.
@@ -91,6 +93,18 @@ void cypherStrFree(CypherStr*);
 #define CYPH_EXPR_OR         20
 #define CYPH_EXPR_NOT        21
 #define CYPH_EXPR_STAR       22  /* RETURN count(*) */
+#define CYPH_EXPR_CASE       23  /* pLeft = test (or NULL), pList = when,then,...; pRight = else */
+#define CYPH_EXPR_STARTS     24  /* pLeft STARTS WITH pRight */
+#define CYPH_EXPR_ENDS       25
+#define CYPH_EXPR_CONTAINS   26
+#define CYPH_EXPR_REGEX      27  /* pLeft =~ pRight */
+#define CYPH_EXPR_XOR        28
+#define CYPH_EXPR_INDEX      29  /* pLeft[pRight] */
+#define CYPH_EXPR_SLICE      30  /* pLeft[pList->apExpr[0] .. pList->apExpr[1]] (either may be NULL) */
+#define CYPH_EXPR_PATTERN    31  /* pattern predicate; pPattern */
+#define CYPH_EXPR_POW        32  /* pLeft ^ pRight */
+#define CYPH_EXPR_LISTCOMP   33  /* [zStr IN pLeft WHERE pRight | pList[0]] */
+#define CYPH_EXPR_QUANT      34  /* all/any/none/single (iOp 0..3) (zStr IN pLeft WHERE pRight) */
 
 struct CypherExpr {
   int eOp;
@@ -102,6 +116,7 @@ struct CypherExpr {
   CypherExpr *pRight;
   CypherExprList *pList;  /* function args, list elements, map values */
   char **azKeys;          /* for MAP: keys aligned with pList entries */
+  CypherPattern *pPattern;/* for PATTERN */
 };
 
 struct CypherExprList {
@@ -141,6 +156,7 @@ struct CypherRelPat {
 ** apNode[i] to apNode[i+1]).
 */
 struct CypherPattern {
+  char *zPathVar;     /* p in "p = (a)-->(b)", or NULL */
   int nNode;
   CypherNodePat **apNode;
   CypherRelPat **apRel;
@@ -152,6 +168,7 @@ struct CypherPattern {
 struct CypherProj {
   CypherExpr *pExpr;
   char *zAlias;       /* may be NULL */
+  char *zText;        /* the expression as written, used as the column name */
 };
 
 struct CypherProjList {
@@ -159,6 +176,7 @@ struct CypherProjList {
   int nAlloc;
   CypherProj **apItem;
   int bDistinct;
+  int bStar;          /* RETURN * / WITH * */
   /* Trailing modifiers */
   CypherExprList *pOrderBy;
   int *aOrderDir;     /* 1 = ASC, -1 = DESC */
@@ -170,6 +188,7 @@ struct CypherProjList {
 /*
 ** SET item: kind = 0 (n.prop = expr), 1 (n = map / replace),
 ** 2 (n :Label add), 3 (n += map / merge).
+** REMOVE item: kind = 4 (n.prop), 5 (n:Label).
 */
 struct CypherSetItem {
   int eKind;
@@ -198,6 +217,13 @@ struct CypherClause {
   /* SET */
   int nSet;
   CypherSetItem **apSet;
+  /* MERGE: ON CREATE SET / ON MATCH SET items */
+  int nOnCreate;
+  CypherSetItem **apOnCreate;
+  int nOnMatch;
+  CypherSetItem **apOnMatch;
+  /* UNION */
+  int bAll;
   /* DELETE / DETACH DELETE */
   CypherExprList *pDelTargets;
   /* link */
@@ -230,6 +256,7 @@ struct CypherParse {
   CypherArena *pArena;
   CypherToken sNext;       /* one-token lookahead from the lexer */
   int bHaveNext;
+  const char *zPrevEnd;    /* end of the last token consumed */
 };
 
 void *cypherAlloc(CypherParse*, size_t);
@@ -273,6 +300,8 @@ void cypherParseError(CypherParse*, const char *zFmt, ...);
 #define CYPH_TK_GT         29
 #define CYPH_TK_GE         30
 #define CYPH_TK_PLUSEQ     31  /* += */
+#define CYPH_TK_REGEX      32  /* =~ */
+#define CYPH_TK_CARET      33  /* ^ */
 
 /* keywords -- shared range; the lexer maps a known identifier to one of these */
 #define CYPH_KW_MATCH      100
@@ -302,6 +331,21 @@ void cypherParseError(CypherParse*, const char *zFmt, ...);
 #define CYPH_KW_FALSE      124
 #define CYPH_KW_ASC        125
 #define CYPH_KW_DESC       126
+#define CYPH_KW_CASE       127
+#define CYPH_KW_WHEN       128
+#define CYPH_KW_THEN       129
+#define CYPH_KW_ELSE       130
+#define CYPH_KW_END        131
+#define CYPH_KW_STARTS     132
+#define CYPH_KW_ENDS       133
+#define CYPH_KW_CONTAINS   134
+#define CYPH_KW_XOR        135
+#define CYPH_KW_REMOVE     136
+#define CYPH_KW_UNION      137
+#define CYPH_KW_ALL        138
+#define CYPH_KW_ON         139
+#define CYPH_KW_ASCENDING  140
+#define CYPH_KW_DESCENDING 141
 
 int cypherLexerNext(CypherParse *p, CypherToken *pOut, int *peTok);
 int cypherLexerPeek(CypherParse *p, CypherToken *pOut, int *peTok);
@@ -320,6 +364,11 @@ int cypherParse(CypherParse *p);
 */
 int cypherTranslate(CypherParse *p, CypherStr *pOut);
 int cypherEnsureSchema(sqlite3 *db);
+int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols);
+
+/* Most value columns (c0..) a write may use in temp.cypher_rows and
+** temp.cypher_out; the tables grow as needed (SQLite allows 2000). */
+#define CYPHER_NSLOT 1900
 
 /*
 ** Per-connection state. Tracks whether the schema has already been
@@ -328,6 +377,7 @@ int cypherEnsureSchema(sqlite3 *db);
 typedef struct CypherConn CypherConn;
 struct CypherConn {
   int bSchemaReady;
+  int bScratchReady;  /* temp.cypher_rows and temp.cypher_out exist */
   /* Random per-connection token that cypher_exec() requires, so that only
   ** SQL generated by the translator can run a multi-statement write. */
   char zExecToken[33];

@@ -34,10 +34,8 @@ static void skipTrivia(CypherParse *p){
         || p->zCursor[0]=='\r' || p->zCursor[0]=='\n' ){
       advance(p, 1);
     }
-    if( p->zCursor[0]=='-' && p->zCursor[1]=='-' ){
-      while( p->zCursor[0] && p->zCursor[0]!='\n' ) advance(p, 1);
-      continue;
-    }
+    /* Cypher comments are // and slash-star. "--" is not a comment in
+    ** Cypher: it is an undirected relationship, as in (a)--(b). */
     if( p->zCursor[0]=='/' && p->zCursor[1]=='/' ){
       while( p->zCursor[0] && p->zCursor[0]!='\n' ) advance(p, 1);
       continue;
@@ -83,6 +81,17 @@ static int lexNumber(CypherParse *p, CypherToken *pOut){
   int iLine = p->iLine;
   int iCol = p->iCol;
   int isFloat = 0;
+  if( p->zCursor[0]=='0' && (p->zCursor[1]=='x' || p->zCursor[1]=='X'
+                            || p->zCursor[1]=='o' || p->zCursor[1]=='O') ){
+    /* 0x1F (hexadecimal), 0o17 (octal) */
+    advance(p, 2);
+    while( isalnum((unsigned char)p->zCursor[0]) ) advance(p, 1);
+    pOut->z = zStart;
+    pOut->n = (int)(p->zCursor - zStart);
+    pOut->iLine = iLine;
+    pOut->iCol = iCol;
+    return CYPH_TK_INT;
+  }
   while( isdigit((unsigned char)p->zCursor[0]) ) advance(p, 1);
   if( p->zCursor[0]=='.' && isdigit((unsigned char)p->zCursor[1]) ){
     isFloat = 1;
@@ -154,9 +163,28 @@ static int lexOne(CypherParse *p, CypherToken *pOut){
     return lexIdent(p, pOut);
   }
 
-  /* Numbers */
-  if( isdigit(c) ){
+  /* Numbers, including .5 */
+  if( isdigit(c) || (c=='.' && isdigit(c2)) ){
     return lexNumber(p, pOut);
+  }
+
+  /* `quoted identifier` */
+  if( c=='`' ){
+    int iLine = p->iLine, iCol = p->iCol;
+    const char *zStart;
+    advance(p, 1);
+    zStart = p->zCursor;
+    while( p->zCursor[0] && p->zCursor[0]!='`' ) advance(p, 1);
+    if( p->zCursor[0]!='`' ){
+      cypherParseError(p, "unterminated `identifier` at line %d col %d", iLine, iCol);
+      return -1;
+    }
+    pOut->z = zStart;
+    pOut->n = (int)(p->zCursor - zStart);
+    pOut->iLine = iLine;
+    pOut->iCol = iCol;
+    advance(p, 1);
+    return CYPH_TK_ID;
   }
 
   /* Strings */
@@ -188,7 +216,10 @@ static int lexOne(CypherParse *p, CypherToken *pOut){
     case '*':  pOut->n=1; advance(p,1); return CYPH_TK_STAR;
     case '/':  pOut->n=1; advance(p,1); return CYPH_TK_SLASH;
     case '%':  pOut->n=1; advance(p,1); return CYPH_TK_PERCENT;
-    case '=':  pOut->n=1; advance(p,1); return CYPH_TK_EQ;
+    case '=':
+      if( c2=='~' ){ pOut->n=2; advance(p,2); return CYPH_TK_REGEX; }
+      pOut->n=1; advance(p,1); return CYPH_TK_EQ;
+    case '^':  pOut->n=1; advance(p,1); return CYPH_TK_CARET;
     case '.':
       if( c2=='.' ){ pOut->n=2; advance(p,2); return CYPH_TK_DOTDOT; }
       pOut->n=1; advance(p,1); return CYPH_TK_DOT;

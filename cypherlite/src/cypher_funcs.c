@@ -1,60 +1,603 @@
 /*
-** Cypherlite: scalar SQL helper functions emitted into translated SQL.
+** Cypherlite: SQL functions used by the translated SQL.
 **
-** Keeping the JSON manipulation behind named functions makes generated
-** SQL easier to read in EXPLAIN output and decouples the translator
-** from the exact JSON1 surface.
+** Graph values:
+**   cypher_node(id, labels, properties)        node as a JSON object
+**   cypher_rel(id, type, src, dst, properties) relationship as a JSON object
+**   cypher_has_label(labels, 'Label')          1 if Label is in the array
 **
-**   cypher_has_label(labels_json, 'Label')  -> 1 if Label is in the array
-**   cypher_prop(properties_json, '$.key')   -> property value (NULL if missing)
-**   cypher_labels(labels_json)              -> the labels array (passthrough)
-**   cypher_type(rel_type)                   -> the relationship type string
-**   cypher_id(id)                           -> identity (passthrough; kept
-**                                              as a separate name so the
-**                                              translator can swap it if
-**                                              storage changes)
+** Cypher semantics that SQL does not have:
+**   cypher_add(a, b)          Cypher '+': numbers, strings, lists
+**   cypher_starts_with(a, b), cypher_ends_with(a, b), cypher_contains(a, b)
+**   cypher_list(x)            x as a JSON list (a scalar becomes [x])
+**   cypher_size(x)            length of a string or a list
+**   cypher_split, cypher_reverse, cypher_tostring, cypher_tointeger,
+**   cypher_tofloat, cypher_toboolean, cypher_range
+**   cypher_nonneg(x, what)    x, or an error unless x is an integer >= 0
+**   cypher_raise(msg)         raises msg as an error
+**
+** Internal:
+**   cypher_exec(token, script, final, names, params...)  see fnExec
+**
+** Older names kept for compatibility: cypher_prop, cypher_labels,
+** cypher_type, cypher_id.
 */
 #include "cypherInt.h"
 #include "sqlite3.h"
 #include <string.h>
+#include <stdlib.h>
+#include <ctype.h>
 
-static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  if( argc!=2 ){
-    sqlite3_result_error(ctx, "cypher_has_label(labels, name) takes 2 args", -1);
-    return;
+#define JSON_SUBTYPE 74   /* 'J', the subtype SQLite's JSON functions use */
+
+int cypherliteRegexpInit(sqlite3 *db, char **pzErr, const void *pApi);
+
+/* ------------------------------------------------------------------ */
+/* JSON text helpers                                                    */
+/* ------------------------------------------------------------------ */
+
+static void jsonString(sqlite3_str *s, const char *z, int n){
+  int i;
+  sqlite3_str_appendchar(s, 1, '"');
+  for(i=0; i<n; i++){
+    unsigned char c = (unsigned char)z[i];
+    if( c=='"' || c=='\\' ){
+      sqlite3_str_appendchar(s, 1, '\\');
+      sqlite3_str_appendchar(s, 1, (char)c);
+    }else if( c<0x20 ){
+      switch( c ){
+        case '\n': sqlite3_str_appendall(s, "\\n"); break;
+        case '\r': sqlite3_str_appendall(s, "\\r"); break;
+        case '\t': sqlite3_str_appendall(s, "\\t"); break;
+        default:   sqlite3_str_appendf(s, "\\u%04x", c); break;
+      }
+    }else{
+      sqlite3_str_appendchar(s, 1, (char)c);
+    }
   }
+  sqlite3_str_appendchar(s, 1, '"');
+}
+
+static void appendReal(sqlite3_str *s, double r){
+  char *z = sqlite3_mprintf("%!.15g", r);
+  if( z ){
+    sqlite3_str_appendall(s, z);
+    if( strchr(z,'.')==0 && strchr(z,'e')==0 && strchr(z,'n')==0 && strchr(z,'I')==0 ){
+      sqlite3_str_appendall(s, ".0");
+    }
+    sqlite3_free(z);
+  }
+}
+
+static int isJson(sqlite3_value *v){
+  return sqlite3_value_type(v)==SQLITE_TEXT && sqlite3_value_subtype(v)==JSON_SUBTYPE;
+}
+
+static const char *skipWs(const char *z){
+  while( *z==' ' || *z=='\t' || *z=='\n' || *z=='\r' ) z++;
+  return z;
+}
+
+/* True if v is a list: JSON text that is an array. Text without the JSON
+** subtype counts too when it starts with '[', since lists lose the
+** subtype when they pass through a table or subquery. */
+static int isList(sqlite3_value *v){
+  const char *z;
+  if( sqlite3_value_type(v)!=SQLITE_TEXT ) return 0;
+  z = skipWs((const char*)sqlite3_value_text(v));
+  return z[0]=='[';
+}
+
+/* Append v as a JSON value. */
+static void jsonValue(sqlite3_str *s, sqlite3_value *v){
+  switch( sqlite3_value_type(v) ){
+    case SQLITE_NULL:    sqlite3_str_appendall(s, "null"); break;
+    case SQLITE_INTEGER: sqlite3_str_appendf(s, "%lld", sqlite3_value_int64(v)); break;
+    case SQLITE_FLOAT:   appendReal(s, sqlite3_value_double(v)); break;
+    case SQLITE_TEXT:
+      if( isJson(v) ){
+        sqlite3_str_appendall(s, (const char*)sqlite3_value_text(v));
+      }else{
+        jsonString(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
+      }
+      break;
+    default:
+      jsonString(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
+  }
+}
+
+/* Call x(z, n) for each top-level element of the JSON array z. */
+static int jsonEach(const char *z, void (*x)(void*, const char*, int), void *pArg){
+  int depth = 0, n = 0;
+  const char *zStart = 0;
+  z = skipWs(z);
+  if( *z!='[' ) return -1;
+  z++;
+  for(; *z; z++){
+    char c = *z;
+    if( zStart==0 ){
+      if( c==' ' || c=='\t' || c=='\n' || c=='\r' ) continue;
+      if( c==']' && depth==0 ) return n;
+      zStart = z;
+    }
+    if( c=='"' ){
+      z++;
+      while( *z && *z!='"' ){ if( *z=='\\' && z[1] ) z++; z++; }
+      if( *z==0 ) return -1;
+      continue;
+    }
+    if( c=='[' || c=='{' ){ depth++; continue; }
+    if( (c==']' || c=='}') && depth>0 ){ depth--; continue; }
+    if( depth==0 && (c==',' || c==']') ){
+      const char *zEnd = z;
+      while( zEnd>zStart && (zEnd[-1]==' ' || zEnd[-1]=='\n' || zEnd[-1]=='\t' || zEnd[-1]=='\r') ) zEnd--;
+      if( x ) x(pArg, zStart, (int)(zEnd-zStart));
+      n++;
+      zStart = 0;
+      if( c==']' ) return n;
+    }
+  }
+  return -1;
+}
+
+static void resultJson(sqlite3_context *ctx, sqlite3_str *s){
+  int n = sqlite3_str_length(s);
+  char *z = sqlite3_str_finish(s);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  sqlite3_result_text(ctx, z, n, sqlite3_free);
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+}
+
+/* ------------------------------------------------------------------ */
+/* Graph values                                                         */
+/* ------------------------------------------------------------------ */
+
+static void fnNode(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_str *s;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendf(s, "{\"_id\":%lld,\"_labels\":%s,\"_props\":%s}",
+      sqlite3_value_int64(argv[0]),
+      sqlite3_value_type(argv[1])==SQLITE_NULL ? "[]" : (const char*)sqlite3_value_text(argv[1]),
+      sqlite3_value_type(argv[2])==SQLITE_NULL ? "{}" : (const char*)sqlite3_value_text(argv[2]));
+  resultJson(ctx, s);
+}
+
+static void fnRel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_str *s;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendf(s, "{\"_id\":%lld,\"_type\":", sqlite3_value_int64(argv[0]));
+  jsonValue(s, argv[1]);
+  sqlite3_str_appendf(s, ",\"_src\":%lld,\"_dst\":%lld,\"_props\":%s}",
+      sqlite3_value_int64(argv[2]), sqlite3_value_int64(argv[3]),
+      sqlite3_value_type(argv[4])==SQLITE_NULL ? "{}" : (const char*)sqlite3_value_text(argv[4]));
+  resultJson(ctx, s);
+}
+
+/* Labels are a JSON array of strings; a label is a plain identifier, so
+** it appears in the array text exactly as "Label". */
+static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *zLabels = (const char*)sqlite3_value_text(argv[0]);
-  const char *zName   = (const char*)sqlite3_value_text(argv[1]);
+  const char *zName = (const char*)sqlite3_value_text(argv[1]);
+  int nName, found = 0;
+  const char *z;
+  (void)argc;
   if( zLabels==0 || zName==0 ){
     sqlite3_result_int(ctx, 0);
     return;
   }
-  /* Defer to JSON1 via sqlite3_exec for correctness.
-  ** A simple substring search would misfire on labels that are prefixes
-  ** of each other (e.g. "Person" vs "PersonGroup"). Use a sub-statement. */
-  sqlite3 *db = sqlite3_context_db_handle(ctx);
-  sqlite3_stmt *pStmt = 0;
-  const char *zSql =
-    "SELECT 1 FROM json_each(?1) WHERE value = ?2 LIMIT 1";
-  if( sqlite3_prepare_v2(db, zSql, -1, &pStmt, 0)!=SQLITE_OK ){
-    sqlite3_result_int(ctx, 0);
-    return;
+  nName = (int)strlen(zName);
+  for(z=strchr(zLabels,'"'); z; z=strchr(z+1,'"')){
+    if( strncmp(z+1, zName, nName)==0 && z[1+nName]=='"' ){ found = 1; break; }
+    /* skip to the closing quote of this string */
+    z = strchr(z+1, '"');
+    if( z==0 ) break;
   }
-  sqlite3_bind_text(pStmt, 1, zLabels, -1, SQLITE_STATIC);
-  sqlite3_bind_text(pStmt, 2, zName, -1, SQLITE_STATIC);
-  int found = 0;
-  if( sqlite3_step(pStmt)==SQLITE_ROW ) found = 1;
-  sqlite3_finalize(pStmt);
   sqlite3_result_int(ctx, found);
 }
 
-static void fnProp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  if( argc!=2 ){
-    sqlite3_result_error(ctx, "cypher_prop(json, path) takes 2 args", -1);
+/* ------------------------------------------------------------------ */
+/* Operators                                                            */
+/* ------------------------------------------------------------------ */
+
+static void appendAsString(sqlite3_str *s, sqlite3_value *v){
+  if( sqlite3_value_type(v)==SQLITE_FLOAT ){
+    char *z = sqlite3_mprintf("%!.15g", sqlite3_value_double(v));
+    if( z ){
+      sqlite3_str_appendall(s, z);
+      if( strchr(z,'.')==0 && strchr(z,'e')==0 && strchr(z,'n')==0 && strchr(z,'I')==0 ){
+        sqlite3_str_appendall(s, ".0");
+      }
+      sqlite3_free(z);
+    }
+  }else{
+    sqlite3_str_append(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
+  }
+}
+
+typedef struct ListBuild ListBuild;
+struct ListBuild { sqlite3_str *s; int n; };
+static void listAppendRaw(void *p, const char *z, int n){
+  ListBuild *b = (ListBuild*)p;
+  if( b->n++ ) sqlite3_str_appendchar(b->s, 1, ',');
+  sqlite3_str_append(b->s, z, n);
+}
+
+static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t0 = sqlite3_value_type(argv[0]);
+  int t1 = sqlite3_value_type(argv[1]);
+  int l0, l1;
+  (void)argc;
+  if( t0==SQLITE_NULL || t1==SQLITE_NULL ) return;
+  l0 = isList(argv[0]);
+  l1 = isList(argv[1]);
+  if( l0 || l1 ){
+    ListBuild b;
+    b.s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+    b.n = 0;
+    sqlite3_str_appendchar(b.s, 1, '[');
+    if( l0 ){
+      jsonEach((const char*)sqlite3_value_text(argv[0]), listAppendRaw, &b);
+    }else{
+      if( b.n++ ) sqlite3_str_appendchar(b.s, 1, ',');
+      jsonValue(b.s, argv[0]);
+    }
+    if( l1 ){
+      jsonEach((const char*)sqlite3_value_text(argv[1]), listAppendRaw, &b);
+    }else{
+      if( b.n++ ) sqlite3_str_appendchar(b.s, 1, ',');
+      jsonValue(b.s, argv[1]);
+    }
+    sqlite3_str_appendchar(b.s, 1, ']');
+    resultJson(ctx, b.s);
     return;
   }
+  if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT) && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT) ){
+    if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
+      sqlite3_int64 a = sqlite3_value_int64(argv[0]);
+      sqlite3_int64 b = sqlite3_value_int64(argv[1]);
+      if( (b>0 && a>0x7fffffffffffffffLL-b) || (b<0 && a<(-0x7fffffffffffffffLL-1)-b) ){
+        sqlite3_result_error(ctx, "integer overflow", -1);
+        return;
+      }
+      sqlite3_result_int64(ctx, a+b);
+    }else{
+      sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
+    }
+    return;
+  }
+  if( t0==SQLITE_TEXT || t1==SQLITE_TEXT ){
+    sqlite3_str *s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+    int n;
+    char *z;
+    appendAsString(s, argv[0]);
+    appendAsString(s, argv[1]);
+    n = sqlite3_str_length(s);
+    z = sqlite3_str_finish(s);
+    if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_result_text(ctx, z, n, sqlite3_free);
+    return;
+  }
+  sqlite3_result_error(ctx, "Type mismatch: cannot add these values", -1);
+}
+
+/* For STARTS WITH, ENDS WITH, CONTAINS: NULL unless both are strings. */
+static int bothText(sqlite3_value **argv){
+  return sqlite3_value_type(argv[0])==SQLITE_TEXT && sqlite3_value_type(argv[1])==SQLITE_TEXT
+      && !isList(argv[0]) && !isList(argv[1]);
+}
+static void fnStartsWith(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int n0, n1;
+  (void)argc;
+  if( !bothText(argv) ) return;
+  n0 = sqlite3_value_bytes(argv[0]);
+  n1 = sqlite3_value_bytes(argv[1]);
+  sqlite3_result_int(ctx, n1<=n0 && memcmp(sqlite3_value_text(argv[0]),
+                                           sqlite3_value_text(argv[1]), n1)==0);
+}
+static void fnEndsWith(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int n0, n1;
+  (void)argc;
+  if( !bothText(argv) ) return;
+  n0 = sqlite3_value_bytes(argv[0]);
+  n1 = sqlite3_value_bytes(argv[1]);
+  sqlite3_result_int(ctx, n1<=n0 && memcmp(sqlite3_value_text(argv[0])+n0-n1,
+                                           sqlite3_value_text(argv[1]), n1)==0);
+}
+static void fnContains(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !bothText(argv) ) return;
+  sqlite3_result_int(ctx, strstr((const char*)sqlite3_value_text(argv[0]),
+                                 (const char*)sqlite3_value_text(argv[1]))!=0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Lists and strings                                                    */
+/* ------------------------------------------------------------------ */
+
+static void fnList(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_str *s;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( isList(argv[0]) ){
+    sqlite3_result_value(ctx, argv[0]);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendchar(s, 1, '[');
+  jsonValue(s, argv[0]);
+  sqlite3_str_appendchar(s, 1, ']');
+  resultJson(ctx, s);
+}
+
+static int utf8Len(const unsigned char *z, int n){
+  int i, len = 0;
+  for(i=0; i<n; i++) if( (z[i]&0xc0)!=0x80 ) len++;
+  return len;
+}
+
+static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_NULL: return;
+    case SQLITE_TEXT:
+      if( isList(argv[0]) ){
+        int n = jsonEach((const char*)sqlite3_value_text(argv[0]), 0, 0);
+        if( n>=0 ){ sqlite3_result_int(ctx, n); return; }
+      }
+      sqlite3_result_int(ctx, utf8Len(sqlite3_value_text(argv[0]), sqlite3_value_bytes(argv[0])));
+      return;
+    default:
+      sqlite3_result_error(ctx, "Type mismatch: size() expects a string or a list", -1);
+  }
+}
+
+static void fnSplit(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *z, *zDelim;
+  int nDelim;
+  sqlite3_str *s;
+  int n = 0;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL || sqlite3_value_type(argv[1])==SQLITE_NULL ) return;
+  z = (const char*)sqlite3_value_text(argv[0]);
+  zDelim = (const char*)sqlite3_value_text(argv[1]);
+  nDelim = (int)strlen(zDelim);
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendchar(s, 1, '[');
+  if( nDelim==0 ){
+    /* split into characters */
+    while( *z ){
+      int k = 1;
+      while( (((unsigned char)z[k])&0xc0)==0x80 ) k++;
+      if( n++ ) sqlite3_str_appendchar(s, 1, ',');
+      jsonString(s, z, k);
+      z += k;
+    }
+  }else{
+    for(;;){
+      const char *zHit = strstr(z, zDelim);
+      int k = zHit ? (int)(zHit - z) : (int)strlen(z);
+      if( n++ ) sqlite3_str_appendchar(s, 1, ',');
+      jsonString(s, z, k);
+      if( zHit==0 ) break;
+      z = zHit + nDelim;
+    }
+  }
+  sqlite3_str_appendchar(s, 1, ']');
+  resultJson(ctx, s);
+}
+
+typedef struct Piece Piece;
+struct Piece { const char *z; int n; };
+typedef struct PieceList PieceList;
+struct PieceList { Piece *a; int n; int nAlloc; };
+static void pieceAppend(void *p, const char *z, int n){
+  PieceList *l = (PieceList*)p;
+  if( l->n>=l->nAlloc ){
+    int nNew = l->nAlloc ? l->nAlloc*2 : 16;
+    Piece *a = (Piece*)sqlite3_realloc(l->a, (int)sizeof(Piece)*nNew);
+    if( a==0 ) return;
+    l->a = a;
+    l->nAlloc = nNew;
+  }
+  l->a[l->n].z = z;
+  l->a[l->n].n = n;
+  l->n++;
+}
+
+static void fnReverse(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_str *s;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  if( isList(argv[0]) ){
+    PieceList l;
+    int i;
+    memset(&l, 0, sizeof(l));
+    jsonEach((const char*)sqlite3_value_text(argv[0]), pieceAppend, &l);
+    sqlite3_str_appendchar(s, 1, '[');
+    for(i=l.n-1; i>=0; i--){
+      if( i<l.n-1 ) sqlite3_str_appendchar(s, 1, ',');
+      sqlite3_str_append(s, l.a[i].z, l.a[i].n);
+    }
+    sqlite3_str_appendchar(s, 1, ']');
+    sqlite3_free(l.a);
+    resultJson(ctx, s);
+  }else{
+    const unsigned char *z = sqlite3_value_text(argv[0]);
+    int n = sqlite3_value_bytes(argv[0]);
+    int i = n;
+    char *zOut;
+    while( i>0 ){
+      int k = i-1;
+      while( k>0 && (z[k]&0xc0)==0x80 ) k--;
+      sqlite3_str_append(s, (const char*)z+k, i-k);
+      i = k;
+    }
+    n = sqlite3_str_length(s);
+    zOut = sqlite3_str_finish(s);
+    if( zOut==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_result_text(ctx, zOut, n, sqlite3_free);
+  }
+}
+
+static void fnToString(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_str *s;
+  char *z;
+  int n;
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_NULL: return;
+    case SQLITE_TEXT:
+      sqlite3_result_value(ctx, argv[0]);
+      return;
+    case SQLITE_INTEGER:
+    case SQLITE_FLOAT:
+      s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+      appendAsString(s, argv[0]);
+      n = sqlite3_str_length(s);
+      z = sqlite3_str_finish(s);
+      if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+      sqlite3_result_text(ctx, z, n, sqlite3_free);
+      return;
+    default:
+      sqlite3_result_error(ctx, "Type mismatch: toString() cannot convert this value", -1);
+  }
+}
+
+/* Parse z as a number. Returns 1 for an integer (*pi), 2 for a float
+** (*pr), 0 if z is not a number. */
+static int parseNumber(const char *z, sqlite3_int64 *pi, double *pr){
+  char *zEnd;
+  z = skipWs(z);
+  if( *z==0 ) return 0;
+  {
+    long long v = strtoll(z, &zEnd, 10);
+    if( zEnd!=z && *skipWs(zEnd)==0 ){ *pi = v; return 1; }
+  }
+  {
+    double r = strtod(z, &zEnd);
+    if( zEnd!=z && *skipWs(zEnd)==0 ){ *pr = r; return 2; }
+  }
+  return 0;
+}
+
+static void fnToInteger(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_int64 i;
+  double r;
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_INTEGER: sqlite3_result_value(ctx, argv[0]); return;
+    case SQLITE_FLOAT: sqlite3_result_int64(ctx, (sqlite3_int64)sqlite3_value_double(argv[0])); return;
+    case SQLITE_TEXT:
+      switch( parseNumber((const char*)sqlite3_value_text(argv[0]), &i, &r) ){
+        case 1: sqlite3_result_int64(ctx, i); return;
+        case 2: sqlite3_result_int64(ctx, (sqlite3_int64)r); return;
+      }
+      return;
+  }
+}
+
+static void fnToFloat(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_int64 i;
+  double r;
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_INTEGER:
+    case SQLITE_FLOAT: sqlite3_result_double(ctx, sqlite3_value_double(argv[0])); return;
+    case SQLITE_TEXT:
+      switch( parseNumber((const char*)sqlite3_value_text(argv[0]), &i, &r) ){
+        case 1: sqlite3_result_double(ctx, (double)i); return;
+        case 2: sqlite3_result_double(ctx, r); return;
+      }
+      return;
+  }
+}
+
+static void fnToBoolean(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_INTEGER: sqlite3_result_int(ctx, sqlite3_value_int64(argv[0])!=0); return;
+    case SQLITE_TEXT: {
+      const char *z = (const char*)sqlite3_value_text(argv[0]);
+      if( sqlite3_stricmp(z, "true")==0 ) sqlite3_result_int(ctx, 1);
+      else if( sqlite3_stricmp(z, "false")==0 ) sqlite3_result_int(ctx, 0);
+      return;
+    }
+  }
+}
+
+static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_int64 a, b, step = 1, i, n = 0;
+  sqlite3_str *s;
+  int k;
+  for(k=0; k<argc; k++){
+    if( sqlite3_value_type(argv[k])!=SQLITE_INTEGER ){
+      sqlite3_result_error(ctx, "range() expects integer arguments", -1);
+      return;
+    }
+  }
+  a = sqlite3_value_int64(argv[0]);
+  b = sqlite3_value_int64(argv[1]);
+  if( argc>2 ) step = sqlite3_value_int64(argv[2]);
+  if( step==0 ){
+    sqlite3_result_error(ctx, "range() step must not be 0", -1);
+    return;
+  }
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendchar(s, 1, '[');
+  for(i=a; step>0 ? i<=b : i>=b; i+=step){
+    if( n++ ) sqlite3_str_appendchar(s, 1, ',');
+    sqlite3_str_appendf(s, "%lld", i);
+    if( n>10000000 ){
+      sqlite3_str_free(s);
+      sqlite3_result_error(ctx, "range() is too large", -1);
+      return;
+    }
+  }
+  sqlite3_str_appendchar(s, 1, ']');
+  resultJson(ctx, s);
+}
+
+/* ------------------------------------------------------------------ */
+/* Checks and errors                                                    */
+/* ------------------------------------------------------------------ */
+
+static void fnNonNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *zWhat = argc>1 ? (const char*)sqlite3_value_text(argv[1]) : "value";
+  int t = sqlite3_value_type(argv[0]);
+  if( t==SQLITE_FLOAT ){
+    double r = sqlite3_value_double(argv[0]);
+    if( r==(double)(sqlite3_int64)r ) t = SQLITE_INTEGER;
+  }
+  if( t!=SQLITE_INTEGER || sqlite3_value_int64(argv[0])<0 ){
+    char *z = sqlite3_mprintf("Invalid input for %s: expected a non-negative integer",
+                              zWhat ? zWhat : "value");
+    sqlite3_result_error(ctx, z ? z : "Invalid input", -1);
+    sqlite3_free(z);
+    return;
+  }
+  sqlite3_result_int64(ctx, sqlite3_value_int64(argv[0]));
+}
+
+static void fnRaise(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *z = argc>0 ? (const char*)sqlite3_value_text(argv[0]) : 0;
+  sqlite3_result_error(ctx, z ? z : "error", -1);
+  sqlite3_result_error_code(ctx, SQLITE_CONSTRAINT);
+}
+
+/* ------------------------------------------------------------------ */
+/* Compatibility                                                        */
+/* ------------------------------------------------------------------ */
+
+static void fnProp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3 *db = sqlite3_context_db_handle(ctx);
   sqlite3_stmt *pStmt = 0;
+  (void)argc;
   if( sqlite3_prepare_v2(db, "SELECT json_extract(?1, ?2)", -1, &pStmt, 0)!=SQLITE_OK ){
     sqlite3_result_null(ctx);
     return;
@@ -63,79 +606,176 @@ static void fnProp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_bind_value(pStmt, 2, argv[1]);
   if( sqlite3_step(pStmt)==SQLITE_ROW ){
     sqlite3_result_value(ctx, sqlite3_column_value(pStmt, 0));
-  } else {
-    sqlite3_result_null(ctx);
   }
   sqlite3_finalize(pStmt);
 }
 
-static void fnPassthroughText(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  if( argc!=1 ){
-    sqlite3_result_null(ctx);
-    return;
-  }
+static void fnPassthrough(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
   sqlite3_result_value(ctx, argv[0]);
 }
 
+/* ------------------------------------------------------------------ */
+/* cypher_exec                                                          */
+/* ------------------------------------------------------------------ */
+
+/* Bind the parameters of pStmt by name from names/values. */
+static void bindParams(sqlite3_stmt *pStmt, const char *zNames, int nVal, sqlite3_value **aVal){
+  int i, n = sqlite3_bind_parameter_count(pStmt);
+  for(i=1; i<=n; i++){
+    const char *zName = sqlite3_bind_parameter_name(pStmt, i);
+    const char *z = zNames;
+    int k = 0;
+    if( zName==0 || z==0 ) continue;
+    while( *z && k<nVal ){
+      const char *zEnd = strchr(z, ' ');
+      int len = zEnd ? (int)(zEnd - z) : (int)strlen(z);
+      if( (int)strlen(zName)==len && strncmp(zName, z, len)==0 ){
+        sqlite3_bind_value(pStmt, i, aVal[k]);
+        break;
+      }
+      k++;
+      if( zEnd==0 ) break;
+      z = zEnd + 1;
+    }
+  }
+}
+
 /*
-** cypher_exec(TOKEN, SCRIPT): run SCRIPT, a sequence of SQL statements that
-** the translator generated for one Cypher write, as a single unit.
+** cypher_exec(TOKEN, SCRIPT [, FINAL [, NAMES, PARAM...]])
+**
+** Runs SCRIPT, the SQL statements that the translator generated for one
+** Cypher write, then FINAL, if not NULL, a query that returns one value
+** (the rows of the RETURN clause as a JSON array), which becomes the
+** result. NAMES lists the Cypher parameters ("$a $b") whose values follow,
+** so that the statements of the script can use them.
 **
 ** Only the translator can call it: TOKEN must equal this connection's
 ** random exec token, and SQLITE_DIRECTONLY keeps it out of triggers and
-** views. Returns 0.
+** views.
 **
-** The translator calls it from the WHERE clause of an INSERT statement, so
-** the script runs while that statement is executing. If any statement in
-** the script fails, the error aborts the INSERT, and SQLite rolls back
-** everything done since the INSERT started, including the script's earlier
-** statements. (A SAVEPOINT cannot be used here: SQLite does not allow one
-** to be opened while a write statement is running.)
+** The translator calls it from an INSERT statement, so the script runs
+** while that statement is executing. If any statement in the script fails,
+** the error aborts the INSERT, and SQLite rolls back everything done since
+** the INSERT started, including the script's earlier statements. (A
+** SAVEPOINT cannot be used here: SQLite does not allow one to be opened
+** while a write statement is running.)
 */
 static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3 *db = sqlite3_context_db_handle(ctx);
   CypherConn *pConn = cypherConnGet(db);
-  const char *zToken = (const char*)sqlite3_value_text(argv[0]);
-  const char *zScript = (const char*)sqlite3_value_text(argv[1]);
-  char *zErr = 0;
-  int rc;
-  (void)argc;
+  const char *zToken = argc>0 ? (const char*)sqlite3_value_text(argv[0]) : 0;
+  const char *zSql = argc>1 ? (const char*)sqlite3_value_text(argv[1]) : 0;
+  const char *zFinal = argc>2 ? (const char*)sqlite3_value_text(argv[2]) : 0;
+  const char *zNames = argc>3 ? (const char*)sqlite3_value_text(argv[3]) : 0;
+  int nVal = argc>4 ? argc-4 : 0;
+  sqlite3_value **aVal = argv+4;
+  int rc = SQLITE_OK;
+
   if( pConn==0 || zToken==0 || strcmp(zToken, pConn->zExecToken)!=0 ){
     sqlite3_result_error(ctx, "cypher_exec() is internal to Cypherlite", -1);
     return;
   }
-  if( zScript==0 ){
-    sqlite3_result_int(ctx, 0);
+  while( zSql && zSql[0] && rc==SQLITE_OK ){
+    sqlite3_stmt *pStmt = 0;
+    const char *zTail = 0;
+    rc = sqlite3_prepare_v2(db, zSql, -1, &pStmt, &zTail);
+    if( rc!=SQLITE_OK ) break;
+    if( pStmt ){
+      bindParams(pStmt, zNames, nVal, aVal);
+      while( (rc = sqlite3_step(pStmt))==SQLITE_ROW ){}
+      if( rc==SQLITE_DONE ) rc = SQLITE_OK;
+      if( rc!=SQLITE_OK ){
+        /* keep the statement's message */
+        char *zErr = sqlite3_mprintf("%s", sqlite3_errmsg(db));
+        sqlite3_finalize(pStmt);
+        sqlite3_result_error(ctx, zErr ? zErr : sqlite3_errstr(rc), -1);
+        sqlite3_result_error_code(ctx, rc);
+        sqlite3_free(zErr);
+        return;
+      }
+      sqlite3_finalize(pStmt);
+    }
+    zSql = zTail;
+  }
+  if( rc==SQLITE_OK && zFinal ){
+    sqlite3_stmt *pStmt = 0;
+    rc = sqlite3_prepare_v2(db, zFinal, -1, &pStmt, 0);
+    if( rc==SQLITE_OK ){
+      bindParams(pStmt, zNames, nVal, aVal);
+      rc = sqlite3_step(pStmt);
+      if( rc==SQLITE_ROW ){
+        sqlite3_result_value(ctx, sqlite3_column_value(pStmt, 0));
+        rc = SQLITE_OK;
+      }else if( rc==SQLITE_DONE ){
+        rc = SQLITE_OK;
+      }
+    }
+    if( rc!=SQLITE_OK ){
+      char *zErr = sqlite3_mprintf("%s", sqlite3_errmsg(db));
+      sqlite3_finalize(pStmt);
+      sqlite3_result_error(ctx, zErr ? zErr : sqlite3_errstr(rc), -1);
+      sqlite3_result_error_code(ctx, rc);
+      sqlite3_free(zErr);
+      return;
+    }
+    sqlite3_finalize(pStmt);
     return;
   }
-  rc = sqlite3_exec(db, zScript, 0, 0, &zErr);
   if( rc!=SQLITE_OK ){
-    sqlite3_result_error(ctx, zErr ? zErr : sqlite3_errstr(rc), -1);
+    sqlite3_result_error(ctx, sqlite3_errmsg(db), -1);
     sqlite3_result_error_code(ctx, rc);
-    sqlite3_free(zErr);
     return;
   }
   sqlite3_result_int(ctx, 0);
 }
 
+/* ------------------------------------------------------------------ */
+/* Registration                                                         */
+/* ------------------------------------------------------------------ */
+
 int cypherFuncsRegister(sqlite3 *db){
-  int rc;
-  rc = sqlite3_create_function(db, "cypher_exec", 2,
-        SQLITE_UTF8|SQLITE_DIRECTONLY, 0, fnExec, 0, 0);
-  if( rc!=SQLITE_OK ) return rc;
-  rc = sqlite3_create_function(db, "cypher_has_label", 2,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnHasLabel, 0, 0);
-  if( rc!=SQLITE_OK ) return rc;
-  rc = sqlite3_create_function(db, "cypher_prop", 2,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnProp, 0, 0);
-  if( rc!=SQLITE_OK ) return rc;
-  rc = sqlite3_create_function(db, "cypher_labels", 1,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnPassthroughText, 0, 0);
-  if( rc!=SQLITE_OK ) return rc;
-  rc = sqlite3_create_function(db, "cypher_type", 1,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnPassthroughText, 0, 0);
-  if( rc!=SQLITE_OK ) return rc;
-  rc = sqlite3_create_function(db, "cypher_id", 1,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnPassthroughText, 0, 0);
-  return rc;
+  static const struct {
+    const char *zName;
+    int nArg;
+    int flags;
+    void (*x)(sqlite3_context*, int, sqlite3_value**);
+  } aFunc[] = {
+#define DET (SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS)
+#define SUB (SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE)
+    { "cypher_exec",         -1, SQLITE_UTF8|SQLITE_DIRECTONLY|SUB, fnExec },
+    { "cypher_node",          3, DET|SQLITE_RESULT_SUBTYPE, fnNode },
+    { "cypher_rel",           5, DET|SUB, fnRel },
+    { "cypher_has_label",     2, DET, fnHasLabel },
+    { "cypher_add",           2, DET|SUB, fnAdd },
+    { "cypher_starts_with",   2, DET|SQLITE_SUBTYPE, fnStartsWith },
+    { "cypher_ends_with",     2, DET|SQLITE_SUBTYPE, fnEndsWith },
+    { "cypher_contains",      2, DET|SQLITE_SUBTYPE, fnContains },
+    { "cypher_list",          1, DET|SUB, fnList },
+    { "cypher_size",          1, DET|SQLITE_SUBTYPE, fnSize },
+    { "cypher_split",         2, DET|SQLITE_RESULT_SUBTYPE, fnSplit },
+    { "cypher_reverse",       1, DET|SUB, fnReverse },
+    { "cypher_tostring",      1, DET, fnToString },
+    { "cypher_tointeger",     1, DET, fnToInteger },
+    { "cypher_tofloat",       1, DET, fnToFloat },
+    { "cypher_toboolean",     1, DET, fnToBoolean },
+    { "cypher_range",         2, DET|SQLITE_RESULT_SUBTYPE, fnRange },
+    { "cypher_range",         3, DET|SQLITE_RESULT_SUBTYPE, fnRange },
+    { "cypher_nonneg",        2, DET, fnNonNeg },
+    { "cypher_raise",         1, SQLITE_UTF8|SQLITE_INNOCUOUS, fnRaise },
+    { "cypher_prop",          2, DET, fnProp },
+    { "cypher_labels",        1, DET, fnPassthrough },
+    { "cypher_type",          1, DET, fnPassthrough },
+    { "cypher_id",            1, DET, fnPassthrough },
+#undef DET
+#undef SUB
+  };
+  int i, rc;
+  for(i=0; i<(int)(sizeof(aFunc)/sizeof(aFunc[0])); i++){
+    rc = sqlite3_create_function(db, aFunc[i].zName, aFunc[i].nArg, aFunc[i].flags,
+                                 0, aFunc[i].x, 0, 0);
+    if( rc!=SQLITE_OK ) return rc;
+  }
+  /* regexp(), used for =~. */
+  return cypherliteRegexpInit(db, 0, 0);
 }

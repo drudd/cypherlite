@@ -297,6 +297,7 @@ int sqlite3CypherSniffDialect(const char *zSql){
    || icmp(id,n,"UNWIND")
    || icmp(id,n,"RETURN")
    || icmp(id,n,"DETACH")
+   || icmp(id,n,"REMOVE")
   ){
     return 1;
   }
@@ -377,6 +378,21 @@ int cypherKeywordCode(const char *z, int n){
   if( icmp(z,n,"FALSE") )    return CYPH_KW_FALSE;
   if( icmp(z,n,"ASC") )      return CYPH_KW_ASC;
   if( icmp(z,n,"DESC") )     return CYPH_KW_DESC;
+  if( icmp(z,n,"ASCENDING") ) return CYPH_KW_ASCENDING;
+  if( icmp(z,n,"DESCENDING") ) return CYPH_KW_DESCENDING;
+  if( icmp(z,n,"CASE") )     return CYPH_KW_CASE;
+  if( icmp(z,n,"WHEN") )     return CYPH_KW_WHEN;
+  if( icmp(z,n,"THEN") )     return CYPH_KW_THEN;
+  if( icmp(z,n,"ELSE") )     return CYPH_KW_ELSE;
+  if( icmp(z,n,"END") )      return CYPH_KW_END;
+  if( icmp(z,n,"STARTS") )   return CYPH_KW_STARTS;
+  if( icmp(z,n,"ENDS") )     return CYPH_KW_ENDS;
+  if( icmp(z,n,"CONTAINS") ) return CYPH_KW_CONTAINS;
+  if( icmp(z,n,"XOR") )      return CYPH_KW_XOR;
+  if( icmp(z,n,"REMOVE") )   return CYPH_KW_REMOVE;
+  if( icmp(z,n,"UNION") )    return CYPH_KW_UNION;
+  if( icmp(z,n,"ALL") )      return CYPH_KW_ALL;
+  if( icmp(z,n,"ON") )       return CYPH_KW_ON;
   return 0;
 }
 
@@ -444,6 +460,36 @@ CypherConn *cypherConnGet(sqlite3 *db){
   return &p->state;
 }
 
+int sqlite3CypherStatementLength(const char *zCypher){
+  const char *z = zCypher;
+  while( z && *z ){
+    char c = *z;
+    if( c=='\'' || c=='"' || c=='`' ){
+      /* string or quoted name; backslash escapes in strings */
+      z++;
+      while( *z && *z!=c ){
+        if( *z=='\\' && c!='`' && z[1] ) z++;
+        z++;
+      }
+      if( *z ) z++;
+      continue;
+    }
+    if( c=='/' && z[1]=='/' ){
+      while( *z && *z!='\n' ) z++;
+      continue;
+    }
+    if( c=='/' && z[1]=='*' ){
+      z += 2;
+      while( *z && !(z[0]=='*' && z[1]=='/') ) z++;
+      if( *z ) z += 2;
+      continue;
+    }
+    if( c==';' ) return (int)(z - zCypher) + 1;
+    z++;
+  }
+  return z ? (int)(z - zCypher) : 0;
+}
+
 int cypherCountStatements(const char *zSql){
   int n = 0;
   int bPending = 0;   /* non-space text since the last ';' */
@@ -507,25 +553,12 @@ int sqlite3CypherTranslate(
     rc = cypherTranslate(&parse, &out);
     if( rc==SQLITE_OK && !out.oom ){
       *pzSqlOut = cypherStrTake(&out);
+      /* The translator returns exactly one SQL statement: a SELECT for a
+      ** read, or for a write a statement that runs the generated script
+      ** through cypher_exec() (see cypher_translate.c). */
       if( *pzSqlOut==0 ){
         /* empty translation -- emit a no-op SELECT so prepare succeeds */
         *pzSqlOut = sqlite3_mprintf("SELECT 1 WHERE 0");
-      }else if( cypherCountStatements(*pzSqlOut)>1 ){
-        /* A write that needs several SQL statements (for example DETACH
-        ** DELETE: delete the relationships, then the nodes). A prepared
-        ** statement holds only one SQL statement, so compile a single
-        ** statement that runs the whole script through cypher_exec() when
-        ** it is stepped. It is an INSERT (that never inserts a row) so that
-        ** sqlite3_stmt_readonly(), read-only connections and authorizers
-        ** all see it as the write it is. */
-        CypherConn *pConn = cypherConnGet(db);
-        char *zWrapped = pConn==0 ? 0 : sqlite3_mprintf(
-            "INSERT INTO cypher_meta(key, value) SELECT NULL, NULL "
-            "WHERE cypher_exec(%Q, %Q) AND 0",
-            pConn->zExecToken, *pzSqlOut);
-        sqlite3_free(*pzSqlOut);
-        *pzSqlOut = zWrapped;
-        if( zWrapped==0 ) rc = SQLITE_NOMEM;
       }
     } else {
       cypherStrFree(&out);

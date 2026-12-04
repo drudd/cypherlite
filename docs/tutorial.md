@@ -25,15 +25,16 @@ will see exactly the same results.
 8. [Following relationships](#8-following-relationships)
 9. [Paths of any length](#9-paths-of-any-length)
 10. [Counting and grouping](#10-counting-and-grouping)
-11. [Changing the graph](#11-changing-the-graph)
-12. [Deleting](#12-deleting)
-13. [Transactions](#13-transactions)
-14. [Parameters](#14-parameters)
-15. [Graph and SQL together](#15-graph-and-sql-together)
-16. [Making queries fast](#16-making-queries-fast)
-17. [Using Cypherlite from C](#17-using-cypherlite-from-c)
-18. [What Cypherlite does not support yet](#18-what-cypherlite-does-not-support-yet)
-19. [Where to go next](#19-where-to-go-next)
+11. [Expressions: CASE, text and lists](#11-expressions-case-text-and-lists)
+12. [Changing the graph](#12-changing-the-graph)
+13. [Deleting](#13-deleting)
+14. [Transactions](#14-transactions)
+15. [Parameters](#15-parameters)
+16. [Graph and SQL together](#16-graph-and-sql-together)
+17. [Making queries fast](#17-making-queries-fast)
+18. [Using Cypherlite from C](#18-using-cypherlite-from-c)
+19. [What Cypherlite does not support yet](#19-what-cypherlite-does-not-support-yet)
+20. [Where to go next](#20-where-to-go-next)
 
 ---
 
@@ -147,7 +148,8 @@ MATCH (p:Person) RETURN p.name AS name, p.born AS born ORDER BY p.name;
 ```
 
 `RETURN p.name AS name` picks the property and names the result column.
-We'll look at `MATCH` and `ORDER BY` in detail soon.
+Without `AS`, the column is named after the expression as you wrote it
+(`p.name`). We'll look at `MATCH` and `ORDER BY` in detail soon.
 
 ## 4. Creating relationships
 
@@ -324,6 +326,47 @@ ORDER BY b.title;
 ╰─────────┴──────────╯
 ```
 
+### Matching text
+
+`STARTS WITH`, `ENDS WITH` and `CONTAINS` compare parts of strings:
+
+```cypher
+MATCH (p:Person)
+WHERE p.name STARTS WITH 'C' OR p.city ENDS WITH 'bi'
+RETURN p.name AS name, p.city AS city ORDER BY name;
+```
+
+```text
+╭──────┬─────────╮
+│ name │  city   │
+╞══════╪═════════╡
+│ Cleo │ Lisbon  │
+│ Dev  │ Nairobi │
+╰──────┴─────────╯
+```
+
+`=~` matches a regular expression against the whole string. These
+comparisons are case-sensitive; compare `toLower(...)` to ignore case:
+
+```cypher
+MATCH (b:Book)
+WHERE b.title =~ '[A-E].*' OR toLower(b.title) CONTAINS 'hobbit'
+RETURN b.title AS title ORDER BY title;
+```
+
+```text
+╭────────────╮
+│   title    │
+╞════════════╡
+│ Beloved    │
+│ Dune       │
+│ Emma       │
+│ The Hobbit │
+╰────────────╯
+```
+
+### Missing values
+
 A property that a node doesn't have is `null`. Test for it with `IS NULL` and
 `IS NOT NULL`. None of the authors has a `born` property, for example:
 
@@ -358,6 +401,24 @@ ORDER BY b.title;
 │ Neuromancer │ Cleo │
 ╰─────────────┴──────╯
 ```
+
+### Filtering on patterns
+
+A pattern in `WHERE` is true when it exists. Who doesn't know anyone (yet)?
+
+```cypher
+MATCH (p:Person) WHERE NOT (p)-[:KNOWS]->() RETURN p.name AS loner;
+```
+
+```text
+╭───────╮
+│ loner │
+╞═══════╡
+│ Dev   │
+╰───────╯
+```
+
+### Arithmetic
 
 You can also do arithmetic in expressions:
 
@@ -430,9 +491,25 @@ MATCH (p:Person) RETURN p.city AS city, p.name AS name ORDER BY p.city, p.name D
 ╰─────────┴──────╯
 ```
 
-> **Note:** in Cypherlite, write the expression in `ORDER BY` (`ORDER BY
-> p.born`) rather than the column alias (`ORDER BY born`). Sorting by an alias
-> is not supported yet.
+`ORDER BY` can use the names you gave columns with `AS`:
+
+```cypher
+MATCH (p:Person) RETURN p.name AS name, 2026 - p.born AS age ORDER BY age DESC;
+```
+
+```text
+╭──────┬─────╮
+│ name │ age │
+╞══════╪═════╡
+│ Dev  │  47 │
+│ Ben  │  41 │
+│ Ada  │  36 │
+│ Cleo │  28 │
+╰──────┴─────╯
+```
+
+Missing values (`null`) sort after everything else, and first when you sort
+with `DESC`.
 
 ## 8. Following relationships
 
@@ -514,6 +591,49 @@ ORDER BY type(r), x.name, x.title;
 
 `type(r)` returns a relationship's type. In this result a person has no
 `title` and a book has no `name`, so those cells are empty (`null`).
+
+### Optional matches
+
+`MATCH` drops the rows it cannot match. `OPTIONAL MATCH` keeps them and fills
+the missing parts with `null`, like an outer join in SQL. Everyone, and whom
+they know:
+
+```cypher
+MATCH (p:Person)
+OPTIONAL MATCH (p)-[:KNOWS]->(f:Person)
+RETURN p.name AS person, f.name AS knows ORDER BY person;
+```
+
+```text
+╭────────┬───────╮
+│ person │ knows │
+╞════════╪═══════╡
+│ Ada    │ Ben   │
+│ Ben    │ Cleo  │
+│ Cleo   │ Dev   │
+│ Dev    │       │
+╰────────┴───────╯
+```
+
+Combined with `count`, it reports zeros too. How many people read each book?
+
+```cypher
+MATCH (b:Book)
+OPTIONAL MATCH (p:Person)-[:READ]->(b)
+RETURN b.title AS book, count(p) AS readers ORDER BY readers DESC, book;
+```
+
+```text
+╭─────────────┬─────────╮
+│    book     │ readers │
+╞═════════════╪═════════╡
+│ Dune        │       3 │
+│ Emma        │       2 │
+│ Beloved     │       1 │
+│ Neuromancer │       1 │
+│ The Hobbit  │       0 │
+╰─────────────┴─────────╯
+```
 
 ## 9. Paths of any length
 
@@ -649,6 +769,70 @@ RETURN count(DISTINCT b) AS different_books;
 ╰─────────────────╯
 ```
 
+### Chaining steps with WITH
+
+`WITH` ends one part of a query and passes its results to the next, like a
+pipe. It works like `RETURN`, so it can aggregate, sort and limit, and a
+`WHERE` after it filters the results. Books read by more than one person,
+with their average rating:
+
+```cypher
+MATCH (p:Person)-[r:READ]->(b:Book)
+WITH b, count(*) AS readers, avg(r.rating) AS average
+WHERE readers > 1
+RETURN b.title AS book, readers, average ORDER BY average DESC;
+```
+
+```text
+╭──────┬─────────┬─────────╮
+│ book │ readers │ average │
+╞══════╪═════════╪═════════╡
+│ Dune │       3 │     4.0 │
+│ Emma │       2 │     3.0 │
+╰──────┴─────────┴─────────╯
+```
+
+The next part can `MATCH` again from what `WITH` passed on. Who is the most
+active reader (by name, if there is a tie), and whom do they know?
+
+```cypher
+MATCH (p:Person)-[:READ]->(b:Book)
+WITH p, count(b) AS books ORDER BY books DESC, p.name LIMIT 1
+MATCH (p)-[:KNOWS]->(f:Person)
+RETURN p.name AS reader, books, f.name AS knows;
+```
+
+```text
+╭────────┬───────┬───────╮
+│ reader │ books │ knows │
+╞════════╪═══════╪═══════╡
+│ Ben    │     2 │ Cleo  │
+╰────────┴───────┴───────╯
+```
+
+### Lists: UNWIND and collect
+
+`UNWIND` turns a list into rows, the opposite of `collect`. It is handy for
+checking a list of values against the graph:
+
+```cypher
+UNWIND ['Dune', 'Emma', 'Ulysses'] AS wanted
+OPTIONAL MATCH (b:Book {title: wanted})
+RETURN wanted, b IS NOT NULL AS in_library ORDER BY wanted;
+```
+
+```text
+╭─────────┬────────────╮
+│ wanted  │ in_library │
+╞═════════╪════════════╡
+│ Dune    │          1 │
+│ Emma    │          1 │
+│ Ulysses │          0 │
+╰─────────┴────────────╯
+```
+
+Like SQLite, Cypherlite shows `true` and `false` as `1` and `0`.
+
 ### Try it yourself
 
 Which genre has the most pages in total?
@@ -659,7 +843,7 @@ Which genre has the most pages in total?
 ```cypher
 MATCH (b:Book)
 RETURN b.genre AS genre, sum(b.pages) AS pages
-ORDER BY sum(b.pages) DESC
+ORDER BY pages DESC
 LIMIT 1;
 ```
 
@@ -673,7 +857,108 @@ LIMIT 1;
 
 </details>
 
-## 11. Changing the graph
+## 11. Expressions: CASE, text and lists
+
+`CASE` picks a value by condition, like `if` / `else if` / `else`:
+
+```cypher
+MATCH (b:Book)
+RETURN b.title AS title,
+       CASE WHEN b.pages > 400 THEN 'long' WHEN b.pages > 300 THEN 'medium' ELSE 'short' END AS length
+ORDER BY b.pages DESC;
+```
+
+```text
+╭─────────────┬────────╮
+│    title    │ length │
+╞═════════════╪════════╡
+│ Emma        │ long   │
+│ Dune        │ long   │
+│ Beloved     │ medium │
+│ The Hobbit  │ medium │
+│ Neuromancer │ short  │
+╰─────────────┴────────╯
+```
+
+String functions work as you would expect. `split` returns a list, and `[0]`
+takes its first element; Cypher counts positions from 0:
+
+```cypher
+MATCH (a:Author)
+RETURN a.name AS name, toUpper(a.name) AS shouting, size(a.name) AS letters,
+       split(a.name, ' ')[0] AS first_name, substring(a.name, 0, 1) AS initial
+ORDER BY name;
+```
+
+```text
+╭──────────────────┬──────────────────┬─────────┬────────────┬─────────╮
+│       name       │     shouting     │ letters │ first_name │ initial │
+╞══════════════════╪══════════════════╪═════════╪════════════╪═════════╡
+│ Frank Herbert    │ FRANK HERBERT    │      13 │ Frank      │ F       │
+│ J. R. R. Tolkien │ J. R. R. TOLKIEN │      16 │ J.         │ J       │
+│ Jane Austen      │ JANE AUSTEN      │      11 │ Jane       │ J       │
+│ Toni Morrison    │ TONI MORRISON    │      13 │ Toni       │ T       │
+│ William Gibson   │ WILLIAM GIBSON   │      14 │ William    │ W       │
+╰──────────────────┴──────────────────┴─────────┴────────────┴─────────╯
+```
+
+`+` joins strings (and lists); `toString`, `toInteger` and `toFloat` convert
+values, and `coalesce` picks the first value that is not `null`:
+
+```cypher
+MATCH (p:Person)
+RETURN p.name + ' (' + toString(p.born) + ')' AS member, coalesce(p.email, 'no email') AS email
+ORDER BY member;
+```
+
+```text
+╭─────────────┬──────────╮
+│   member    │  email   │
+╞═════════════╪══════════╡
+│ Ada (1990)  │ no email │
+│ Ben (1985)  │ no email │
+│ Cleo (1998) │ no email │
+│ Dev (1979)  │ no email │
+╰─────────────┴──────────╯
+```
+
+Lists have their own tools: `range`, `head`, `last`, slices such as
+`n[1..3]`, and *list comprehensions*, which filter and transform a list in
+one expression:
+
+```cypher
+WITH [1, 2, 3, 4, 5] AS n
+RETURN range(1, 10, 3) AS stepped, [x IN n WHERE x % 2 = 0 | x * 10] AS evens_times_10,
+       head(n) AS first, last(n) AS last, n[1..3] AS middle;
+```
+
+```text
+╭────────────┬────────────────┬───────┬──────┬────────╮
+│  stepped   │ evens_times_10 │ first │ last │ middle │
+╞════════════╪════════════════╪═══════╪══════╪════════╡
+│ [1,4,7,10] │ [20,40]        │     1 │    5 │ [2,3]  │
+╰────────────┴────────────────┴───────┴──────┴────────╯
+```
+
+`all`, `any`, `none` and `single` test a condition on every element. Did
+everyone who read *Dune* like it, and did anyone love it?
+
+```cypher
+MATCH (:Person)-[r:READ]->(:Book {title: 'Dune'})
+WITH collect(r.rating) AS ratings
+RETURN all(x IN ratings WHERE x >= 3) AS everyone_liked_it,
+       any(x IN ratings WHERE x = 5) AS someone_loved_it;
+```
+
+```text
+╭───────────────────┬──────────────────╮
+│ everyone_liked_it │ someone_loved_it │
+╞═══════════════════╪══════════════════╡
+│                 1 │                1 │
+╰───────────────────┴──────────────────╯
+```
+
+## 12. Changing the graph
 
 `SET` changes properties. Use `MATCH` to find what to change:
 
@@ -681,14 +966,13 @@ LIMIT 1;
 MATCH (p:Person) WHERE p.name = 'Dev' SET p.city = 'Mombasa';
 ```
 
-Set several properties at once by separating them with commas:
+Set several properties at once by separating them with commas. A write can
+end with `RETURN` to show what it changed:
 
 ```cypher
-MATCH (b:Book) WHERE b.title = 'Dune' SET b.series = 'Dune Chronicles', b.volume = 1;
-```
-
-```cypher
-MATCH (b:Book) WHERE b.title = 'Dune' RETURN b.series AS series, b.volume AS volume;
+MATCH (b:Book) WHERE b.title = 'Dune'
+SET b.series = 'Dune Chronicles', b.volume = 1
+RETURN b.series AS series, b.volume AS volume;
 ```
 
 ```text
@@ -735,12 +1019,79 @@ MATCH (o:Organiser) RETURN o.name AS organiser;
 ╰───────────╯
 ```
 
-`MERGE` creates a node only if no matching node exists, so you can run it
-safely more than once:
+`REMOVE` takes properties and labels away again. (Setting a property to
+`null` removes it too.)
 
 ```cypher
-MERGE (:Genre {name: 'science fiction'});
-MERGE (:Genre {name: 'science fiction'});
+MATCH (p:Person) WHERE p.name = 'Ben' REMOVE p.email RETURN p.name AS name, keys(p) AS properties;
+```
+
+```text
+╭──────┬────────────────────────╮
+│ name │       properties       │
+╞══════╪════════════════════════╡
+│ Ben  │ ["name","born","city"] │
+╰──────┴────────────────────────╯
+```
+
+```cypher
+MATCH (p:Person) WHERE p.name = 'Ada' REMOVE p:Organiser RETURN labels(p) AS labels;
+```
+
+```text
+╭────────────╮
+│   labels   │
+╞════════════╡
+│ ["Person"] │
+╰────────────╯
+```
+
+`CREATE` can return what it made, too:
+
+```cypher
+CREATE (g:Genre {name: 'fantasy'}) RETURN g.name AS name, labels(g) AS labels;
+```
+
+```text
+╭─────────┬───────────╮
+│  name   │  labels   │
+╞═════════╪═══════════╡
+│ fantasy │ ["Genre"] │
+╰─────────┴───────────╯
+```
+
+`MERGE` finds a pattern or, if it does not exist, creates it, so you can run
+it safely more than once. `ON CREATE SET` and `ON MATCH SET` say what to do
+in each case:
+
+```cypher
+MERGE (g:Genre {name: 'science fiction'})
+ON CREATE SET g.note = 'added'
+ON MATCH SET g.note = 'already there'
+RETURN g.name AS genre, g.note AS note;
+```
+
+```text
+╭─────────────────┬───────╮
+│      genre      │ note  │
+╞═════════════════╪═══════╡
+│ science fiction │ added │
+╰─────────────────┴───────╯
+```
+
+```cypher
+MERGE (g:Genre {name: 'science fiction'})
+ON CREATE SET g.note = 'added'
+ON MATCH SET g.note = 'already there'
+RETURN g.name AS genre, g.note AS note;
+```
+
+```text
+╭─────────────────┬───────────────╮
+│      genre      │     note      │
+╞═════════════════╪═══════════════╡
+│ science fiction │ already there │
+╰─────────────────┴───────────────╯
 ```
 
 ```cypher
@@ -751,11 +1102,28 @@ MATCH (g:Genre) RETURN count(*) AS genres;
 ╭────────╮
 │ genres │
 ╞════════╡
-│      1 │
+│      2 │
 ╰────────╯
 ```
 
-## 12. Deleting
+`MERGE` works on relationships too. File each book under its genre, once:
+
+```cypher
+MATCH (b:Book), (g:Genre) WHERE b.genre = g.name
+MERGE (b)-[:IN_GENRE]->(g)
+RETURN g.name AS genre, count(b) AS books ORDER BY genre;
+```
+
+```text
+╭─────────────────┬───────╮
+│      genre      │ books │
+╞═════════════════╪═══════╡
+│ fantasy         │     1 │
+│ science fiction │     2 │
+╰─────────────────┴───────╯
+```
+
+## 13. Deleting
 
 `DELETE` removes relationships. Dev didn't enjoy *Emma*; let's remove that
 review:
@@ -766,8 +1134,21 @@ WHERE p.name = 'Dev' AND b.title = 'Emma'
 DELETE r;
 ```
 
-To delete a node together with all of its relationships, use `DETACH
-DELETE`. Let's remove the genre node we just made:
+A node that still has relationships cannot be deleted on its own; Cypherlite
+refuses, so no relationship is left pointing at nothing:
+
+<!-- not-tested -->
+```cypher
+MATCH (g:Genre {name: 'fantasy'}) DELETE g;
+```
+
+```text
+Error near line 1: Cannot delete node<15>, because it still has relationships. To delete this node, you must first delete its relationships or use DETACH DELETE.
+```
+
+Delete the relationships in the same `DELETE`, or use `DETACH DELETE`, which
+removes a node together with all of its relationships. Let's remove the
+genre nodes we made:
 
 ```cypher
 MATCH (g:Genre) DETACH DELETE g;
@@ -785,10 +1166,8 @@ MATCH (n) RETURN count(*) AS nodes;
 ╰───────╯
 ```
 
-> **Note:** use `DETACH DELETE` for nodes. Cypherlite does not yet stop a plain
-> `DELETE` from removing a node that still has relationships.
 
-## 13. Transactions
+## 14. Transactions
 
 The graph lives in SQLite tables, so SQLite transactions cover it. Nothing
 inside a transaction is permanent until `COMMIT`, and `ROLLBACK` undoes it
@@ -830,7 +1209,7 @@ MATCH (p:Person) RETURN count(*) AS people;
 Cleo, and every relationship she had, is back. Each Cypher statement is also
 atomic on its own: if any part of it fails, none of it is applied.
 
-## 14. Parameters
+## 15. Parameters
 
 Instead of pasting values into query text, use *parameters*: `$name` in the
 query, with the value supplied separately. This avoids quoting mistakes and
@@ -858,9 +1237,9 @@ RETURN b.title AS book, r.rating AS stars;
 ```
 
 In application code you bind them with `sqlite3_bind_*()`, as shown in
-[chapter 17](#17-using-cypherlite-from-c).
+[chapter 18](#18-using-cypherlite-from-c).
 
-## 15. Graph and SQL together
+## 16. Graph and SQL together
 
 Under the hood, Cypherlite stores the graph in two ordinary tables:
 
@@ -882,10 +1261,9 @@ SELECT id, labels, properties FROM cypher_nodes WHERE labels LIKE '%Author%' ORD
 ╰────┴────────────┴──────────────────────────╯
 ```
 
-Two helper functions make the JSON easy to use from SQL:
-`cypher_prop(properties, '$.name')` reads a property, and
-`cypher_has_label(labels, 'Book')` tests for a label. SQLite's own JSON
-functions work too.
+SQLite's JSON functions read it: `json_extract(properties, '$.name')`
+reads a property (this is exactly what Cypher's `p.name` compiles to), and
+Cypherlite's `cypher_has_label(labels, 'Book')` tests for a label.
 
 ### Joining the graph with your tables
 
@@ -903,14 +1281,14 @@ Join it with the graph like any other table. Who borrowed a book that one of
 the people they know has rated highly?
 
 ```sql
-SELECT l.member, l.title, cypher_prop(friend.properties, '$.name') AS recommended_by
+SELECT l.member, l.title, json_extract(friend.properties, '$.name') AS recommended_by
 FROM loans l
-JOIN cypher_nodes me     ON cypher_prop(me.properties, '$.name') = l.member
+JOIN cypher_nodes me     ON json_extract(me.properties, '$.name') = l.member
 JOIN cypher_edges k      ON k.src = me.id AND k.type = 'KNOWS'
 JOIN cypher_nodes friend ON friend.id = k.dst
 JOIN cypher_edges r      ON r.src = friend.id AND r.type = 'READ'
-JOIN cypher_nodes b      ON b.id = r.dst AND cypher_prop(b.properties, '$.title') = l.title
-WHERE cypher_prop(r.properties, '$.rating') >= 4;
+JOIN cypher_nodes b      ON b.id = r.dst AND json_extract(b.properties, '$.title') = l.title
+WHERE json_extract(r.properties, '$.rating') >= 4;
 ```
 
 ```text
@@ -928,9 +1306,9 @@ A view gives the graph a tabular face for reports and other tools:
 
 ```sql
 CREATE VIEW books AS
-SELECT cypher_prop(properties, '$.title') AS title,
-       cypher_prop(properties, '$.year')  AS year,
-       cypher_prop(properties, '$.genre') AS genre
+SELECT json_extract(properties, '$.title') AS title,
+       json_extract(properties, '$.year')  AS year,
+       json_extract(properties, '$.genre') AS genre
 FROM cypher_nodes
 WHERE cypher_has_label(labels, 'Book');
 
@@ -956,11 +1334,11 @@ shortest distance first:
 
 ```sql
 WITH RECURSIVE reach(id, steps) AS (
-  SELECT id, 0 FROM cypher_nodes WHERE cypher_prop(properties, '$.name') = 'Ada'
+  SELECT id, 0 FROM cypher_nodes WHERE json_extract(properties, '$.name') = 'Ada'
   UNION
   SELECT e.dst, r.steps + 1 FROM reach r JOIN cypher_edges e ON e.src = r.id AND e.type = 'KNOWS'
 )
-SELECT cypher_prop(n.properties, '$.name') AS person, min(steps) AS steps
+SELECT json_extract(n.properties, '$.name') AS person, min(steps) AS steps
 FROM reach JOIN cypher_nodes n ON n.id = reach.id
 WHERE steps > 0
 GROUP BY reach.id ORDER BY steps;
@@ -984,7 +1362,7 @@ titles and genres, then search them:
 ```sql
 CREATE VIRTUAL TABLE book_search USING fts5(title, genre);
 INSERT INTO book_search
-  SELECT cypher_prop(properties, '$.title'), cypher_prop(properties, '$.genre')
+  SELECT json_extract(properties, '$.title'), json_extract(properties, '$.genre')
   FROM cypher_nodes WHERE cypher_has_label(labels, 'Book');
 
 SELECT title FROM book_search WHERE book_search MATCH 'science' ORDER BY title;
@@ -999,15 +1377,15 @@ SELECT title FROM book_search WHERE book_search MATCH 'science' ORDER BY title;
 ╰─────────────╯
 ```
 
-## 16. Making queries fast
+## 17. Making queries fast
 
 To find `p.name = 'Ada'`, Cypherlite has to look at every node unless there
 is an index. Because properties live in JSON, you index the *expression* that
 reads them, exactly as the translator writes it:
 
 ```sql
-CREATE INDEX node_name ON cypher_nodes(cypher_prop(properties, '$.name'));
-CREATE INDEX node_title ON cypher_nodes(cypher_prop(properties, '$.title'));
+CREATE INDEX node_name ON cypher_nodes(json_extract(properties, '$.name'));
+CREATE INDEX node_title ON cypher_nodes(json_extract(properties, '$.title'));
 ```
 
 The shell's `.eqp on` shows the query plan of each statement, Cypher
@@ -1023,7 +1401,7 @@ MATCH (p:Person) WHERE p.name = 'Ada' RETURN p.born AS born;
 
 ```text
 QUERY PLAN
-`--SEARCH n0 USING INDEX node_name (<expr>=?)
+`--SEARCH n1 USING INDEX node_name (<expr>=?)
 ╭──────╮
 │ born │
 ╞══════╡
@@ -1038,7 +1416,7 @@ QUERY PLAN
 The relationship table already has indexes on `(src, type)` and `(dst,
 type)`, so following relationships from a known node is fast.
 
-## 17. Using Cypherlite from C
+## 18. Using Cypherlite from C
 
 Cypherlite has the full SQLite C API; Cypher statements go through the same
 functions as SQL. Include the unchanged `sqlite3.h` and link with
@@ -1081,30 +1459,32 @@ cc -I build/cypherlite demo.c build/cypherlite/libcypherlite.a -lm -lpthread -ld
 Every other SQLite feature (WAL mode, backups, `ATTACH`, user functions) is
 available too.
 
-## 18. What Cypherlite does not support yet
+## 19. What Cypherlite does not support yet
 
-Cypherlite implements a subset of openCypher. The test suites measure
-exactly how much: run `make test` and open `build/cypherlite/test-report.md`,
-or see the latest results on the project's GitHub Actions page. Notable
-gaps today:
+Cypherlite implements most of openCypher 9's clauses and expressions:
+`MATCH`, `OPTIONAL MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `ORDER BY`,
+`SKIP`, `LIMIT`, `UNION`, `CREATE`, `MERGE` (with `ON CREATE` and `ON MATCH`),
+`SET`, `REMOVE`, `DELETE` and `DETACH DELETE`, plus `CASE`, list
+comprehensions, quantifiers, pattern predicates and the common string, list,
+number and conversion functions. The test suites measure exactly how much of
+the language works: run `make test` and open `build/cypherlite/test-report.md`,
+or see the latest results on the project's GitHub Actions page.
+
+Notable gaps today:
 
 | Feature | Status |
 |---------|--------|
-| `OPTIONAL MATCH` | runs but returns wrong (duplicated) rows |
-| `WITH`, `UNWIND`, `UNION`, `CALL` | not supported |
-| `CASE`, `STARTS WITH`, `ENDS WITH`, `CONTAINS`, `=~` | not supported |
-| `REMOVE` | not supported; `SET p.prop = null` stores a null instead |
-| `CREATE ... RETURN` | not supported |
-| `MERGE` on relationships or with `ON CREATE`/`ON MATCH` | not supported |
-| Pattern predicates such as `WHERE (a)-[:KNOWS]->()` | not supported |
-| Named paths, `shortestPath()` | not supported; see the recursive CTE in chapter 15 |
-| Property maps inside `MATCH` patterns, e.g. `MATCH (p {name: 'Ada'})` | not supported; use `WHERE p.name = 'Ada'` |
-| `ORDER BY` a column alias | not supported; order by the expression |
-| String, list and type-conversion functions (`toUpper`, `keys`, `toString`, ...) | mostly not supported |
-| `count(*)` when `MATCH` finds nothing | returns no row instead of `0` |
-| Column names without `AS` | named after the generated SQL; use `AS` |
+| Named paths (`p = (a)-->(b)`), `nodes(p)`, `relationships(p)`, `length(p)`, `shortestPath()` | not supported; see the recursive CTE in chapter 16 |
+| `CALL` procedures, `EXISTS { ... }` subqueries, pattern comprehensions | not supported |
+| Temporal types: `date()`, `datetime()`, `duration()`, ... | not supported |
+| `reduce()`, map projections such as `p {.name, .born}` | not supported |
+| `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables |
+| Booleans | returned as `1` and `0`, as SQLite does |
+| Type errors | many errors openCypher requires (such as `1 + true`) are not raised; the query returns `null` or a converted value instead |
+| `MERGE` of a longer pattern | when several input rows need the same new pattern, each row creates its own copy (a single node is created once) |
+| Variable-length relationships (`*`) | correct, but they enumerate every path, which is slow on large, densely connected graphs; give an upper bound such as `*1..5` |
 
-## 19. Where to go next
+## 20. Where to go next
 
 - The [openCypher project](https://opencypher.org) publishes the language
   reference: the

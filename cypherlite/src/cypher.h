@@ -50,6 +50,13 @@ int sqlite3CypherTranslate(
   char **pzErrOut
 );
 
+/*
+** Length in bytes of the first Cypher statement in zCypher: up to and
+** including the first ';' that is not inside a string, a quoted name or
+** a comment, or the whole text if there is none.
+*/
+int sqlite3CypherStatementLength(const char *zCypher);
+
 #ifdef __cplusplus
 }
 #endif

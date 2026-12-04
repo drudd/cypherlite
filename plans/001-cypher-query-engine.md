@@ -10,6 +10,15 @@
 > hook below). Helper functions are registered through `SQLITE_EXTRA_INIT`
 > instead of the built-in extension list. See the README and
 > `cypherlite/tool/mkcypherlite.tcl`.
+>
+> The translator was later generalized from fixed clause shapes to a
+> pipeline: each clause transforms the current rows, and clauses such as
+> `WITH` and `OPTIONAL MATCH` close the current SQL block into a subquery
+> whose columns carry the variables. Writes compile to a script over a
+> per-connection scratch table, `temp.cypher_rows`, run by `cypher_exec()`
+> inside one `INSERT` statement, which also returns the rows of a final
+> `RETURN`. The header comment of `cypherlite/src/cypher_translate.c`
+> describes the current design.
 
 ## Context
 

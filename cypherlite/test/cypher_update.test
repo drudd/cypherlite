@@ -1,0 +1,235 @@
+# 2026 December 4
+#
+# Tests for writing clauses: CREATE/SET/MERGE ... RETURN, REMOVE, MERGE
+# with ON CREATE/ON MATCH, DELETE rules, parameters in writes, and that a
+# write with RETURN is atomic.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# --- CREATE ... RETURN ---------------------------------------------------
+do_execsql_test update-1.0 {
+  CREATE (a:City {name: 'Rome', pop: 2.8}) RETURN a.name AS name, labels(a) AS l;
+} {Rome {["City"]}}
+
+do_execsql_test update-1.1 {
+  CREATE (a:City {name: 'Oslo'})-[r:ROAD {km: 2000}]->(b:City {name: 'Bern'})
+  RETURN a.name AS a, type(r) AS t, r.km AS km, b.name AS b;
+} {Oslo ROAD 2000 Bern}
+
+# One new node per input row.
+do_execsql_test update-1.2 {
+  UNWIND ['x', 'y', 'z'] AS n CREATE (t:Tag {name: n}) RETURN t.name AS name;
+} {x y z}
+
+do_execsql_test update-1.3 {
+  MATCH (t:Tag) RETURN count(*) AS n;
+} {3}
+
+# A CREATE that refers to matched nodes connects each matched pair.
+do_execsql_test update-1.4 {
+  MATCH (c:City {name: 'Rome'}), (t:Tag) CREATE (c)-[:TAGGED]->(t)
+  RETURN count(*) AS made;
+} {3}
+
+do_execsql_test update-1.5 {
+  MATCH (:City {name: 'Rome'})-[:TAGGED]->(t) RETURN t.name AS t ORDER BY t;
+} {x y z}
+
+# Null properties are not stored.
+do_execsql_test update-1.6 {
+  CREATE (n:Thing {a: 1, b: null}) RETURN keys(n) AS k;
+} {{["a"]}}
+
+do_execsql_test update-1.7 {
+  CREATE (n:Thing) RETURN n;
+} {/\{"_id":\d+,"_labels":\["Thing"\],"_props":\{\}\}/}
+
+# --- SET ... RETURN ---------------------------------------------------------
+do_execsql_test update-2.0 {
+  MATCH (c:City {name: 'Rome'}) SET c.pop = c.pop + 0.1, c.country = 'IT'
+  RETURN c.pop AS pop, c.country AS country;
+} {2.9 IT}
+
+# The second SET item sees the first.
+do_execsql_test update-2.1 {
+  MATCH (c:City {name: 'Rome'}) SET c.n = 1, c.m = c.n + 1 RETURN c.n, c.m;
+} {1 2}
+
+# SET to null removes the property.
+do_execsql_test update-2.2 {
+  MATCH (c:City {name: 'Rome'}) SET c.n = null RETURN c.n IS NULL AS gone, keys(c) AS k;
+} {1 {["name","pop","country","m"]}}
+
+do_execsql_test update-2.3 {
+  MATCH (c:City {name: 'Rome'}) SET c += {m: null, mayor: 'X'} RETURN keys(c) AS k;
+} {{["name","pop","country","mayor"]}}
+
+do_execsql_test update-2.4 {
+  MATCH (c:City {name: 'Rome'}) SET c:Capital:Old RETURN labels(c) AS l;
+} {{["City","Capital","Old"]}}
+
+# A SET that changes the property the MATCH filtered on still applies to
+# every matched node.
+do_execsql_test update-2.5 {
+  MATCH (t:Tag) WHERE t.done IS NULL SET t.done = true, t.n = 1 RETURN count(*) AS c;
+} {3}
+
+do_execsql_test update-2.6 {
+  MATCH (t:Tag) RETURN sum(t.n) AS s;
+} {3}
+
+# --- REMOVE ---------------------------------------------------------------------
+do_execsql_test update-3.0 {
+  MATCH (c:City {name: 'Rome'}) REMOVE c.mayor, c:Old RETURN c.mayor AS m, labels(c) AS l;
+} {{} {["City","Capital"]}}
+
+do_execsql_test update-3.1 {
+  MATCH (c:City {name: 'Rome'}) REMOVE c.nothing, c:NoSuchLabel RETURN labels(c) AS l;
+} {{["City","Capital"]}}
+
+do_execsql_test update-3.2 {
+  MATCH ()-[r:ROAD]->() REMOVE r.km RETURN properties(r) AS p;
+} {{{}}}
+
+# --- MERGE ---------------------------------------------------------------------------
+do_execsql_test update-4.0 {
+  MERGE (p:Planet {name: 'Mars'})
+  ON CREATE SET p.seen = 1 ON MATCH SET p.seen = p.seen + 1
+  RETURN p.seen AS seen;
+} {1}
+
+do_execsql_test update-4.1 {
+  MERGE (p:Planet {name: 'Mars'})
+  ON CREATE SET p.seen = 1 ON MATCH SET p.seen = p.seen + 1
+  RETURN p.seen AS seen;
+} {2}
+
+# Rows that want the same node share it.
+do_execsql_test update-4.2 {
+  UNWIND ['Venus', 'Mars', 'Venus'] AS n MERGE (p:Planet {name: n}) RETURN count(*) AS rows;
+} {3}
+
+do_execsql_test update-4.3 {
+  MATCH (p:Planet) RETURN p.name AS n ORDER BY n;
+} {Mars Venus}
+
+do_execsql_test update-4.4 {
+  MATCH (a:Planet {name: 'Mars'}), (b:Planet {name: 'Venus'})
+  MERGE (a)-[r:NEAR]->(b) ON CREATE SET r.new = true RETURN r.new AS new;
+} {1}
+
+do_execsql_test update-4.5 {
+  MATCH (a:Planet {name: 'Mars'}), (b:Planet {name: 'Venus'})
+  MERGE (a)-[r:NEAR]->(b) ON CREATE SET r.new = true RETURN r.new AS new;
+} {1}
+
+do_execsql_test update-4.6 {
+  MATCH (:Planet)-[r:NEAR]->(:Planet) RETURN count(r) AS n;
+} {1}
+
+# An undirected MERGE matches either direction.
+do_execsql_test update-4.7 {
+  MATCH (a:Planet {name: 'Venus'}), (b:Planet {name: 'Mars'})
+  MERGE (a)-[r:NEAR]-(b) RETURN count(*) AS n;
+} {1}
+
+do_execsql_test update-4.8 {
+  MATCH (:Planet)-[r:NEAR]-(:Planet) RETURN count(DISTINCT r) AS n;
+} {1}
+
+# MERGE of a whole new path.
+do_execsql_test update-4.9 {
+  MERGE (s:Star {name: 'Sun'})-[:HAS]->(e:Planet {name: 'Earth'}) RETURN e.name AS e;
+} {Earth}
+
+do_execsql_test update-4.10 {
+  MERGE (s:Star {name: 'Sun'})-[:HAS]->(e:Planet {name: 'Earth'}) RETURN count(*) AS n;
+} {1}
+
+do_execsql_test update-4.11 {
+  MATCH (s:Star) RETURN count(s) AS stars;
+} {1}
+
+# --- DELETE --------------------------------------------------------------------------
+do_catchsql_test update-5.0 {
+  MATCH (p:Planet {name: 'Mars'}) DELETE p;
+} {/1 \{Cannot delete node<\d+>, because it still has relationships\..*\}/}
+
+do_execsql_test update-5.1 {
+  MATCH (p:Planet {name: 'Mars'}) RETURN count(*) AS still_there;
+} {1}
+
+# Deleting a node and its relationships in one DELETE works.
+do_execsql_test update-5.2 {
+  MATCH (p:Planet {name: 'Mars'})-[r]-() DELETE r, p;
+} {}
+
+do_execsql_test update-5.3 {
+  MATCH (p:Planet {name: 'Mars'}) RETURN count(*) AS n;
+} {0}
+
+do_execsql_test update-5.4 {
+  MATCH (p:Planet {name: 'Venus'}) DETACH DELETE p RETURN count(*) AS deleted;
+} {1}
+
+do_execsql_test update-5.5 {
+  OPTIONAL MATCH (p:Planet {name: 'Pluto'}) DELETE p;
+} {}
+
+# --- Parameters in writes ------------------------------------------------------------
+do_execsql_test update-6.0 {
+  .parameter init
+  .parameter set $name 'Ceres'
+  .parameter set $size 940
+  CREATE (p:Planet {name: $name, km: $size}) RETURN p.name AS name, p.km AS km;
+} {Ceres 940}
+
+do_execsql_test update-6.1 {
+  .parameter init
+  .parameter set $name 'Ceres'
+  MATCH (p:Planet {name: $name}) SET p.dwarf = true;
+  MATCH (p:Planet {name: 'Ceres'}) RETURN p.dwarf AS d;
+} {1}
+
+# --- A write with RETURN is atomic -----------------------------------------------------
+do_execsql_test update-7.0 {
+  CREATE TRIGGER no_moons BEFORE INSERT ON cypher_edges
+  WHEN NEW.type = 'MOON' BEGIN SELECT RAISE(ABORT, 'no moons'); END;
+} {}
+
+do_catchsql_test update-7.1 {
+  CREATE (p:Planet {name: 'Jupiter'})-[:MOON]->(:Moon {name: 'Io'}) RETURN p.name;
+} {1 {no moons}}
+
+do_execsql_test update-7.2 {
+  MATCH (n) WHERE n.name IN ['Jupiter', 'Io'] RETURN count(*) AS n;
+} {0}
+
+do_catchsql_test update-7.3 {
+  BEGIN;
+  CREATE (p:Planet {name: 'Jupiter'})-[:MOON]->(:Moon {name: 'Io'}) RETURN p.name;
+} {1 {no moons}}
+
+do_execsql_test update-7.4 {
+  MATCH (n) WHERE n.name IN ['Jupiter', 'Io'] RETURN count(*) AS n;
+} {0}
+
+do_execsql_test update-7.5 {
+  DROP TRIGGER no_moons;
+} {}
+
+# --- Write statements are writes; reads are not -----------------------------------------
+do_test update-8.0 {
+  set ro [exec $::env(CYPHERLITE) -readonly test.db \
+            "MATCH (s:Star) RETURN s.name;" 2>@1]
+  string trim $ro
+} {Sun}
+
+do_test update-8.1 {
+  catch {exec $::env(CYPHERLITE) -readonly test.db \
+            "CREATE (s:Star {name: 'Vega'}) RETURN s.name;" 2>@1} msg
+  string match {*readonly*} $msg
+} {1}
+
+finish_test

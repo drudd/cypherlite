@@ -30,12 +30,10 @@ do_execsql_test sql-2.3 {
   WITH t AS NOT MATERIALIZED (SELECT 8 AS v) SELECT v FROM t;
 } {8}
 
-# A Cypher WITH still goes to the Cypher translator (which reports that it
-# does not support WITH yet), not to SQLite's parser.
-do_test sql-2.4 {
-  set r [catchsql {MATCH (n) WITH n AS m RETURN m.name;}]
-  list [lindex $r 0] [string match {*syntax error*} [lindex $r 1]]
-} {1 0}
+# A Cypher WITH still goes to the Cypher translator, not to SQLite's parser.
+do_execsql_test sql-2.4 {
+  MATCH (n) WITH n AS m RETURN m.name AS name ORDER BY name;
+} {Ann Bob}
 
 # --- Parameters keep the name the query uses -------------------------
 do_execsql_test sql-3.0 {
@@ -52,7 +50,7 @@ do_execsql_test sql-3.1 {
 
 # --- Graph properties can be indexed ---------------------------------
 do_execsql_test sql-4.0 {
-  CREATE INDEX person_name ON cypher_nodes(cypher_prop(properties, '$.name'));
+  CREATE INDEX person_name ON cypher_nodes(json_extract(properties, '$.name'));
 } {}
 
 do_test sql-4.1 {

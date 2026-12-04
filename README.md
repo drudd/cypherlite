@@ -78,14 +78,17 @@ flowchart TD
 The Cypher helper functions are registered on every connection through
 SQLite's documented `SQLITE_EXTRA_INIT` hook. Nothing in `sqlite/` is patched.
 
-Some Cypher writes need several SQL statements. `DETACH DELETE`, for
-example, deletes the relationships and then the node. A prepared statement
-holds only one SQL statement, so Cypherlite compiles such a write into a
-single `INSERT` that inserts nothing. Its `WHERE` clause calls the internal
-`cypher_exec()` function, which runs the whole script when the statement is
-stepped. If any part fails, SQLite rolls back the entire write. Because the
-wrapper is an `INSERT`, `sqlite3_stmt_readonly()`, read-only connections and
-authorizers all treat it as the write it is.
+A Cypher read becomes one SQL `SELECT`. A Cypher write usually needs several
+SQL statements: `DETACH DELETE`, for example, deletes the relationships and
+then the node, and a `MATCH ... CREATE` first records the matched rows in a
+temporary table and then inserts the new nodes for each row. A prepared
+statement holds only one SQL statement, so Cypherlite compiles a write into a
+single `INSERT` that calls the internal `cypher_exec()` function, which runs
+the whole script when the statement is stepped. If any part fails, SQLite
+rolls back the entire write. When the write ends with `RETURN`, the same
+`INSERT` returns the rows (with SQLite's `RETURNING`). Because it is an
+`INSERT`, `sqlite3_stmt_readonly()`, read-only connections and authorizers
+all treat it as the write it is.
 
 ## Quick start
 
@@ -129,7 +132,7 @@ The graph lives in ordinary tables, so SQL can join it with your own:
 ```sql
 SELECT c.country, count(*) AS people
 FROM cypher_nodes n
-JOIN cities c ON c.name = cypher_prop(n.properties, '$.city')
+JOIN cities c ON c.name = json_extract(n.properties, '$.city')
 WHERE cypher_has_label(n.labels, 'Person')
 GROUP BY c.country;
 ```
@@ -196,20 +199,23 @@ broken.
 
 ## Status
 
-Cypherlite implements a first subset of openCypher 9 (see
-[`plans/001-cypher-query-engine.md`](plans/001-cypher-query-engine.md)). The
-opencypher9 and tck suites measure exactly how much, and the tutorial's
-[last chapter](docs/tutorial.md#18-what-cypherlite-does-not-support-yet)
-lists the main gaps. Beyond those:
+Cypherlite implements most of openCypher 9's clauses and expressions:
+`MATCH`, `OPTIONAL MATCH`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CREATE`,
+`MERGE` (with `ON CREATE`/`ON MATCH`), `SET`, `REMOVE`, `DELETE`, `CASE`,
+list comprehensions, quantifiers, pattern predicates, and the common string,
+list, number and conversion functions (see
+[`plans/001-cypher-query-engine.md`](plans/001-cypher-query-engine.md) for
+the design). The opencypher9 and tck suites measure exactly how much, and the
+tutorial's
+[chapter 19](docs/tutorial.md#19-what-cypherlite-does-not-support-yet)
+lists the main gaps: named paths, `CALL`, temporal types and a number of the
+type errors openCypher requires.
 
-- Cypher statements fail on a read-only connection, even reads, because
-  Cypherlite tries to create its graph tables first.
-- Deleting a node that still has relationships (plain `DELETE`, not
-  `DETACH DELETE`) succeeds and leaves those relationships behind; openCypher
-  requires an error.
-- `log()` is base 10 instead of the natural logarithm.
-- Each property read runs a small nested SQL statement, which is slow on
-  large graphs.
+Every query compiles to plain SQL over the two graph tables, so SQLite's
+planner does the work: a property read is `json_extract(...)` on the node's
+row, and an index on that expression speeds it up (see the tutorial's
+[chapter 17](docs/tutorial.md#17-making-queries-fast)). A query that writes
+runs as one statement, so it is atomic; it can end with `RETURN`.
 
 ## License
 

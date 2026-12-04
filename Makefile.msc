@@ -55,9 +55,10 @@ CYPHER_OBJ = \
   $(CYPHER_BLD)\cypher_storage.obj \
   $(CYPHER_BLD)\cypher_funcs.obj \
   $(CYPHER_BLD)\cypher_translate.obj \
-  $(CYPHER_BLD)\cypher_main.obj
+  $(CYPHER_BLD)\cypher_main.obj \
+  $(CYPHER_BLD)\cypher_regexp.obj
 
-CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC)
+CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC) -Isqlite\src
 
 all: sqlite cypherlite
 

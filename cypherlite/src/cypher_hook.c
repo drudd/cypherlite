@@ -18,24 +18,35 @@
 
 /*
 ** Replacement for SQLite's parser entry point. Plain SQL goes straight
-** to the original parser. Cypher is translated first; since a Cypher
-** statement consumes the whole input, pParse->zTail is moved to the end
-** of the original text.
+** to the original parser. Cypher is translated first. As with SQL, one
+** call compiles one statement, up to the first ';', and pParse->zTail
+** points at the rest, so sqlite3_exec() and the shell can run several
+** Cypher statements given in one string.
 */
 SQLITE_PRIVATE int sqlite3RunParser(Parse *pParse, const char *zSql){
   char *zXlate = 0;
   char *zErr = 0;
-  int rc;
+  char *zStmt;
+  int rc, n;
 
   if( !sqlite3CypherSniffDialect(zSql) ){
     return cypherliteSqlRunParser(pParse, zSql);
   }
 
-  rc = sqlite3CypherTranslate(pParse->db, zSql, &zXlate, &zErr);
+  n = sqlite3CypherStatementLength(zSql);
+  zStmt = sqlite3_mprintf("%.*s", n, zSql);
+  if( zStmt==0 ){
+    sqlite3OomFault(pParse->db);
+    pParse->rc = SQLITE_NOMEM;
+    pParse->zTail = zSql + n;
+    return 1;
+  }
+  rc = sqlite3CypherTranslate(pParse->db, zStmt, &zXlate, &zErr);
+  sqlite3_free(zStmt);
   if( rc!=SQLITE_OK ){
     sqlite3ErrorMsg(pParse, "%s", zErr ? zErr : "cypher translation failed");
     pParse->rc = rc;
-    pParse->zTail = zSql + strlen(zSql);
+    pParse->zTail = zSql + n;
     sqlite3_free(zErr);
     sqlite3_free(zXlate);
     return 1;
@@ -44,7 +55,7 @@ SQLITE_PRIVATE int sqlite3RunParser(Parse *pParse, const char *zSql){
 
   rc = cypherliteSqlRunParser(pParse, zXlate);
   sqlite3_free(zXlate);
-  pParse->zTail = zSql + strlen(zSql);
+  pParse->zTail = zSql + n;
   return rc;
 }
 
