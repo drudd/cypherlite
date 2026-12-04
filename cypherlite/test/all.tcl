@@ -2,7 +2,8 @@
 #
 # Run the Cypherlite test suites against a cypherlite shell.
 #
-#   tclsh cypherlite/test/all.tcl ?-suite NAME? ?-filter GLOB? ?-report FILE? ?-strict? SHELL
+#   tclsh cypherlite/test/all.tcl ?-suite NAME? ?-filter GLOB? ?-report FILE?
+#                                 ?-strict? ?-update-baseline? SHELL
 #
 # Suites:
 #   core         cypherlite/test/*.test scripts (SQLite-style Tcl tests)
@@ -25,6 +26,11 @@
 # Exit status is 1 if any core or tutorial test fails. openCypher 9 and TCK
 # failures are reported but only affect the exit status with -strict,
 # because those suites track progress towards full openCypher support.
+#
+# Those two suites are ratcheted instead: baseline.txt records how many of
+# their tests passed, and the run fails if fewer pass now, so support can
+# grow but not shrink. After an improvement, record the new counts with
+# -update-baseline (and commit baseline.txt). A -filter run skips the check.
 
 # The shell reads and writes UTF-8; make exec use it on every platform.
 encoding system utf-8
@@ -34,6 +40,7 @@ set reportFile ""
 set strict 0
 set filter *
 set shell ""
+set updateBaseline 0
 for {set i 0} {$i < [llength $argv]} {incr i} {
   set a [lindex $argv $i]
   switch -- $a {
@@ -41,6 +48,7 @@ for {set i 0} {$i < [llength $argv]} {incr i} {
     -report { set reportFile [lindex $argv [incr i]] }
     -strict { set strict 1 }
     -filter { set filter [lindex $argv [incr i]] }
+    -update-baseline { set updateBaseline 1 }
     default { set shell $a }
   }
 }
@@ -135,6 +143,34 @@ foreach s $suites {
   lassign [report::counts $s] p f
   puts [format "%-12s %4d passed, %4d failed, %4d total" $s $p $f [expr {$p + $f}]]
   if {$f > 0 && ($s in {core tutorial} || $strict)} { set exitCode 1 }
+}
+
+# The conformance ratchet.
+set baselineFile [file join $testdir baseline.txt]
+set baseline [dict create]
+if {[file exists $baselineFile]} {
+  set fd [open $baselineFile r]
+  foreach line [split [read $fd] "\n"] {
+    if {[regexp {^\s*(\w+)\s+(\d+)\s*$} $line -> name n]} { dict set baseline $name $n }
+  }
+  close $fd
+}
+foreach s $suites {
+  if {$s ni {opencypher9 tck} || ($s eq "tck" && $filter ne "*")} continue
+  lassign [report::counts $s] p f
+  if {$updateBaseline} {
+    dict set baseline $s $p
+  } elseif {[dict exists $baseline $s] && $p < [dict get $baseline $s]} {
+    puts "RATCHET: $s passed $p tests, fewer than the baseline of [dict get $baseline $s] (baseline.txt)"
+    set exitCode 1
+  }
+}
+if {$updateBaseline} {
+  set fd [open $baselineFile w]
+  puts $fd "# Minimum number of passing tests per conformance suite; see all.tcl."
+  dict for {name n} $baseline { puts $fd "$name $n" }
+  close $fd
+  puts "Baseline written to $baselineFile"
 }
 puts "Report: $reportFile"
 exit $exitCode

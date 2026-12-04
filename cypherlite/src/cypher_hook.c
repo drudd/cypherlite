@@ -27,14 +27,16 @@ SQLITE_PRIVATE int sqlite3RunParser(Parse *pParse, const char *zSql){
   char *zXlate = 0;
   char *zErr = 0;
   char *zStmt;
-  int rc, n;
+  int rc, n, nExplain;
 
-  if( !sqlite3CypherSniffDialect(zSql) ){
+  /* EXPLAIN [QUERY PLAN] <cypher> explains the translated SQL. */
+  nExplain = sqlite3CypherExplainPrefix(zSql);
+  if( nExplain==0 && !sqlite3CypherSniffDialect(zSql) ){
     return cypherliteSqlRunParser(pParse, zSql);
   }
 
-  n = sqlite3CypherStatementLength(zSql);
-  zStmt = sqlite3_mprintf("%.*s", n, zSql);
+  n = nExplain + sqlite3CypherStatementLength(zSql + nExplain);
+  zStmt = sqlite3_mprintf("%.*s", n - nExplain, zSql + nExplain);
   if( zStmt==0 ){
     sqlite3OomFault(pParse->db);
     pParse->rc = SQLITE_NOMEM;
@@ -53,6 +55,17 @@ SQLITE_PRIVATE int sqlite3RunParser(Parse *pParse, const char *zSql){
   }
   sqlite3_free(zErr);
 
+  if( nExplain ){
+    char *z = sqlite3_mprintf("%.*s%s", nExplain, zSql, zXlate);
+    sqlite3_free(zXlate);
+    zXlate = z;
+    if( z==0 ){
+      sqlite3OomFault(pParse->db);
+      pParse->rc = SQLITE_NOMEM;
+      pParse->zTail = zSql + n;
+      return 1;
+    }
+  }
   rc = cypherliteSqlRunParser(pParse, zXlate);
   sqlite3_free(zXlate);
   pParse->zTail = zSql + n;

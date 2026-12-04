@@ -59,7 +59,7 @@ do_execsql_test update-2.1 {
 # SET to null removes the property.
 do_execsql_test update-2.2 {
   MATCH (c:City {name: 'Rome'}) SET c.n = null RETURN c.n IS NULL AS gone, keys(c) AS k;
-} {1 {["name","pop","country","m"]}}
+} {true {["name","pop","country","m"]}}
 
 do_execsql_test update-2.3 {
   MATCH (c:City {name: 'Rome'}) SET c += {m: null, mayor: 'X'} RETURN keys(c) AS k;
@@ -117,12 +117,12 @@ do_execsql_test update-4.3 {
 do_execsql_test update-4.4 {
   MATCH (a:Planet {name: 'Mars'}), (b:Planet {name: 'Venus'})
   MERGE (a)-[r:NEAR]->(b) ON CREATE SET r.new = true RETURN r.new AS new;
-} {1}
+} {true}
 
 do_execsql_test update-4.5 {
   MATCH (a:Planet {name: 'Mars'}), (b:Planet {name: 'Venus'})
   MERGE (a)-[r:NEAR]->(b) ON CREATE SET r.new = true RETURN r.new AS new;
-} {1}
+} {true}
 
 do_execsql_test update-4.6 {
   MATCH (:Planet)-[r:NEAR]->(:Planet) RETURN count(r) AS n;
@@ -154,7 +154,7 @@ do_execsql_test update-4.11 {
 # --- DELETE --------------------------------------------------------------------------
 do_catchsql_test update-5.0 {
   MATCH (p:Planet {name: 'Mars'}) DELETE p;
-} {/1 \{Cannot delete node<\d+>, because it still has relationships\..*\}/}
+} {/1 \{ConstraintVerificationFailed: Cannot delete node<\d+>, because it still has relationships\..*\}/}
 
 do_execsql_test update-5.1 {
   MATCH (p:Planet {name: 'Mars'}) RETURN count(*) AS still_there;
@@ -190,7 +190,7 @@ do_execsql_test update-6.1 {
   .parameter set $name 'Ceres'
   MATCH (p:Planet {name: $name}) SET p.dwarf = true;
   MATCH (p:Planet {name: 'Ceres'}) RETURN p.dwarf AS d;
-} {1}
+} {true}
 
 # --- A write with RETURN is atomic -----------------------------------------------------
 do_execsql_test update-7.0 {

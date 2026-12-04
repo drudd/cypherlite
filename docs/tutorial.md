@@ -32,7 +32,7 @@ will see exactly the same results.
 15. [Parameters](#15-parameters)
 16. [Graph and SQL together](#16-graph-and-sql-together)
 17. [Making queries fast](#17-making-queries-fast)
-18. [Using Cypherlite from C](#18-using-cypherlite-from-c)
+18. [Using Cypherlite from your programs](#18-using-cypherlite-from-your-programs)
 19. [What Cypherlite does not support yet](#19-what-cypherlite-does-not-support-yet)
 20. [Where to go next](#20-where-to-go-next)
 
@@ -693,6 +693,42 @@ RETURN DISTINCT b.title AS recommended ORDER BY b.title;
 ╰─────────────╯
 ```
 
+### Named paths and shortest paths
+
+Give a whole match a name with `p = ...`. `length(p)` counts its
+relationships, and `nodes(p)` and `relationships(p)` list what it passes
+through:
+
+```cypher
+MATCH p = (:Person {name: 'Ada'})-[:KNOWS*]->(:Person {name: 'Dev'})
+RETURN length(p) AS hops, [n IN nodes(p) | n.name] AS chain;
+```
+
+```text
+╭──────┬────────────────────────────╮
+│ hops │           chain            │
+╞══════╪════════════════════════════╡
+│    3 │ ["Ada","Ben","Cleo","Dev"] │
+╰──────┴────────────────────────────╯
+```
+
+`shortestPath()` keeps only the shortest way between two nodes (and
+`allShortestPaths()` all ways of that length). How is Ada connected to the
+book *Emma*, over any relationships, in either direction?
+
+```cypher
+MATCH p = shortestPath((:Person {name: 'Ada'})-[*]-(:Book {title: 'Emma'}))
+RETURN length(p) AS hops, [n IN nodes(p) | coalesce(n.name, n.title)] AS route;
+```
+
+```text
+╭──────┬──────────────────────╮
+│ hops │        route         │
+╞══════╪══════════════════════╡
+│    2 │ ["Ada","Ben","Emma"] │
+╰──────┴──────────────────────╯
+```
+
 ## 10. Counting and grouping
 
 Aggregating functions combine many rows into one value: `count`, `sum`,
@@ -825,13 +861,13 @@ RETURN wanted, b IS NOT NULL AS in_library ORDER BY wanted;
 ╭─────────┬────────────╮
 │ wanted  │ in_library │
 ╞═════════╪════════════╡
-│ Dune    │          1 │
-│ Emma    │          1 │
-│ Ulysses │          0 │
+│ Dune    │ true       │
+│ Emma    │ true       │
+│ Ulysses │ false      │
 ╰─────────┴────────────╯
 ```
 
-Like SQLite, Cypherlite shows `true` and `false` as `1` and `0`.
+`IS NOT NULL` is a boolean, shown as `true` or `false`.
 
 ### Try it yourself
 
@@ -954,9 +990,102 @@ RETURN all(x IN ratings WHERE x >= 3) AS everyone_liked_it,
 ╭───────────────────┬──────────────────╮
 │ everyone_liked_it │ someone_loved_it │
 ╞═══════════════════╪══════════════════╡
-│                 1 │                1 │
+│ true              │ true             │
 ╰───────────────────┴──────────────────╯
 ```
+
+A *map projection* builds a map from a node: `.name` copies a property,
+`key: expression` adds a value, and `.*` would copy every property. A
+*pattern comprehension* collects something for each match of a pattern:
+
+```cypher
+MATCH (p:Person {name: 'Ben'})
+RETURN p {.name, .city, books: [(p)-[:READ]->(b:Book) | b.title]} AS profile;
+```
+
+```text
+╭────────────────────────────────────────────────────────╮
+│                        profile                         │
+╞════════════════════════════════════════════════════════╡
+│ {"name":"Ben","city":"Berlin","books":["Dune","Emma"]} │
+╰────────────────────────────────────────────────────────╯
+```
+
+`reduce` folds a list into one value, and `EXISTS { ... }` asks whether a
+pattern (with its own `WHERE`) has any match:
+
+```cypher
+MATCH (p:Person)-[r:READ]->(:Book)
+WITH p, collect(r.rating) AS ratings
+RETURN p.name AS reader, reduce(total = 0, x IN ratings | total + x) AS stars
+ORDER BY reader;
+```
+
+```text
+╭────────┬───────╮
+│ reader │ stars │
+╞════════╪═══════╡
+│ Ada    │     5 │
+│ Ben    │     7 │
+│ Cleo   │     9 │
+│ Dev    │     7 │
+╰────────┴───────╯
+```
+
+```cypher
+MATCH (b:Book)
+WHERE EXISTS { MATCH (:Person)-[r:READ]->(b) WHERE r.rating = 5 }
+RETURN b.title AS loved ORDER BY loved;
+```
+
+```text
+╭─────────────╮
+│    loved    │
+╞═════════════╡
+│ Beloved     │
+│ Dune        │
+│ Neuromancer │
+╰─────────────╯
+```
+
+### Dates, times and durations
+
+`date`, `localtime`, `time`, `localdatetime`, `datetime` and `duration`
+make temporal values from ISO 8601 text or from a map of fields. They have
+components such as `.year` and `.hour`, and durations add to them:
+
+```cypher
+RETURN date('2026-12-04') + duration('P2W') AS due,
+       duration.between(date('1990-05-01'), date('2026-12-04')) AS age,
+       date({year: 2026, week: 49, dayOfWeek: 5}) AS from_week;
+```
+
+```text
+╭────────────┬──────────┬────────────╮
+│    due     │   age    │ from_week  │
+╞════════════╪══════════╪════════════╡
+│ 2026-12-18 │ P36Y7M3D │ 2026-12-04 │
+╰────────────┴──────────┴────────────╯
+```
+
+```cypher
+WITH datetime('2026-12-04T19:30+01:00') AS meeting
+RETURN meeting.hour AS hour, date(meeting) AS day,
+       meeting + duration({hours: 2, minutes: 30}) AS ends;
+```
+
+```text
+╭──────┬────────────┬────────────────────────╮
+│ hour │    day     │          ends          │
+╞══════╪════════════╪════════════════════════╡
+│   19 │ 2026-12-04 │ 2026-12-04T22:00+01:00 │
+╰──────┴────────────┴────────────────────────╯
+```
+
+Stored in a property, a temporal value is kept as its text, and the
+temporal functions and components still understand it (`n.joined.year`).
+Times keep a fixed UTC offset; a named time zone such as
+`[Europe/Lisbon]` is accepted only together with its offset.
 
 ## 12. Changing the graph
 
@@ -1123,6 +1252,49 @@ RETURN g.name AS genre, count(b) AS books ORDER BY genre;
 ╰─────────────────┴───────╯
 ```
 
+### Subqueries and loops
+
+`CALL { ... }` runs a subquery for each row. `WITH p` at its start brings in
+a variable from outside; what the subquery returns joins the row:
+
+```cypher
+MATCH (p:Person)
+CALL { WITH p MATCH (p)-[r:READ]->() RETURN avg(r.rating) AS average }
+RETURN p.name AS reader, average ORDER BY reader;
+```
+
+```text
+╭────────┬─────────╮
+│ reader │ average │
+╞════════╪═════════╡
+│ Ada    │     5.0 │
+│ Ben    │     3.5 │
+│ Cleo   │     4.5 │
+│ Dev    │     3.5 │
+╰────────┴─────────╯
+```
+
+`FOREACH` runs updates for each element of a list. Mark everyone on the
+chain of friends from Ada to Dev, check, and remove the mark again:
+
+```cypher
+MATCH p = (:Person {name: 'Ada'})-[:KNOWS*]->(:Person {name: 'Dev'})
+FOREACH (n IN nodes(p) | SET n.on_chain = true);
+```
+
+```cypher
+MATCH (p:Person) WHERE p.on_chain RETURN count(p) AS on_chain;
+MATCH (p:Person) REMOVE p.on_chain;
+```
+
+```text
+╭──────────╮
+│ on_chain │
+╞══════════╡
+│        4 │
+╰──────────╯
+```
+
 ## 13. Deleting
 
 `DELETE` removes relationships. Dev didn't enjoy *Emma*; let's remove that
@@ -1237,7 +1409,7 @@ RETURN b.title AS book, r.rating AS stars;
 ```
 
 In application code you bind them with `sqlite3_bind_*()`, as shown in
-[chapter 18](#18-using-cypherlite-from-c).
+[chapter 18](#18-using-cypherlite-from-your-programs).
 
 ## 16. Graph and SQL together
 
@@ -1380,16 +1552,17 @@ SELECT title FROM book_search WHERE book_search MATCH 'science' ORDER BY title;
 ## 17. Making queries fast
 
 To find `p.name = 'Ada'`, Cypherlite has to look at every node unless there
-is an index. Because properties live in JSON, you index the *expression* that
-reads them, exactly as the translator writes it:
+is an index. Create one with Cypher's `CREATE INDEX`:
 
-```sql
-CREATE INDEX node_name ON cypher_nodes(json_extract(properties, '$.name'));
-CREATE INDEX node_title ON cypher_nodes(json_extract(properties, '$.title'));
+```cypher
+CREATE INDEX person_name FOR (p:Person) ON (p.name);
+CREATE INDEX book_title FOR (b:Book) ON (b.title);
 ```
 
-The shell's `.eqp on` shows the query plan of each statement, Cypher
-included. The `SEARCH ... USING INDEX` line shows the index at work:
+Properties live in JSON, so this creates an SQL index on the *expression*
+that reads the property, exactly as the translator writes it. The shell's
+`.eqp on` shows the query plan of each statement, Cypher included. The
+`SEARCH ... USING INDEX` line shows the index at work:
 
 ```sql
 .eqp on
@@ -1401,7 +1574,9 @@ MATCH (p:Person) WHERE p.name = 'Ada' RETURN p.born AS born;
 
 ```text
 QUERY PLAN
-`--SEARCH n1 USING INDEX node_name (<expr>=?)
+|--SEARCH n1 USING INDEX person_name (<expr>=? AND rowid=?)
+`--LIST SUBQUERY 1
+   `--SEARCH cypher_node_labels USING PRIMARY KEY (label=?)
 ╭──────╮
 │ born │
 ╞══════╡
@@ -1413,10 +1588,62 @@ QUERY PLAN
 .eqp off
 ```
 
+The plan also shows how `(p:Person)` is found: through
+`cypher_node_labels`, a table of (label, node) pairs that Cypherlite keeps up
+to date, so that a label alone is enough to find nodes quickly.
+
+`EXPLAIN` and `EXPLAIN QUERY PLAN` work in front of Cypher statements too,
+and `cypher_sql()` shows the SQL a Cypher statement compiles to:
+
+```sql
+.mode list
+SELECT cypher_sql('MATCH (b:Book) WHERE b.year < 1900 RETURN b.title') AS sql;
+.mode box
+```
+
+```text
+sql
+SELECT cypher_get(n1.properties,'title') AS "b.title" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Book')) AND ((cypher_get(n1.properties,'year') < 1900 AND cypher_isnum(cypher_get(n1.properties,'year'))))
+```
+
+`b.title` became `cypher_get(properties, 'title')`, `:Book` a lookup in
+`cypher_node_labels`, and `b.year < 1900` a comparison that also checks
+that the year is a number, because in Cypher values of different types
+are not ordered.
+
+A *uniqueness constraint* stops two nodes with the same label from having
+the same value for a property:
+
+```cypher
+CREATE CONSTRAINT unique_title FOR (b:Book) REQUIRE b.title IS UNIQUE;
+```
+
+<!-- not-tested -->
+```cypher
+CREATE (:Book {title: 'Dune'});
+```
+
+```text
+Error near line 1: ConstraintVerificationFailed: UNIQUE constraint failed: index 'unique_title'
+```
+
+`DROP INDEX name` and `DROP CONSTRAINT name` remove them again:
+
+```cypher
+DROP CONSTRAINT unique_title;
+```
+
 The relationship table already has indexes on `(src, type)` and `(dst,
 type)`, so following relationships from a known node is fast.
 
-## 18. Using Cypherlite from C
+For a property you filter on a lot, `CREATE PROPERTY COLUMN FOR (n) ON
+(n.title)` adds a generated column `prop_title` to `cypher_nodes`. Cypherlite
+then compares the column instead of reading the JSON, `CREATE INDEX FOR`
+indexes the column, and plain SQL can use it too.
+
+## 18. Using Cypherlite from your programs
+
+### From C
 
 Cypherlite has the full SQLite C API; Cypher statements go through the same
 functions as SQL. Include the unchanged `sqlite3.h` and link with
@@ -1459,30 +1686,67 @@ cc -I build/cypherlite demo.c build/cypherlite/libcypherlite.a -lm -lpthread -ld
 Every other SQLite feature (WAL mode, backups, `ATTACH`, user functions) is
 available too.
 
+### From Python and Node.js
+
+`bindings/python/cypherlite.py` is a small module with no dependencies. It
+loads the Cypherlite library and returns rows with Cypher values as Python
+values (booleans, lists, maps; nodes as dicts):
+
+```python
+import cypherlite                      # bindings/python/cypherlite.py
+
+db = cypherlite.connect("bookclub.db")
+for row in db.execute("MATCH (p:Person) WHERE p.born < $year RETURN p.name AS name",
+                      {"year": 1990}):
+    print(row["name"])
+```
+
+`bindings/node/cypherlite.js` does the same for Node.js, through the
+`cypherlite` shell:
+
+```js
+const cypherlite = require('./bindings/node/cypherlite');
+const db = cypherlite.open('bookclub.db');
+console.log(db.query("MATCH (b:Book) RETURN b.title AS title ORDER BY title"));
+```
+
+### Loading data in bulk
+
+`cypherlite/tool/cypher-import.py` loads CSV, JSON or JSON-lines files. It
+sends the rows in batches to one `UNWIND $rows AS row CREATE ...` statement,
+inside one transaction:
+
+```sh
+python3 cypherlite/tool/cypher-import.py bookclub.db nodes members.csv --label Person
+python3 cypherlite/tool/cypher-import.py bookclub.db relationships knows.csv \
+        --type KNOWS --from Person:name --to Person:name
+```
+
+The same pattern works from any program: pass a list of maps as one
+parameter and `UNWIND` it.
+
 ## 19. What Cypherlite does not support yet
 
-Cypherlite implements most of openCypher 9's clauses and expressions:
-`MATCH`, `OPTIONAL MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `ORDER BY`,
-`SKIP`, `LIMIT`, `UNION`, `CREATE`, `MERGE` (with `ON CREATE` and `ON MATCH`),
-`SET`, `REMOVE`, `DELETE` and `DETACH DELETE`, plus `CASE`, list
-comprehensions, quantifiers, pattern predicates and the common string, list,
-number and conversion functions. The test suites measure exactly how much of
-the language works: run `make test` and open `build/cypherlite/test-report.md`,
-or see the latest results on the project's GitHub Actions page.
+Cypherlite implements nearly all of openCypher 9: every clause (`MATCH`,
+`OPTIONAL MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CALL { }`,
+`CREATE`, `MERGE` with `ON CREATE`/`ON MATCH`, `SET`, `REMOVE`, `DELETE`,
+`DETACH DELETE`, `FOREACH`), named and shortest paths, list and pattern
+comprehensions, map projections, quantifiers, `reduce`, `EXISTS { }`,
+temporal values, and the string, list, number, statistics and conversion
+functions. The test suites measure exactly how much: run `make test` and open
+`build/cypherlite/test-report.md`, or see the latest results on the project's
+GitHub Actions page.
 
 Notable gaps today:
 
 | Feature | Status |
 |---------|--------|
-| Named paths (`p = (a)-->(b)`), `nodes(p)`, `relationships(p)`, `length(p)`, `shortestPath()` | not supported; see the recursive CTE in chapter 16 |
-| `CALL` procedures, `EXISTS { ... }` subqueries, pattern comprehensions | not supported |
-| Temporal types: `date()`, `datetime()`, `duration()`, ... | not supported |
-| `reduce()`, map projections such as `p {.name, .born}` | not supported |
-| `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables |
-| Booleans | returned as `1` and `0`, as SQLite does |
-| Type errors | many errors openCypher requires (such as `1 + true`) are not raised; the query returns `null` or a converted value instead |
-| `MERGE` of a longer pattern | when several input rows need the same new pattern, each row creates its own copy (a single node is created once) |
-| Variable-length relationships (`*`) | correct, but they enumerate every path, which is slow on large, densely connected graphs; give an upper bound such as `*1..5` |
+| `CALL` of procedures (`CALL db.labels()`) | not supported: Cypherlite has no procedures |
+| Named time zones (`datetime({timezone: 'Europe/Lisbon'})`) | not supported without an offset; use `+01:00` |
+| `NaN` | SQLite stores NaN as `null` |
+| Some type errors (such as `1 + true` in a few places) | not always raised |
+| `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables (`FOREACH (n IN nodes(p) \| DELETE n)` works) |
+| Variable-length relationships (`*`) | correct, but they enumerate every path; give an upper bound such as `*1..5` on large, densely connected graphs |
 
 ## 20. Where to go next
 

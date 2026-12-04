@@ -1,0 +1,204 @@
+# 2026 December 4
+#
+# Tests for Cypher's value types in SQL: booleans, comparisons between
+# values of different types, null handling, arithmetic errors, error
+# categories, sorting across types, schema commands, EXPLAIN and
+# cypher_sql().
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test types-0.0 {
+  CREATE (:Item {name: 'a', ok: true, n: 1, tags: ['x', true], score: 1.5}),
+         (:Item {name: 'b', ok: false, n: 2}),
+         (:Item {name: 'c', n: 'two'});
+} {}
+
+# --- Booleans ---------------------------------------------------------------
+do_execsql_test types-1.0 {
+  RETURN true AS t, false AS f, NOT true AS nt, true AND null AS tn, false OR null AS fn;
+} {true false false {} {}}
+
+do_execsql_test types-1.1 {
+  MATCH (i:Item {name: 'a'}) RETURN i.ok AS ok, i.tags AS tags, toString(i.ok) AS s;
+} {true {["x",true]} true}
+
+do_execsql_test types-1.2 {
+  MATCH (i:Item) WHERE i.ok RETURN i.name;
+} {a}
+
+do_execsql_test types-1.3 {
+  MATCH (i:Item) WHERE i.ok = false RETURN i.name;
+} {b}
+
+# true is not 1
+do_execsql_test types-1.4 {
+  MATCH (i:Item {name: 'a'}) RETURN i.ok = 1 AS eq1, i.n = true AS eqt;
+} {false false}
+
+do_execsql_test types-1.5 {
+  UNWIND [true, false, null] AS b RETURN b, [b] AS l;
+} {true {[true]} false {[false]} {} {[null]}}
+
+do_execsql_test types-1.6 {
+  WITH true AS b RETURN b, {flag: b} AS m;
+} {true {{"flag":true}}}
+
+do_execsql_test types-1.7 {
+  CREATE (n:Flag {on: 1 < 2}) RETURN n.on AS on;
+} {true}
+
+do_execsql_test types-1.8 {
+  MATCH (n:Flag) RETURN properties(n) AS p;
+} {{{"on":true}}}
+
+# --- Comparisons --------------------------------------------------------------
+do_execsql_test types-2.0 {
+  RETURN 1 = 'a' AS a, (1 < 'a') IS NULL AS b, 1 = 1.0 AS c, 'a' < 'b' AS d;
+} {false true true true}
+
+do_execsql_test types-2.1 {
+  RETURN [1, 2] = [1, 2] AS a, ([1, null] = [1, null]) IS NULL AS b, [1, 2] = [1, 3] AS c,
+         {k: 1} = {k: 1} AS d, [1, 2] < [1, 3] AS e;
+} {true true false true true}
+
+# A property of a different type does not match, instead of comparing as SQL.
+do_execsql_test types-2.2 {
+  MATCH (i:Item) WHERE i.n < 5 RETURN i.name ORDER BY i.name;
+} {a b}
+
+do_execsql_test types-2.3 {
+  MATCH (i:Item) WHERE i.n > 'a' RETURN i.name;
+} {c}
+
+# IN follows openCypher's rules for null
+do_execsql_test types-2.4 {
+  RETURN 1 IN [1, null] AS a, (2 IN [1, null]) IS NULL AS b, 2 IN [1] AS c,
+         null IN [] AS d, [1] IN [[1], [2]] AS e;
+} {true true false false true}
+
+# --- Sorting across types --------------------------------------------------------
+do_execsql_test types-3.0 {
+  UNWIND [2, 'b', true, null, [1], 1.5, 'a', false] AS v RETURN v ORDER BY v;
+} {{[1]} a b false true 1.5 2 {}}
+
+do_execsql_test types-3.1 {
+  UNWIND [[2, 2], [2, -2], [1, 2], [], [1], [10]] AS l RETURN l ORDER BY l;
+} {{[]} {[1]} {[1,2]} {[2,-2]} {[2,2]} {[10]}}
+
+do_execsql_test types-3.2 {
+  UNWIND [3, null, 1] AS v RETURN v ORDER BY v DESC;
+} {{} 3 1}
+
+# --- Arithmetic ----------------------------------------------------------------------
+do_catchsql_test types-4.0 {
+  RETURN 7 / 0 AS x;
+} {1 {ArithmeticError: / by zero}}
+
+do_catchsql_test types-4.1 {
+  RETURN 7 % 0 AS x;
+} {1 {ArithmeticError: / by zero}}
+
+do_execsql_test types-4.2 {
+  RETURN 7.0 / 0 > 1000 AS inf, -(3) AS n, 7 / 2 AS d, [1] + true AS l;
+} {true -3 3 {[1,true]}}
+
+do_catchsql_test types-4.3 {
+  RETURN 'a' - 1 AS x;
+} {1 {TypeError: - expects numbers}}
+
+do_catchsql_test types-4.4 {
+  RETURN 9223372036854775807 + 1 AS x;
+} {1 {ArithmeticError: integer overflow}}
+
+# --- Error categories ------------------------------------------------------------------
+do_catchsql_test types-5.0 {
+  RETURN x;
+} {1 {SyntaxError: Variable `x` not defined}}
+
+do_catchsql_test types-5.1 {
+  RETURN nosuchfunction(1);
+} {1 {SyntaxError: Unknown function 'nosuchfunction'}}
+
+do_catchsql_test types-5.2 {
+  MATCH (i:Item) RETURN i SKIP i.n;
+} {1 {SyntaxError: It is not allowed to refer to variables in SKIP}}
+
+do_catchsql_test types-5.3 {
+  MATCH (i:Item) WHERE count(*) > 1 RETURN i;
+} {1 {SyntaxError: Invalid use of aggregating function in WHERE}}
+
+do_catchsql_test types-5.4 {
+  WITH {a: 1} AS m RETURN m[1];
+} {1 {TypeError: a map key must be a string}}
+
+do_catchsql_test types-5.5 {
+  RETURN 0x AS x;
+} {1 {SyntaxError: invalid number literal: 0x}}
+
+# --- Schema commands ------------------------------------------------------------------------
+do_execsql_test types-6.0 {
+  CREATE INDEX item_name FOR (i:Item) ON (i.name);
+  CREATE INDEX IF NOT EXISTS item_name FOR (i:Item) ON (i.name);
+  SELECT sql FROM sqlite_schema WHERE name = 'item_name';
+} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name'))}}
+
+do_test types-6.1 {
+  set plan [execsql {
+    .eqp on
+    MATCH (i:Item {name: 'b'}) RETURN i.n;
+  }]
+  list [string match {*USING INDEX item_name*} $plan] [lindex $plan end]
+} {1 2}
+
+do_execsql_test types-6.2 {
+  CREATE INDEX FOR ()-[r:LINK]-() ON (r.weight, r.kind);
+  SELECT sql FROM sqlite_schema WHERE name = 'index_LINK_weight_kind';
+} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind'))}}
+
+do_execsql_test types-6.3 {
+  CREATE CONSTRAINT item_code FOR (i:Item) REQUIRE i.code IS UNIQUE;
+  CREATE (:Item {code: 'X1'});
+  CREATE (:Other {code: 'X1'});
+} {}
+
+do_catchsql_test types-6.4 {
+  CREATE (:Item {code: 'X1'});
+} {1 {ConstraintVerificationFailed: UNIQUE constraint failed: index 'item_code'}}
+
+do_execsql_test types-6.5 {
+  DROP CONSTRAINT item_code;
+  CREATE (:Item {code: 'X1'});
+  MATCH (i:Item {code: 'X1'}) RETURN count(*);
+} {2}
+
+do_execsql_test types-6.6 {
+  DROP INDEX item_name IF EXISTS;
+  DROP INDEX item_name IF EXISTS;
+  SELECT count(*) FROM sqlite_schema WHERE name = 'item_name';
+} {0}
+
+# Old-style syntax, and plain SQL CREATE INDEX still works.
+do_execsql_test types-6.7 {
+  CREATE CONSTRAINT ON (f:Flag) ASSERT f.on IS UNIQUE;
+  CREATE INDEX meta_value ON cypher_meta(value);
+  SELECT count(*) FROM sqlite_schema WHERE name IN ('constraint_Flag_on', 'meta_value');
+} {2}
+
+# --- EXPLAIN and cypher_sql() -----------------------------------------------------------------
+do_test types-7.0 {
+  set plan [execsql {EXPLAIN QUERY PLAN MATCH (i:Item) RETURN i.name;}]
+  string match {*cypher_node_labels*} $plan
+} {1}
+
+do_execsql_test types-7.1 {
+  SELECT cypher_sql('RETURN 1 AS one');
+} {{SELECT 1 AS "one"}}
+
+do_test types-7.2 {
+  set sql [execsql {SELECT cypher_sql('CREATE (n:X) RETURN n');}]
+  list [string match {*cypher_exec('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'*} $sql] \
+       [execsql {MATCH (n:X) RETURN count(*);}]
+} {1 0}
+
+finish_test

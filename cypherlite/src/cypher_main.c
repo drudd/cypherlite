@@ -86,12 +86,32 @@ void cypherParseFree(CypherParse *p){
   }
 }
 
+/* Error categories, as in openCypher's TCK. A message that does not start
+** with one of them is a SyntaxError (a compile-time error). */
+static const char *const azErrType[] = {
+  "SyntaxError", "SemanticError", "TypeError", "ArgumentError", "ArithmeticError",
+  "EntityNotFound", "ConstraintVerificationFailed", "ParameterMissing",
+  "ProcedureError", 0
+};
+
 void cypherParseError(CypherParse *p, const char *zFmt, ...){
+  char *zMsg;
+  int i, bTyped = 0;
   if( p->zErrMsg ) return; /* keep first error */
   va_list ap;
   va_start(ap, zFmt);
-  p->zErrMsg = sqlite3_vmprintf(zFmt, ap);
+  zMsg = sqlite3_vmprintf(zFmt, ap);
   va_end(ap);
+  for(i=0; zMsg && azErrType[i]; i++){
+    int n = (int)strlen(azErrType[i]);
+    if( strncmp(zMsg, azErrType[i], n)==0 && zMsg[n]==':' ) bTyped = 1;
+  }
+  if( zMsg && !bTyped ){
+    p->zErrMsg = sqlite3_mprintf("SyntaxError: %s", zMsg);
+    sqlite3_free(zMsg);
+  }else{
+    p->zErrMsg = zMsg;
+  }
   if( p->rc==0 ) p->rc = SQLITE_ERROR;
   p->nErr++;
 }
@@ -290,8 +310,28 @@ int sqlite3CypherSniffDialect(const char *zSql){
     return !looksLikeSqlCte(z + n);
   }
 
+  /* DROP CONSTRAINT, and Cypher's DROP INDEX name IF EXISTS. */
+  if( icmp(id,n,"DROP") ){
+    const char *z2 = skipTriviaForward(z + n);
+    int n2;
+    const char *id2 = readIdent(z2, &n2);
+    if( n2>0 && (icmp(id2,n2,"CONSTRAINT") || icmp(id2,n2,"PROPERTY")) ) return 1;
+    if( n2>0 && icmp(id2,n2,"INDEX") ){
+      const char *z3 = skipTriviaForward(z2 + n2);
+      int n3;
+      const char *id3 = readIdent(z3, &n3);
+      if( n3==0 || icmp(id3,n3,"IF") ) return 0;
+      z3 = skipTriviaForward(z3 + n3);
+      id3 = readIdent(z3, &n3);
+      return n3>0 && icmp(id3,n3,"IF");
+    }
+    return 0;
+  }
+
   /* Unconditionally-Cypher leaders. */
   if( icmp(id,n,"MATCH")
+   || icmp(id,n,"CALL")
+   || icmp(id,n,"FOREACH")
    || icmp(id,n,"OPTIONAL")
    || icmp(id,n,"MERGE")
    || icmp(id,n,"UNWIND")
@@ -308,9 +348,24 @@ int sqlite3CypherSniffDialect(const char *zSql){
     int n2;
     const char *id2 = readIdent(z2, &n2);
     if( n2>0 ){
+      /* Cypher's CREATE CONSTRAINT, and CREATE INDEX ... FOR (...). */
+      if( icmp(id2,n2,"CONSTRAINT") || icmp(id2,n2,"PROPERTY") ) return 1;
+      if( icmp(id2,n2,"INDEX") ){
+        const char *z3 = z2 + n2;
+        int k, n3;
+        for(k=0; k<6; k++){
+          const char *id3;
+          z3 = skipTriviaForward(z3);
+          id3 = readIdent(z3, &n3);
+          if( n3==0 ) return 0;
+          if( icmp(id3,n3,"FOR") ) return 1;
+          if( icmp(id3,n3,"ON") ) return 0;
+          z3 += n3;
+        }
+        return 0;
+      }
       /* SQL DDL keywords keep us in SQL land. */
       if( icmp(id2,n2,"TABLE")
-       || icmp(id2,n2,"INDEX")
        || icmp(id2,n2,"UNIQUE")
        || icmp(id2,n2,"VIEW")
        || icmp(id2,n2,"TRIGGER")
@@ -427,6 +482,7 @@ static void cypherCloseHookXDestroy(void *p){
   while( *pp && *pp != pNode ) pp = &(*pp)->pNext;
   if( *pp ){
     *pp = pNode->pNext;
+    sqlite3_free(pNode->state.zPropCols);
     sqlite3_free(pNode);
   }
 }
@@ -458,6 +514,25 @@ CypherConn *cypherConnGet(sqlite3 *db){
   sqlite3_create_collation_v2(db, "cypher_lifecycle", SQLITE_UTF8,
                               p, 0, cypherCloseHookXDestroy);
   return &p->state;
+}
+
+int sqlite3CypherExplainPrefix(const char *zSql){
+  const char *z, *id;
+  int n;
+  if( zSql==0 ) return 0;
+  z = skipTriviaForward(zSql);
+  id = readIdent(z, &n);
+  if( n==0 || !icmp(id,n,"EXPLAIN") ) return 0;
+  z = skipTriviaForward(z+n);
+  id = readIdent(z, &n);
+  if( n>0 && icmp(id,n,"QUERY") ){
+    const char *z2 = skipTriviaForward(z+n);
+    id = readIdent(z2, &n);
+    if( n==0 || !icmp(id,n,"PLAN") ) return 0;
+    z = skipTriviaForward(z2+n);
+  }
+  if( !sqlite3CypherSniffDialect(z) ) return 0;
+  return (int)(z - zSql);
 }
 
 int sqlite3CypherStatementLength(const char *zCypher){
@@ -546,6 +621,22 @@ int sqlite3CypherTranslate(
   CypherParse parse;
   cypherParseInit(&parse, db, zCypher);
 
+  {
+    CypherStr schemaSql;
+    cypherStrInit(&schemaSql);
+    if( cypherParseSchema(&parse, &schemaSql) ){
+      if( parse.rc==0 && !schemaSql.oom ){
+        *pzSqlOut = cypherStrTake(&schemaSql);
+        rc = SQLITE_OK;
+      }else{
+        rc = parse.rc ? parse.rc : SQLITE_NOMEM;
+        if( pzErrOut && parse.zErrMsg ) *pzErrOut = sqlite3_mprintf("%s", parse.zErrMsg);
+      }
+      cypherStrFree(&schemaSql);
+      cypherParseFree(&parse);
+      return rc;
+    }
+  }
   rc = cypherParse(&parse);
   if( rc==SQLITE_OK ){
     CypherStr out;

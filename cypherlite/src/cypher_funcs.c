@@ -31,6 +31,7 @@
 #define JSON_SUBTYPE 74   /* 'J', the subtype SQLite's JSON functions use */
 
 int cypherliteRegexpInit(sqlite3 *db, char **pzErr, const void *pApi);
+int cypherValuesRegister(sqlite3 *db);
 
 /* ------------------------------------------------------------------ */
 /* JSON text helpers                                                    */
@@ -71,6 +72,14 @@ static void appendReal(sqlite3_str *s, double r){
 
 static int isJson(sqlite3_value *v){
   return sqlite3_value_type(v)==SQLITE_TEXT && sqlite3_value_subtype(v)==JSON_SUBTYPE;
+}
+
+/* A Cypher boolean: 'true' or 'false' with the JSON subtype. */
+static int isBool(sqlite3_value *v){
+  const char *z;
+  if( !isJson(v) ) return 0;
+  z = (const char*)sqlite3_value_text(v);
+  return strcmp(z,"true")==0 || strcmp(z,"false")==0;
 }
 
 static const char *skipWs(const char *z){
@@ -232,8 +241,13 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int l0, l1;
   (void)argc;
   if( t0==SQLITE_NULL || t1==SQLITE_NULL ) return;
+  if( cypherTemporalArith(ctx, '+', argv[0], argv[1]) ) return;
   l0 = isList(argv[0]);
   l1 = isList(argv[1]);
+  if( !l0 && !l1 && (isBool(argv[0]) || isBool(argv[1])) ){
+    sqlite3_result_error(ctx, "TypeError: cannot add a boolean", -1);
+    return;
+  }
   if( l0 || l1 ){
     ListBuild b;
     b.s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
@@ -260,7 +274,7 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       sqlite3_int64 a = sqlite3_value_int64(argv[0]);
       sqlite3_int64 b = sqlite3_value_int64(argv[1]);
       if( (b>0 && a>0x7fffffffffffffffLL-b) || (b<0 && a<(-0x7fffffffffffffffLL-1)-b) ){
-        sqlite3_result_error(ctx, "integer overflow", -1);
+        sqlite3_result_error(ctx, "ArithmeticError: integer overflow", -1);
         return;
       }
       sqlite3_result_int64(ctx, a+b);
@@ -281,13 +295,13 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     sqlite3_result_text(ctx, z, n, sqlite3_free);
     return;
   }
-  sqlite3_result_error(ctx, "Type mismatch: cannot add these values", -1);
+  sqlite3_result_error(ctx, "TypeError: cannot add these values", -1);
 }
 
 /* For STARTS WITH, ENDS WITH, CONTAINS: NULL unless both are strings. */
 static int bothText(sqlite3_value **argv){
   return sqlite3_value_type(argv[0])==SQLITE_TEXT && sqlite3_value_type(argv[1])==SQLITE_TEXT
-      && !isList(argv[0]) && !isList(argv[1]);
+      && !isJson(argv[0]) && !isJson(argv[1]);
 }
 static void fnStartsWith(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int n0, n1;
@@ -352,7 +366,7 @@ static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       sqlite3_result_int(ctx, utf8Len(sqlite3_value_text(argv[0]), sqlite3_value_bytes(argv[0])));
       return;
     default:
-      sqlite3_result_error(ctx, "Type mismatch: size() expects a string or a list", -1);
+      sqlite3_result_error(ctx, "TypeError: size() expects a string or a list", -1);
   }
 }
 
@@ -453,7 +467,13 @@ static void fnToString(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   switch( sqlite3_value_type(argv[0]) ){
     case SQLITE_NULL: return;
     case SQLITE_TEXT:
-      sqlite3_result_value(ctx, argv[0]);
+      if( isJson(argv[0]) && !isBool(argv[0]) ){
+        sqlite3_result_error(ctx, "TypeError: toString() cannot convert a list or map", -1);
+        return;
+      }
+      /* plain text, also for booleans: drop the subtype */
+      sqlite3_result_text(ctx, (const char*)sqlite3_value_text(argv[0]),
+                          sqlite3_value_bytes(argv[0]), SQLITE_TRANSIENT);
       return;
     case SQLITE_INTEGER:
     case SQLITE_FLOAT:
@@ -518,16 +538,28 @@ static void fnToFloat(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   }
 }
 
+static void resultBool(sqlite3_context *ctx, int b){
+  sqlite3_result_text(ctx, b ? "true" : "false", -1, SQLITE_STATIC);
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+}
+
 static void fnToBoolean(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   switch( sqlite3_value_type(argv[0]) ){
-    case SQLITE_INTEGER: sqlite3_result_int(ctx, sqlite3_value_int64(argv[0])!=0); return;
+    case SQLITE_INTEGER: resultBool(ctx, sqlite3_value_int64(argv[0])!=0); return;
     case SQLITE_TEXT: {
       const char *z = (const char*)sqlite3_value_text(argv[0]);
-      if( sqlite3_stricmp(z, "true")==0 ) sqlite3_result_int(ctx, 1);
-      else if( sqlite3_stricmp(z, "false")==0 ) sqlite3_result_int(ctx, 0);
+      if( isJson(argv[0]) && !isBool(argv[0]) ){
+        sqlite3_result_error(ctx, "TypeError: toBoolean() cannot convert a list or map", -1);
+        return;
+      }
+      if( sqlite3_stricmp(z, "true")==0 ) resultBool(ctx, 1);
+      else if( sqlite3_stricmp(z, "false")==0 ) resultBool(ctx, 0);
       return;
     }
+    case SQLITE_FLOAT:
+      sqlite3_result_error(ctx, "TypeError: toBoolean() cannot convert a float", -1);
+      return;
   }
 }
 
@@ -537,7 +569,7 @@ static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int k;
   for(k=0; k<argc; k++){
     if( sqlite3_value_type(argv[k])!=SQLITE_INTEGER ){
-      sqlite3_result_error(ctx, "range() expects integer arguments", -1);
+      sqlite3_result_error(ctx, "ArgumentError: range() expects integer arguments", -1);
       return;
     }
   }
@@ -545,7 +577,7 @@ static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   b = sqlite3_value_int64(argv[1]);
   if( argc>2 ) step = sqlite3_value_int64(argv[2]);
   if( step==0 ){
-    sqlite3_result_error(ctx, "range() step must not be 0", -1);
+    sqlite3_result_error(ctx, "ArgumentError: range() step must not be 0", -1);
     return;
   }
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
@@ -555,7 +587,7 @@ static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     sqlite3_str_appendf(s, "%lld", i);
     if( n>10000000 ){
       sqlite3_str_free(s);
-      sqlite3_result_error(ctx, "range() is too large", -1);
+      sqlite3_result_error(ctx, "ArgumentError: range() is too large", -1);
       return;
     }
   }
@@ -575,7 +607,8 @@ static void fnNonNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     if( r==(double)(sqlite3_int64)r ) t = SQLITE_INTEGER;
   }
   if( t!=SQLITE_INTEGER || sqlite3_value_int64(argv[0])<0 ){
-    char *z = sqlite3_mprintf("Invalid input for %s: expected a non-negative integer",
+    char *z = sqlite3_mprintf("%s: Invalid input for %s: expected a non-negative integer",
+                              t==SQLITE_INTEGER ? "SyntaxError" : "ArgumentError",
                               zWhat ? zWhat : "value");
     sqlite3_result_error(ctx, z ? z : "Invalid input", -1);
     sqlite3_free(z);
@@ -608,6 +641,30 @@ static void fnProp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     sqlite3_result_value(ctx, sqlite3_column_value(pStmt, 0));
   }
   sqlite3_finalize(pStmt);
+}
+
+/* cypher_sql(TEXT): the SQL that Cypherlite compiles the Cypher TEXT to. */
+static void fnSql(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *z = (const char*)sqlite3_value_text(argv[0]);
+  char *zSql = 0, *zErr = 0;
+  int rc;
+  (void)argc;
+  if( z==0 ) return;
+  rc = sqlite3CypherTranslate(sqlite3_context_db_handle(ctx), z, &zSql, &zErr);
+  if( rc!=SQLITE_OK ){
+    sqlite3_result_error(ctx, zErr ? zErr : "cannot translate", -1);
+  }else{
+    /* Do not reveal the connection's cypher_exec() token. */
+    CypherConn *pConn = cypherConnGet(sqlite3_context_db_handle(ctx));
+    char *zTok = pConn && zSql ? strstr(zSql, pConn->zExecToken) : 0;
+    while( zTok ){
+      memset(zTok, 'x', 32);
+      zTok = strstr(zTok+32, pConn->zExecToken);
+    }
+    sqlite3_result_text(ctx, zSql, -1, SQLITE_TRANSIENT);
+  }
+  sqlite3_free(zSql);
+  sqlite3_free(zErr);
 }
 
 static void fnPassthrough(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -686,8 +743,11 @@ static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       while( (rc = sqlite3_step(pStmt))==SQLITE_ROW ){}
       if( rc==SQLITE_DONE ) rc = SQLITE_OK;
       if( rc!=SQLITE_OK ){
-        /* keep the statement's message */
-        char *zErr = sqlite3_mprintf("%s", sqlite3_errmsg(db));
+        /* keep the statement's message; a broken uniqueness constraint is
+        ** a ConstraintVerificationFailed error in Cypher's terms */
+        int bUnique = sqlite3_extended_errcode(db)==SQLITE_CONSTRAINT_UNIQUE;
+        char *zErr = sqlite3_mprintf("%s%s", bUnique ? "ConstraintVerificationFailed: " : "",
+                                     sqlite3_errmsg(db));
         sqlite3_finalize(pStmt);
         sqlite3_result_error(ctx, zErr ? zErr : sqlite3_errstr(rc), -1);
         sqlite3_result_error_code(ctx, rc);
@@ -755,14 +815,15 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_size",          1, DET|SQLITE_SUBTYPE, fnSize },
     { "cypher_split",         2, DET|SQLITE_RESULT_SUBTYPE, fnSplit },
     { "cypher_reverse",       1, DET|SUB, fnReverse },
-    { "cypher_tostring",      1, DET, fnToString },
+    { "cypher_tostring",      1, DET|SQLITE_SUBTYPE, fnToString },
     { "cypher_tointeger",     1, DET, fnToInteger },
     { "cypher_tofloat",       1, DET, fnToFloat },
-    { "cypher_toboolean",     1, DET, fnToBoolean },
+    { "cypher_toboolean",     1, DET|SUB, fnToBoolean },
     { "cypher_range",         2, DET|SQLITE_RESULT_SUBTYPE, fnRange },
     { "cypher_range",         3, DET|SQLITE_RESULT_SUBTYPE, fnRange },
     { "cypher_nonneg",        2, DET, fnNonNeg },
     { "cypher_raise",         1, SQLITE_UTF8|SQLITE_INNOCUOUS, fnRaise },
+    { "cypher_sql",           1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnSql },
     { "cypher_prop",          2, DET, fnProp },
     { "cypher_labels",        1, DET, fnPassthrough },
     { "cypher_type",          1, DET, fnPassthrough },
@@ -776,6 +837,10 @@ int cypherFuncsRegister(sqlite3 *db){
                                  0, aFunc[i].x, 0, 0);
     if( rc!=SQLITE_OK ) return rc;
   }
+  rc = cypherValuesRegister(db);
+  if( rc!=SQLITE_OK ) return rc;
+  rc = cypherTemporalRegister(db);
+  if( rc!=SQLITE_OK ) return rc;
   /* regexp(), used for =~. */
   return cypherliteRegexpInit(db, 0, 0);
 }

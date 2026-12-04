@@ -28,6 +28,9 @@ jobs:
         # without failing the build.
         run: make test
 
+      - name: Test the Python and Node.js bindings
+        run: make test-bindings
+
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
@@ -50,6 +53,12 @@ jobs:
         run: |
           set "PATH=%PATH%;C:\Program Files\Git\mingw64\bin"
           nmake /nologo /f Makefile.msc check
+
+      - name: Test the Python and Node.js bindings
+        shell: cmd
+        run: |
+          set "PATH=%PATH%;C:\Program Files\Git\mingw64\bin"
+          nmake /nologo /f Makefile.msc test-bindings
 
       - name: Upload test report
         if: always()

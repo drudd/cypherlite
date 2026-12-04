@@ -50,7 +50,7 @@ do_execsql_test sql-3.1 {
 
 # --- Graph properties can be indexed ---------------------------------
 do_execsql_test sql-4.0 {
-  CREATE INDEX person_name ON cypher_nodes(json_extract(properties, '$.name'));
+  CREATE INDEX person_name FOR (p:Person) ON (p.name);
 } {}
 
 do_test sql-4.1 {

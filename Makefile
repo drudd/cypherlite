@@ -7,6 +7,7 @@
 #                      libcypherlite.a and libcypherlite.so (.dylib on macOS)
 #   make test          build Cypherlite and run all test suites
 #   make check         only the suites that must pass (core + tutorial)
+#   make test-bindings test the Python and Node.js bindings and the bulk loader
 #   make clean         remove the build directory
 #
 # Requires a C compiler and Tcl (tclsh), as any SQLite build does.
@@ -53,7 +54,7 @@ CYPHERLITE_OPTS ?= -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_TRIGGER_DEPTH=100 \
   -DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_STRICT_SUBTYPE=1
 
 CYPHER_NAMES := cypher_tokenize cypher_parse cypher_storage cypher_funcs \
-                cypher_translate cypher_main cypher_regexp
+                cypher_translate cypher_main cypher_regexp cypher_values cypher_temporal
 CYPHER_OBJ   := $(addprefix $(CYPHER_BLD)/,$(addsuffix .o,$(CYPHER_NAMES)))
 CYPHER_PIC   := $(addprefix $(CYPHER_BLD)/,$(addsuffix .pic.o,$(CYPHER_NAMES)))
 CYPHER_HDR   := $(CYPHER_SRC)/cypher.h $(CYPHER_SRC)/cypherInt.h
@@ -62,7 +63,7 @@ CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC) \
             -I$(TOP)/sqlite/src
 
 .PHONY: all sqlite cypherlite amalgamation test check test-core test-tutorial \
-        test-opencypher9 test-tck clean
+        test-opencypher9 test-tck test-bindings clean
 
 all: sqlite cypherlite
 
@@ -140,6 +141,11 @@ test-tutorial: cypherlite
 
 test-tck: cypherlite
 	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite tck $(CYPHER_BLD)/cypherlite
+
+test-bindings: cypherlite
+	python3 $(TOP)/bindings/python/test_cypherlite.py
+	python3 $(TOP)/bindings/python/test_import.py
+	node --test $(TOP)/bindings/node/test.js
 
 check: cypherlite
 	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite core,tutorial $(CYPHER_BLD)/cypherlite

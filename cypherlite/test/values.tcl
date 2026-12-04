@@ -344,6 +344,16 @@ proc values::FromJson {jv} {
         }
         return [list node [lsort $labels] [values::FromJsonMap [dict get $d _props]]]
       }
+      if {[dict exists $d _nodes] && [dict exists $d _rels]} {
+        # A path: compared as the list [node, rel, node, ...]
+        set ns [lindex [dict get $d _nodes] 1]
+        set rs [lindex [dict get $d _rels] 1]
+        set items [list [values::FromJson [lindex $ns 0]]]
+        foreach r $rs n [lrange $ns 1 end] {
+          lappend items [values::FromJson $r] [values::FromJson $n]
+        }
+        return [list list $items]
+      }
       if {[dict exists $d _type] && [dict exists $d _props]} {
         return [list rel [lindex [dict get $d _type] 1] \
                     [values::FromJsonMap [dict get $d _props]]]
@@ -373,9 +383,9 @@ proc values::FromJsonMap {jv} {
 proc values::equal {a b {unorderedLists 0}} {
   set ta [lindex $a 0]
   set tb [lindex $b 0]
-  # SQLite has no boolean type: accept 1/0 for true/false.
-  if {$ta eq "bool" && $tb eq "num"} { return [values::NumEq [lindex $a 1] [lindex $b 1]] }
-  if {$ta eq "num" && $tb eq "bool"} { return [values::NumEq [lindex $a 1] [lindex $b 1]] }
+  # A boolean result column reaches us as the text true/false.
+  if {$ta eq "bool" && $tb eq "str"} { return [expr {[lindex $b 1] eq ([lindex $a 1] ? "true" : "false")}] }
+  if {$ta eq "str" && $tb eq "bool"} { return [expr {[lindex $a 1] eq ([lindex $b 1] ? "true" : "false")}] }
   if {$ta eq "raw" || $tb eq "raw"} {
     return [expr {[values::display $a] eq [values::display $b]}]
   }

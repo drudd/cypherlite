@@ -1,0 +1,5 @@
+# Minimum number of passing tests per conformance suite; see all.tcl.
+# A run that passes fewer fails. The tck count is a few below the measured
+# 3511 because some TCK scenarios build random inputs with rand().
+opencypher9 212
+tck 3505

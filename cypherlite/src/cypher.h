@@ -57,6 +57,12 @@ int sqlite3CypherTranslate(
 */
 int sqlite3CypherStatementLength(const char *zCypher);
 
+/*
+** If zSql is "EXPLAIN [QUERY PLAN]" followed by a Cypher statement, return
+** the length of that prefix (so zSql+n is the Cypher text); else 0.
+*/
+int sqlite3CypherExplainPrefix(const char *zSql);
+
 #ifdef __cplusplus
 }
 #endif

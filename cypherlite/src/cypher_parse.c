@@ -14,6 +14,7 @@
 static CypherExpr *parseExpr(CypherParse*);
 static CypherPattern *parsePattern(CypherParse*);
 static CypherClause *parseClause(CypherParse*);
+static CypherClause *parseClauseList(CypherParse*, int eEnd);
 static CypherExprList *parseExprList(CypherParse*);
 static CypherProjList *parseProjList(CypherParse*, int bAllowWhere);
 static void parseSetItems(CypherParse*, int bRemove, CypherSetItem ***pa, int *pn);
@@ -25,6 +26,7 @@ struct Tok {
   int e;
   CypherToken t;
 };
+static int isWord(Tok r, const char *zWord);
 
 static Tok peek(CypherParse *p){
   Tok r;
@@ -289,6 +291,26 @@ static CypherExpr *parseAtom(CypherParse *p){
 
   if( r.e==CYPH_TK_LB ){
     next(p);
+    if( peek(p).e==CYPH_TK_LP || peek(p).e==CYPH_TK_ID ){
+      /* [(a)-->(b) WHERE pred | expr], [p = (a)-->(b) | p] */
+      ParseMark m = markPos(p);
+      CypherPattern *pat = 0;
+      if( peek(p).e==CYPH_TK_LP || p->rc==0 ) pat = parsePattern(p);
+      if( p->rc==0 && pat && pat->nNode>=1
+       && (peek(p).e==CYPH_TK_PIPE || peek(p).e==CYPH_KW_WHERE)
+       && (pat->nNode>=2 || pat->zPathVar) ){
+        CypherExpr *e = newExpr(p, CYPH_EXPR_PATCOMP);
+        if( e==0 ) return 0;
+        e->pPattern = pat;
+        if( accept(p, CYPH_KW_WHERE) ) e->pRight = parseExpr(p);
+        expect(p, CYPH_TK_PIPE, "'|'");
+        e->pList = newExprList(p);
+        exprListAppend(p, e->pList, parseExpr(p));
+        expect(p, CYPH_TK_RB, "']'");
+        return e;
+      }
+      rewindPos(p, m);
+    }
     {
       /* [x IN list WHERE pred | expr] */
       ParseMark m = markPos(p);
@@ -355,6 +377,47 @@ static CypherExpr *parseAtom(CypherParse *p){
       cypherParseError(p, "invalid identifier '%.*s'", r.t.n, r.t.z);
       return 0;
     }
+    /* reduce(acc = init, x IN list | expr) */
+    if( r.t.n==6 && sqlite3_strnicmp(r.t.z, "reduce", 6)==0 && peek(p).e==CYPH_TK_LP ){
+      ParseMark m = markPos(p);
+      Tok acc, x;
+      next(p);
+      acc = next(p);
+      if( acc.e==CYPH_TK_ID && peek(p).e==CYPH_TK_EQ && p->rc==0 ){
+        CypherExpr *e = newExpr(p, CYPH_EXPR_REDUCE);
+        next(p);
+        if( e==0 ) return 0;
+        e->zStr = cypherStrDup(p, acc.t.z, acc.t.n);
+        e->pLeft = parseExpr(p);
+        expect(p, CYPH_TK_COMMA, "','");
+        x = next(p);
+        if( x.e!=CYPH_TK_ID ){ cypherParseError(p, "expected a variable in reduce()"); return e; }
+        {
+          int nKey = 0;
+          appendStr(p, &e->azKeys, &nKey, x.t.z, x.t.n);
+        }
+        if( !expect(p, CYPH_KW_IN, "IN") ) return e;
+        e->pList = newExprList(p);
+        exprListAppend(p, e->pList, parseExpr(p));
+        if( !expect(p, CYPH_TK_PIPE, "'|'") ) return e;
+        exprListAppend(p, e->pList, parseExpr(p));
+        expect(p, CYPH_TK_RP, "')'");
+        return e;
+      }
+      if( p->rc==0 ) rewindPos(p, m);
+    }
+    /* namespaced function: date.truncate(...), duration.between(...) */
+    if( peek(p).e == CYPH_TK_DOT ){
+      ParseMark m = markPos(p);
+      Tok nm;
+      next(p);
+      nm = next(p);
+      if( isName(nm) && peek(p).e==CYPH_TK_LP && p->rc==0 ){
+        r.t.n = (int)(nm.t.z + nm.t.n - r.t.z);   /* "date.truncate" */
+      }else{
+        rewindPos(p, m);
+      }
+    }
     /* function call vs bare variable */
     if( peek(p).e == CYPH_TK_LP ){
       next(p);
@@ -398,8 +461,105 @@ static CypherExpr *parseAtom(CypherParse *p){
   return 0;
 }
 
+/* n {.name, .*, key: expr, var} */
+static CypherExpr *parseMapProjection(CypherParse *p, CypherExpr *pBase){
+  CypherExpr *e = newExpr(p, CYPH_EXPR_MAPPROJ);
+  int nKeys = 0;
+  char **azKeys = 0;
+  if( e==0 ) return 0;
+  e->pLeft = pBase;
+  e->pList = newExprList(p);
+  next(p);  /* { */
+  if( peek(p).e != CYPH_TK_RC ){
+    for(;;){
+      Tok k = next(p);
+      if( k.e==CYPH_TK_DOT ){
+        if( accept(p, CYPH_TK_STAR) ){
+          appendStr(p, &azKeys, &nKeys, ".*", 2);
+          exprListAppend(p, e->pList, 0);
+        }else{
+          Tok nm = next(p);
+          CypherExpr *pe = newExpr(p, CYPH_EXPR_PROP);
+          if( !isName(nm) ){ cypherParseError(p, "expected a property name after '.'"); break; }
+          if( pe ){ pe->pLeft = pBase; pe->zStr = cypherStrDup(p, nm.t.z, nm.t.n); }
+          appendStr(p, &azKeys, &nKeys, nm.t.z, nm.t.n);
+          exprListAppend(p, e->pList, pe);
+        }
+      }else if( isName(k) && peek(p).e==CYPH_TK_COLON ){
+        next(p);
+        appendStr(p, &azKeys, &nKeys, k.t.z, k.t.n);
+        exprListAppend(p, e->pList, parseExpr(p));
+      }else if( k.e==CYPH_TK_ID ){
+        CypherExpr *pv = newExpr(p, CYPH_EXPR_VAR);
+        if( pv ) pv->zStr = cypherStrDup(p, k.t.z, k.t.n);
+        appendStr(p, &azKeys, &nKeys, k.t.z, k.t.n);
+        exprListAppend(p, e->pList, pv);
+      }else{
+        cypherParseError(p, "unexpected '%.*s' in a map projection", k.t.n, k.t.z);
+        break;
+      }
+      if( !accept(p, CYPH_TK_COMMA) ) break;
+    }
+  }
+  expect(p, CYPH_TK_RC, "'}'");
+  e->azKeys = azKeys;
+  return e;
+}
+
+/* EXISTS { (a)-->(b) WHERE ... } or EXISTS { MATCH ... WHERE ... }:
+** parsed as a pattern predicate over all the patterns, with the WHERE
+** conditions in pRight. */
+static CypherExpr *parseExistsSubquery(CypherParse *p){
+  CypherExpr *e = newExpr(p, CYPH_EXPR_PATCOMP);
+  CypherExprList *pPats = 0;
+  if( e==0 ) return 0;
+  e->iOp = 1;    /* EXISTS, not a list */
+  next(p);       /* { */
+  if( peek(p).e==CYPH_TK_LP ){
+    e->pPattern = parsePattern(p);
+    if( accept(p, CYPH_KW_WHERE) ) e->pRight = parseExpr(p);
+  }else{
+    CypherClause *c = parseClauseList(p, CYPH_TK_RC), *x;
+    CypherExpr *pWhere = 0;
+    for(x=c; x && p->rc==0; x=x->pNext){
+      int i;
+      if( x->eClause!=CYPH_CLAUSE_MATCH ){
+        cypherParseError(p, "EXISTS { } supports MATCH and WHERE only");
+        return e;
+      }
+      for(i=0; i<x->nPattern; i++){
+        CypherExpr *pp = newExpr(p, CYPH_EXPR_PATTERN);
+        if( pp==0 ) return e;
+        pp->pPattern = x->apPattern[i];
+        if( pPats==0 ) pPats = newExprList(p);
+        exprListAppend(p, pPats, pp);
+      }
+      if( x->pWhere ){
+        if( pWhere ){
+          CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
+          if( a ){ a->pLeft = pWhere; a->pRight = x->pWhere; }
+          pWhere = a;
+        }else{
+          pWhere = x->pWhere;
+        }
+      }
+    }
+    e->pList = pPats;
+    e->pRight = pWhere;
+  }
+  expect(p, CYPH_TK_RC, "'}'");
+  return e;
+}
+
 static CypherExpr *parsePostfix(CypherParse *p){
   CypherExpr *e = parseAtom(p);
+  if( e && e->eOp==CYPH_EXPR_VAR && peek(p).e==CYPH_TK_LC ){
+    if( sqlite3_stricmp(e->zStr, "exists")==0 ){
+      e = parseExistsSubquery(p);
+    }else{
+      e = parseMapProjection(p, e);
+    }
+  }
   for(;;){
     Tok r = peek(p);
     if( r.e == CYPH_TK_LB ){
@@ -765,11 +925,8 @@ static CypherRelPat *parseRelPattern(CypherParse *p){
   if( t.e == CYPH_TK_DASH ){
     rel->eDir = leftArrow ? -1 : 0;
   } else if( t.e == CYPH_TK_ARROW_R ){
-    if( leftArrow ){
-      cypherParseError(p, "relationship cannot have both '<' and '>'");
-      return rel;
-    }
-    rel->eDir = 1;
+    /* <--> means either direction, like -- */
+    rel->eDir = leftArrow ? 0 : 1;
     (void)rightArrow;
   } else {
     cypherParseError(p, "expected '-' or '->' to close relationship at line %d col %d",
@@ -782,10 +939,32 @@ static CypherPattern *parsePattern(CypherParse *p){
   CypherPattern *pat = (CypherPattern*)cypherAlloc(p, sizeof(CypherPattern));
   if( pat==0 ) return 0;
   if( peek(p).e == CYPH_TK_ID ){
-    /* p = (a)-->(b) */
-    Tok v = next(p);
-    if( !expect(p, CYPH_TK_EQ, "'(' or '='") ) return pat;
-    pat->zPathVar = cypherStrDup(p, v.t.z, v.t.n);
+    Tok v = peek(p);
+    if( !(v.t.n==12 && sqlite3_strnicmp(v.t.z, "shortestPath", 12)==0)
+     && !(v.t.n==16 && sqlite3_strnicmp(v.t.z, "allShortestPaths", 16)==0) ){
+      /* p = (a)-->(b) */
+      next(p);
+      if( !expect(p, CYPH_TK_EQ, "'(' or '='") ) return pat;
+      pat->zPathVar = cypherStrDup(p, v.t.z, v.t.n);
+    }
+  }
+  if( peek(p).e == CYPH_TK_ID ){
+    /* shortestPath((a)-[*]-(b)), allShortestPaths(...) */
+    Tok f = next(p);
+    CypherPattern *inner;
+    if( !(f.t.n==12 && sqlite3_strnicmp(f.t.z, "shortestPath", 12)==0)
+     && !(f.t.n==16 && sqlite3_strnicmp(f.t.z, "allShortestPaths", 16)==0) ){
+      cypherParseError(p, "expected a pattern at line %d col %d", f.t.iLine, f.t.iCol);
+      return pat;
+    }
+    if( !expect(p, CYPH_TK_LP, "'('") ) return pat;
+    inner = parsePattern(p);
+    expect(p, CYPH_TK_RP, "')'");
+    if( inner ){
+      inner->zPathVar = pat->zPathVar;
+      inner->eShortest = f.t.n==12 ? 1 : 2;
+    }
+    return inner;
   }
   CypherNodePat *first = parseNodePattern(p);
   if( first==0 ) return pat;
@@ -837,7 +1016,7 @@ static CypherProjList *parseProjList(CypherParse *p, int bAllowWhere){
     }
     if( accept(p, CYPH_KW_AS) ){
       Tok a = next(p);
-      if( a.e != CYPH_TK_ID || !cypherIdentSafe(a.t.z, a.t.n) ){
+      if( !isName(a) ){
         cypherParseError(p, "expected alias after AS");
         break;
       }
@@ -948,7 +1127,7 @@ static CypherClause *parseUnwind(CypherParse *p){
   c->pUnwindExpr = parseExpr(p);
   if( !expect(p, CYPH_KW_AS, "AS") ) return c;
   Tok a = next(p);
-  if( a.e != CYPH_TK_ID || !cypherIdentSafe(a.t.z, a.t.n) ){
+  if( !isName(a) ){
     cypherParseError(p, "expected alias after UNWIND ... AS");
     return c;
   }
@@ -1038,6 +1217,18 @@ static void parseSetItems(CypherParse *p, int bRemove, CypherSetItem ***pa, int 
     } else if( op.e == CYPH_TK_COLON ){
       while( accept(p, CYPH_TK_COLON) ){
         Tok lab = next(p);
+        if( lab.e==CYPH_TK_PARAM ){
+          /* SET n:$label */
+          CypherSetItem *si = (CypherSetItem*)cypherAlloc(p, sizeof(CypherSetItem));
+          CypherExpr *pe = newExpr(p, CYPH_EXPR_PARAM);
+          if( si==0 || pe==0 ) return;
+          pe->zStr = cypherStrDup(p, lab.t.z+1, lab.t.n-1);
+          si->zVar = zVar;
+          si->eKind = bRemove ? 5 : 2;
+          si->pValue = pe;
+          setItemAppend(p, pa, pn, si);
+          continue;
+        }
         if( !isName(lab) ){
           cypherParseError(p, "expected label in %s", zWhat);
           return;
@@ -1078,6 +1269,19 @@ static CypherClause *parseDelete(CypherParse *p, int bDetach){
   return c;
 }
 
+/* Clauses up to (not including) the token eEnd. */
+static CypherClause *parseClauseList(CypherParse *p, int eEnd){
+  CypherClause *pFirst = 0, *pLast = 0;
+  while( peek(p).e!=eEnd && peek(p).e!=CYPH_TK_EOF && p->rc==0 ){
+    CypherClause *c = parseClause(p);
+    if( c==0 ) break;
+    if( pLast ) pLast->pNext = c; else pFirst = c;
+    pLast = c;
+  }
+  if( pFirst==0 && p->rc==0 ) cypherParseError(p, "expected clauses");
+  return pFirst;
+}
+
 static CypherClause *parseClause(CypherParse *p){
   Tok r = peek(p);
   switch( r.e ){
@@ -1090,6 +1294,44 @@ static CypherClause *parseClause(CypherParse *p){
     case CYPH_KW_MERGE:    next(p); return parseMerge(p);
     case CYPH_KW_SET:      next(p); return parseSet(p);
     case CYPH_KW_REMOVE:   next(p); return parseRemove(p);
+    case CYPH_TK_ID:
+      if( isWord(r, "CALL") ){
+        CypherClause *c = newClause(p, CYPH_CLAUSE_CALL);
+        next(p);
+        if( c==0 ) return 0;
+        if( accept(p, CYPH_TK_LC) ){
+          c->pSub = parseClauseList(p, CYPH_TK_RC);
+          expect(p, CYPH_TK_RC, "'}'");
+        }else{
+          /* CALL procedure(...) [YIELD ...] */
+          Tok nm = next(p);
+          {
+            const char *zStart = nm.t.z;
+            while( accept(p, CYPH_TK_DOT) ) next(p);
+            c->zProc = cypherStrDup(p, zStart, (int)(p->zPrevEnd - zStart));
+          }
+          /* skip the rest of the statement */
+          while( peek(p).e!=CYPH_TK_EOF && peek(p).e!=CYPH_TK_SEMI ) next(p);
+        }
+        return c;
+      }
+      if( isWord(r, "FOREACH") ){
+        CypherClause *c = newClause(p, CYPH_CLAUSE_FOREACH);
+        Tok v;
+        next(p);
+        if( c==0 ) return 0;
+        if( !expect(p, CYPH_TK_LP, "'('") ) return c;
+        v = next(p);
+        if( !isName(v) ){ cypherParseError(p, "expected a variable after FOREACH ("); return c; }
+        c->zUnwindAlias = cypherStrDup(p, v.t.z, v.t.n);
+        if( !expect(p, CYPH_KW_IN, "IN") ) return c;
+        c->pUnwindExpr = parseExpr(p);
+        if( !expect(p, CYPH_TK_PIPE, "'|'") ) return c;
+        c->pSub = parseClauseList(p, CYPH_TK_RP);
+        expect(p, CYPH_TK_RP, "')'");
+        return c;
+      }
+      break;
     case CYPH_KW_UNION: {
       next(p);
       CypherClause *c = newClause(p, CYPH_CLAUSE_UNION);
@@ -1104,6 +1346,251 @@ static CypherClause *parseClause(CypherParse *p){
   }
   cypherParseError(p, "expected Cypher clause at line %d col %d (got '%.*s')",
                    r.t.iLine, r.t.iCol, r.t.n, r.t.z);
+  return 0;
+}
+
+static const char *strZ0(CypherStr *s){ return s->z ? s->z : ""; }
+
+/* ---- schema commands: CREATE/DROP INDEX and CONSTRAINT ---- */
+
+static int isWord(Tok r, const char *zWord){
+  int n = (int)strlen(zWord);
+  return (r.e==CYPH_TK_ID || r.e>=100) && r.t.n==n && sqlite3_strnicmp(r.t.z, zWord, n)==0;
+}
+static int acceptWord(CypherParse *p, const char *zWord){
+  if( isWord(peek(p), zWord) ){ next(p); return 1; }
+  return 0;
+}
+
+/* [name] [IF NOT EXISTS] */
+static void schemaName(CypherParse *p, char **pzName, int *pbIfNotExists){
+  Tok r = peek(p);
+  if( (r.e==CYPH_TK_ID) && !isWord(r, "IF") && !isWord(r, "FOR") && !isWord(r, "ON") ){
+    next(p);
+    *pzName = cypherStrDup(p, r.t.z, r.t.n);
+  }
+  if( acceptWord(p, "IF") ){
+    if( !acceptWord(p, "NOT") || !acceptWord(p, "EXISTS") ){
+      cypherParseError(p, "expected IF NOT EXISTS");
+      return;
+    }
+    *pbIfNotExists = 1;
+    r = peek(p);
+    if( *pzName==0 && r.e==CYPH_TK_ID && !isWord(r, "FOR") && !isWord(r, "ON") ){
+      next(p);
+      *pzName = cypherStrDup(p, r.t.z, r.t.n);
+    }
+  }
+}
+
+/* (v:Label) or ()-[v:TYPE]-(): sets *pbRel, the variable and the label/type */
+static void schemaTarget(CypherParse *p, int *pbRel, char **pzVar, char **pzName){
+  CypherPattern *pat = parsePattern(p);
+  if( p->rc ) return;
+  if( pat->nNode==1 && pat->apNode[0]->nLabel==1 && pat->apNode[0]->zVar ){
+    *pbRel = 0;
+    *pzVar = pat->apNode[0]->zVar;
+    *pzName = pat->apNode[0]->azLabels[0];
+  }else if( pat->nNode==2 && pat->apRel[0]->nType==1 && pat->apRel[0]->zVar ){
+    *pbRel = 1;
+    *pzVar = pat->apRel[0]->zVar;
+    *pzName = pat->apRel[0]->azTypes[0];
+  }else{
+    cypherParseError(p, "expected (n:Label) or ()-[r:TYPE]-() in an index or constraint");
+  }
+}
+
+/* Does the table that zSuffix's index is for have a prop_<key> column?
+** zSuffix starts with "n" (cypher_nodes) or "r" (cypher_edges). */
+static int schemaHasColumn(sqlite3 *db, CypherStr *zSuffix, Tok k){
+  sqlite3_stmt *pStmt = 0;
+  int bFound = 0;
+  char *zSql = sqlite3_mprintf(
+      "SELECT 1 FROM pragma_table_xinfo('%s') WHERE name = 'prop_%.*q'",
+      zSuffix->z && zSuffix->z[0]=='r' ? "cypher_edges" : "cypher_nodes", k.t.n, k.t.z);
+  if( zSql && sqlite3_prepare_v2(db, zSql, -1, &pStmt, 0)==SQLITE_OK ){
+    bFound = sqlite3_step(pStmt)==SQLITE_ROW;
+  }
+  sqlite3_finalize(pStmt);
+  sqlite3_free(zSql);
+  return bFound;
+}
+
+/* v.p or (v.p, v.q, ...): appends cypher_get(properties,'p'),... to o and
+** "_p_q" to zSuffix */
+static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o, CypherStr *zSuffix){
+  int bParen = accept(p, CYPH_TK_LP);
+  int n = 0;
+  for(;;){
+    Tok v = next(p), k;
+    if( v.e!=CYPH_TK_ID || (int)strlen(zVar)!=v.t.n || strncmp(v.t.z, zVar, v.t.n)!=0 ){
+      cypherParseError(p, "expected %s.property", zVar);
+      return;
+    }
+    if( !expect(p, CYPH_TK_DOT, "'.'") ) return;
+    k = next(p);
+    if( !isName(k) ){
+      cypherParseError(p, "expected a property name");
+      return;
+    }
+    if( p->db && schemaHasColumn(p->db, zSuffix, k) ){
+      cypherStrAppendf(o, "%s\"prop_%.*s\"", n++ ? "," : "", k.t.n, k.t.z);
+    }else{
+      cypherStrAppendf(o, "%scypher_get(properties,'%.*s')", n++ ? "," : "", k.t.n, k.t.z);
+    }
+    cypherStrAppendf(zSuffix, "_%.*s", k.t.n, k.t.z);
+    if( !bParen || !accept(p, CYPH_TK_COMMA) ) break;
+  }
+  if( bParen ) expect(p, CYPH_TK_RP, "')'");
+}
+
+/*
+** If the statement is a schema command, compile it to SQL in pOut and
+** return 1 (or set an error); otherwise return 0 without consuming input.
+**
+**   CREATE INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.p [, n.q ...])
+**   CREATE INDEX [name] [IF NOT EXISTS] FOR ()-[r:TYPE]-() ON (r.p ...)
+**   CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.p IS UNIQUE
+**   CREATE CONSTRAINT [name] ON (n:Label) ASSERT n.p IS UNIQUE
+**   DROP INDEX name [IF EXISTS]
+**   DROP CONSTRAINT name [IF EXISTS]
+**
+** An index is an SQL expression index on the property, the expression
+** that property reads compile to. A uniqueness constraint is a unique
+** index limited to the nodes with the label (relationships with the type).
+*/
+/* CREATE|DROP PROPERTY COLUMN FOR (n) ON (n.key), or ()-[r]-() */
+static int propertyColumn(CypherParse *p, int bDrop, CypherStr *pOut){
+  CypherPattern *pat;
+  const char *zVar;
+  int bRel;
+  Tok v, k;
+  if( !acceptWord(p, "FOR") ){ cypherParseError(p, "expected FOR"); return 1; }
+  pat = parsePattern(p);
+  if( p->rc ) return 1;
+  bRel = pat->nNode==2;
+  zVar = bRel ? pat->apRel[0]->zVar : pat->apNode[0]->zVar;
+  if( zVar==0 || pat->nNode>2 ){
+    cypherParseError(p, "expected (n) or ()-[r]-() with a variable");
+    return 1;
+  }
+  if( !acceptWord(p, "ON") ){ cypherParseError(p, "expected ON"); return 1; }
+  accept(p, CYPH_TK_LP);
+  v = next(p);
+  if( v.e!=CYPH_TK_ID || (int)strlen(zVar)!=v.t.n || strncmp(v.t.z, zVar, v.t.n)!=0
+   || !expect(p, CYPH_TK_DOT, "'.'") ){
+    cypherParseError(p, "expected %s.property", zVar);
+    return 1;
+  }
+  k = next(p);
+  if( !isName(k) ){ cypherParseError(p, "expected a property name"); return 1; }
+  accept(p, CYPH_TK_RP);
+  if( bDrop ){
+    cypherStrAppendf(pOut, "ALTER TABLE %s DROP COLUMN \"prop_%.*s\"",
+                     bRel ? "cypher_edges" : "cypher_nodes", k.t.n, k.t.z);
+  }else{
+    cypherStrAppendf(pOut,
+      "ALTER TABLE %s ADD COLUMN \"prop_%.*s\" GENERATED ALWAYS AS (cypher_get(properties,'%.*s')) VIRTUAL",
+      bRel ? "cypher_edges" : "cypher_nodes", k.t.n, k.t.z, k.t.n, k.t.z);
+  }
+  return 1;
+}
+
+int cypherParseSchema(CypherParse *p, CypherStr *pOut){
+  ParseMark m = markPos(p);
+  Tok r = next(p);
+  if( (r.e==CYPH_KW_CREATE || isWord(r, "DROP")) && isWord(peek(p), "PROPERTY") ){
+    next(p);
+    if( !acceptWord(p, "COLUMN") ){ cypherParseError(p, "expected PROPERTY COLUMN"); return 1; }
+    return propertyColumn(p, r.e!=CYPH_KW_CREATE, pOut);
+  }
+  if( r.e==CYPH_KW_CREATE ){
+    int bIndex = acceptWord(p, "INDEX");
+    int bConstraint = !bIndex && acceptWord(p, "CONSTRAINT");
+    char *zName = 0, *zVar = 0, *zLabel = 0;
+    int bIfNot = 0, bRel = 0, bOld = 0;
+    CypherStr cols, suffix;
+    if( !bIndex && !bConstraint ){ rewindPos(p, m); return 0; }
+    schemaName(p, &zName, &bIfNot);
+    if( acceptWord(p, "FOR") ){
+      /* current syntax */
+    }else if( bConstraint && acceptWord(p, "ON") ){
+      bOld = 1;
+    }else if( p->rc==0 ){
+      if( bIndex ){ rewindPos(p, m); return 0; }   /* SQL's CREATE INDEX name ON t(...) */
+      cypherParseError(p, "expected FOR after CREATE CONSTRAINT");
+    }
+    if( p->rc ) return 1;
+    schemaTarget(p, &bRel, &zVar, &zLabel);
+    if( p->rc ) return 1;
+    cypherStrInit(&cols);
+    cypherStrInit(&suffix);
+    cypherStrAppend(&suffix, bRel ? "r" : "n", 1);   /* table marker, removed below */
+    if( bIndex ){
+      if( !acceptWord(p, "ON") ) cypherParseError(p, "expected ON after FOR (...)");
+    }else if( !acceptWord(p, bOld ? "ASSERT" : "REQUIRE") ){
+      cypherParseError(p, "expected %s", bOld ? "ASSERT" : "REQUIRE");
+    }
+    if( p->rc==0 ) schemaProps(p, zVar, &cols, &suffix);
+    if( p->rc==0 && bConstraint ){
+      if( !acceptWord(p, "IS") || !acceptWord(p, "UNIQUE") ){
+        cypherParseError(p, "only IS UNIQUE constraints are supported");
+      }
+    }
+    if( p->rc==0 && peek(p).e!=CYPH_TK_EOF && peek(p).e!=CYPH_TK_SEMI ){
+      Tok x = peek(p);
+      cypherParseError(p, "unexpected '%.*s'", x.t.n, x.t.z);
+    }
+    if( p->rc==0 ){
+      char *zQ;
+      if( zName==0 ){
+        zName = sqlite3_mprintf("%s_%s%s", bIndex ? "index" : "constraint", zLabel, strZ0(&suffix)+1);
+      }else{
+        zName = sqlite3_mprintf("%s", zName);
+      }
+      zQ = sqlite3_mprintf("%w", zName ? zName : "");
+      cypherStrAppendf(pOut, "CREATE %sINDEX %s\"%s\" ON %s(%s)", bConstraint ? "UNIQUE " : "",
+          bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "", bRel ? "cypher_edges" : "cypher_nodes",
+          strZ0(&cols));
+      if( bConstraint ){
+        if( bRel ){
+          cypherStrAppendf(pOut, " WHERE type = '%s'", zLabel);
+        }else{
+          cypherStrAppendf(pOut, " WHERE cypher_has_label(labels,'%s')", zLabel);
+        }
+      }
+      sqlite3_free(zQ);
+      sqlite3_free(zName);
+    }
+    cypherStrFree(&cols);
+    cypherStrFree(&suffix);
+    return 1;
+  }
+  if( isWord(r, "DROP") ){
+    Tok k = next(p), nm;
+    int bConstraint = isWord(k, "CONSTRAINT");
+    int bIfExists = 0;
+    char *zQ;
+    if( !bConstraint && !isWord(k, "INDEX") ){ rewindPos(p, m); return 0; }
+    nm = next(p);
+    if( !bConstraint && isWord(nm, "IF") ){ rewindPos(p, m); return 0; }  /* SQL */
+    if( nm.e!=CYPH_TK_ID ){
+      cypherParseError(p, "expected a name after DROP %s", bConstraint ? "CONSTRAINT" : "INDEX");
+      return 1;
+    }
+    if( acceptWord(p, "IF") ){
+      if( !acceptWord(p, "EXISTS") ){ cypherParseError(p, "expected IF EXISTS"); return 1; }
+      bIfExists = 1;
+    }
+    {
+      char *zN = cypherStrDup(p, nm.t.z, nm.t.n);
+      zQ = sqlite3_mprintf("%w", zN ? zN : "");
+    }
+    cypherStrAppendf(pOut, "DROP INDEX %s\"%s\"", bIfExists ? "IF EXISTS " : "", zQ ? zQ : "");
+    sqlite3_free(zQ);
+    return 1;
+  }
+  rewindPos(p, m);
   return 0;
 }
 

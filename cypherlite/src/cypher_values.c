@@ -1,0 +1,1115 @@
+/*
+** Cypherlite: Cypher values inside SQL.
+**
+** SQLite has no boolean, list or map type, so translated SQL represents
+** Cypher values like this:
+**
+**   null      SQL NULL
+**   integer   SQL INTEGER          float   SQL REAL
+**   string    SQL TEXT
+**   boolean   SQL TEXT 'true' or 'false' with the JSON subtype, so that it
+**             prints as true/false and is stored as a JSON boolean
+**   list, map, node, relationship, path
+**             SQL TEXT holding JSON, with the JSON subtype
+**
+** The subtype does not survive a table or a subquery column, so values
+** that pass through one are stored as JSON (json_quote) and read back with
+** cypher_value(), and properties are read with cypher_get() rather than
+** json_extract(), which would turn true into 1.
+**
+** Functions (all deterministic):
+**   cypher_get(json, key)     property `key` of a JSON object
+**   cypher_value(json)        the value that a JSON text holds
+**   cypher_elem(type, value)  an element read with json_each(), as a value
+**   cypher_getv(x, key)       x.key for a map, node or relationship value
+**   cypher_index(x, i)        x[i] for a list (integer i) or map (string i)
+**   cypher_bool(x)            SQL truth value -> Cypher boolean
+**   cypher_truthy(x)          Cypher value -> SQL truth value (for WHERE)
+**   cypher_eq(a, b)           Cypher a = b  (1, 0 or NULL)
+**   cypher_cmp(a, b)          -1, 0, 1, or NULL if a and b are not comparable
+**   cypher_isnum(x), cypher_isstr(x)   1, 0, or NULL for NULL
+**   cypher_in(x, list)        Cypher x IN list
+**   cypher_typerank(x)        rank of x's type in Cypher's ORDER BY order
+**   cypher_sub/mul/div/mod(a, b), cypher_neg(a)   arithmetic with errors
+*/
+#include "cypherInt.h"
+#include "sqlite3.h"
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+
+#define JSON_SUBTYPE 74
+
+/* ------------------------------------------------------------------ */
+/* JSON scanning                                                        */
+/* ------------------------------------------------------------------ */
+
+static const char *jWs(const char *z, const char *zEnd){
+  while( z<zEnd && (*z==' ' || *z=='\t' || *z=='\n' || *z=='\r') ) z++;
+  return z;
+}
+
+/* Return the end of the JSON value starting at z, or 0 if malformed. */
+static const char *jSkip(const char *z, const char *zEnd){
+  z = jWs(z, zEnd);
+  if( z>=zEnd ) return 0;
+  switch( *z ){
+    case '"':
+      for(z++; z<zEnd; z++){
+        if( *z=='\\' ){ z++; continue; }
+        if( *z=='"' ) return z+1;
+      }
+      return 0;
+    case '[': case '{': {
+      char cClose = *z=='[' ? ']' : '}';
+      z = jWs(z+1, zEnd);
+      if( z<zEnd && *z==cClose ) return z+1;
+      for(;;){
+        if( cClose=='}' ){
+          z = jSkip(z, zEnd);           /* key */
+          if( z==0 ) return 0;
+          z = jWs(z, zEnd);
+          if( z>=zEnd || *z!=':' ) return 0;
+          z++;
+        }
+        z = jSkip(z, zEnd);
+        if( z==0 ) return 0;
+        z = jWs(z, zEnd);
+        if( z>=zEnd ) return 0;
+        if( *z==cClose ) return z+1;
+        if( *z!=',' ) return 0;
+        z++;
+      }
+    }
+    default:
+      while( z<zEnd && *z!=',' && *z!=']' && *z!='}' && *z!=' ' && *z!='\n'
+          && *z!='\t' && *z!='\r' && *z!=':' ) z++;
+      return z;
+  }
+}
+
+/* Append the decoded JSON string literal z[0..n) (with quotes) to s. */
+static void jDecodeString(sqlite3_str *s, const char *z, int n){
+  int i;
+  for(i=1; i<n-1; i++){
+    char c = z[i];
+    if( c!='\\' ){ sqlite3_str_appendchar(s, 1, c); continue; }
+    c = z[++i];
+    switch( c ){
+      case 'n': sqlite3_str_appendchar(s, 1, '\n'); break;
+      case 't': sqlite3_str_appendchar(s, 1, '\t'); break;
+      case 'r': sqlite3_str_appendchar(s, 1, '\r'); break;
+      case 'b': sqlite3_str_appendchar(s, 1, '\b'); break;
+      case 'f': sqlite3_str_appendchar(s, 1, '\f'); break;
+      case 'u': {
+        unsigned v = 0;
+        int k;
+        for(k=0; k<4 && i+1<n-1; k++){
+          char h = z[++i];
+          v = v*16 + (h>='0'&&h<='9' ? h-'0' : h>='a'&&h<='f' ? h-'a'+10 : h>='A'&&h<='F' ? h-'A'+10 : 0);
+        }
+        if( v>=0xd800 && v<0xdc00 && i+6<n-1 && z[i+1]=='\\' && z[i+2]=='u' ){
+          unsigned lo = 0;
+          for(k=0; k<4; k++){
+            char h = z[i+3+k];
+            lo = lo*16 + (h>='0'&&h<='9' ? h-'0' : h>='a'&&h<='f' ? h-'a'+10 : h>='A'&&h<='F' ? h-'A'+10 : 0);
+          }
+          v = 0x10000 + ((v-0xd800)<<10) + (lo-0xdc00);
+          i += 6;
+        }
+        if( v<0x80 ){
+          sqlite3_str_appendchar(s, 1, (char)v);
+        }else if( v<0x800 ){
+          sqlite3_str_appendchar(s, 1, (char)(0xc0|(v>>6)));
+          sqlite3_str_appendchar(s, 1, (char)(0x80|(v&0x3f)));
+        }else if( v<0x10000 ){
+          sqlite3_str_appendchar(s, 1, (char)(0xe0|(v>>12)));
+          sqlite3_str_appendchar(s, 1, (char)(0x80|((v>>6)&0x3f)));
+          sqlite3_str_appendchar(s, 1, (char)(0x80|(v&0x3f)));
+        }else{
+          sqlite3_str_appendchar(s, 1, (char)(0xf0|(v>>18)));
+          sqlite3_str_appendchar(s, 1, (char)(0x80|((v>>12)&0x3f)));
+          sqlite3_str_appendchar(s, 1, (char)(0x80|((v>>6)&0x3f)));
+          sqlite3_str_appendchar(s, 1, (char)(0x80|(v&0x3f)));
+        }
+        break;
+      }
+      default: sqlite3_str_appendchar(s, 1, c); break;
+    }
+  }
+}
+
+/* Does the JSON string literal z[0..n) equal the plain string zKey? */
+static int jKeyIs(const char *z, int n, const char *zKey, int nKey){
+  if( memchr(z, '\\', n)==0 ){
+    return n-2==nKey && memcmp(z+1, zKey, nKey)==0;
+  }else{
+    sqlite3_str *s = sqlite3_str_new(0);
+    int eq;
+    char *zDec;
+    jDecodeString(s, z, n);
+    eq = sqlite3_str_length(s)==nKey;
+    zDec = sqlite3_str_finish(s);
+    eq = eq && zDec && memcmp(zDec, zKey, nKey)==0;
+    sqlite3_free(zDec);
+    return eq;
+  }
+}
+
+/* Find member zKey of the JSON object z..zEnd. Returns 1 and sets
+** *pzVal and *pnVal to the member's value, or 0. */
+static int jObjectGet(const char *z, const char *zEnd, const char *zKey, int nKey,
+                      const char **pzVal, int *pnVal){
+  z = jWs(z, zEnd);
+  if( z>=zEnd || *z!='{' ) return 0;
+  z = jWs(z+1, zEnd);
+  while( z<zEnd && *z=='"' ){
+    const char *zK = z, *zV, *zVEnd;
+    z = jSkip(z, zEnd);
+    if( z==0 ) return 0;
+    {
+      int nK = (int)(z - zK);
+      z = jWs(z, zEnd);
+      if( z>=zEnd || *z!=':' ) return 0;
+      zV = jWs(z+1, zEnd);
+      zVEnd = jSkip(zV, zEnd);
+      if( zVEnd==0 ) return 0;
+      if( jKeyIs(zK, nK, zKey, nKey) ){
+        *pzVal = zV;
+        *pnVal = (int)(zVEnd - zV);
+        return 1;
+      }
+    }
+    z = jWs(zVEnd, zEnd);
+    if( z<zEnd && *z==',' ) z = jWs(z+1, zEnd);
+  }
+  return 0;
+}
+
+/* Call x(pArg, zElem, nElem) for each element of the JSON array z. Returns
+** the number of elements, or -1 if z is not an array. */
+static int jArrayEach(const char *z, const char *zEnd,
+                      int (*x)(void*, const char*, int), void *pArg){
+  int n = 0;
+  z = jWs(z, zEnd);
+  if( z>=zEnd || *z!='[' ) return -1;
+  z = jWs(z+1, zEnd);
+  if( z<zEnd && *z==']' ) return 0;
+  while( z<zEnd ){
+    const char *zE = jSkip(z, zEnd);
+    if( zE==0 ) return -1;
+    if( x && x(pArg, z, (int)(zE - z)) ) return n;
+    n++;
+    z = jWs(zE, zEnd);
+    if( z<zEnd && *z==',' ){ z = jWs(z+1, zEnd); continue; }
+    break;
+  }
+  return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* Values                                                               */
+/* ------------------------------------------------------------------ */
+
+/* Kinds of Cypher values, in ORDER BY order. */
+#define K_NULL   0
+#define K_MAP    1
+#define K_NODE   2
+#define K_REL    3
+#define K_LIST   4
+#define K_PATH   5
+#define K_TEMPORAL 6
+#define K_STRING 7
+#define K_BOOL   8
+#define K_NUM    9
+
+typedef struct CVal CVal;
+struct CVal {
+  int k;               /* K_* */
+  int bInt;            /* K_NUM: integer */
+  sqlite3_int64 i;
+  double r;
+  const char *z;       /* K_STRING (decoded if bOwn), K_BOOL, JSON kinds: text */
+  int n;
+  int bJsonStr;        /* K_STRING: z..n is a JSON string literal, still quoted */
+  sqlite3_value *pVal; /* K_TEMPORAL: the SQL value */
+};
+
+static int jsonObjectKind(const char *z, int n){
+  const char *v; int nv;
+  if( jObjectGet(z, z+n, "_id", 3, &v, &nv) ){
+    if( jObjectGet(z, z+n, "_labels", 7, &v, &nv) ) return K_NODE;
+    if( jObjectGet(z, z+n, "_type", 5, &v, &nv) ) return K_REL;
+  }
+  if( jObjectGet(z, z+n, "_nodes", 6, &v, &nv) && jObjectGet(z, z+n, "_rels", 5, &v, &nv) ){
+    return K_PATH;
+  }
+  return K_MAP;
+}
+
+/* CVal for the JSON value z[0..n). */
+static void cvFromJson(CVal *p, const char *z, int n){
+  memset(p, 0, sizeof(*p));
+  while( n>0 && (z[0]==' '||z[0]=='\n'||z[0]=='\t'||z[0]=='\r') ){ z++; n--; }
+  p->z = z; p->n = n;
+  if( n==0 ){ p->k = K_NULL; return; }
+  switch( z[0] ){
+    case 'n': p->k = K_NULL; return;
+    case 't': case 'f': p->k = K_BOOL; return;
+    case '"': p->k = K_STRING; p->bJsonStr = 1; return;
+    case '[': p->k = K_LIST; return;
+    case '{': p->k = jsonObjectKind(z, n); return;
+    default: {
+      char buf[64];
+      int m = n<63 ? n : 63;
+      memcpy(buf, z, m); buf[m] = 0;
+      p->k = K_NUM;
+      if( strpbrk(buf, ".eE")==0 ){
+        char *zEnd;
+        p->i = strtoll(buf, &zEnd, 10);
+        p->bInt = 1;
+        p->r = (double)p->i;
+      }else{
+        p->r = strtod(buf, 0);
+      }
+    }
+  }
+}
+
+/* CVal for an SQL value. */
+static void cvFromValue(CVal *p, sqlite3_value *v){
+  memset(p, 0, sizeof(*p));
+  switch( sqlite3_value_type(v) ){
+    case SQLITE_NULL: p->k = K_NULL; return;
+    case SQLITE_INTEGER:
+      p->k = K_NUM; p->bInt = 1; p->i = sqlite3_value_int64(v); p->r = (double)p->i; return;
+    case SQLITE_FLOAT:
+      p->k = K_NUM; p->r = sqlite3_value_double(v); return;
+    default: {
+      const char *z = (const char*)sqlite3_value_text(v);
+      int n = sqlite3_value_bytes(v);
+      p->z = z; p->n = n;
+      if( sqlite3_value_subtype(v)==JSON_SUBTYPE ){
+        cvFromJson(p, z, n);
+        return;
+      }
+      if( cypherIsTemporal(v) ){
+        p->k = K_TEMPORAL;
+        p->pVal = v;
+        return;
+      }
+      p->k = K_STRING;
+    }
+  }
+}
+
+static int cvEq(CVal *a, CVal *b);
+
+typedef struct ListIter ListIter;
+struct ListIter { CVal *aVal; int n; int nAlloc; };
+static int listCollect(void *pArg, const char *z, int n){
+  ListIter *p = (ListIter*)pArg;
+  if( p->n>=p->nAlloc ){
+    int nNew = p->nAlloc ? p->nAlloc*2 : 8;
+    CVal *a = (CVal*)sqlite3_realloc(p->aVal, (int)sizeof(CVal)*nNew);
+    if( a==0 ) return 1;
+    p->aVal = a; p->nAlloc = nNew;
+  }
+  cvFromJson(&p->aVal[p->n++], z, n);
+  return 0;
+}
+
+/* Compare two string CVals by their decoded text. */
+static int cvStrCmp(CVal *a, CVal *b){
+  sqlite3_str *sa = 0, *sb = 0;
+  const char *za = a->z, *zb = b->z;
+  int na = a->n, nb = b->n, c;
+  char *fa = 0, *fb = 0;
+  if( a->bJsonStr ){
+    sa = sqlite3_str_new(0); jDecodeString(sa, a->z, a->n);
+    na = sqlite3_str_length(sa); za = fa = sqlite3_str_finish(sa);
+  }
+  if( b->bJsonStr ){
+    sb = sqlite3_str_new(0); jDecodeString(sb, b->z, b->n);
+    nb = sqlite3_str_length(sb); zb = fb = sqlite3_str_finish(sb);
+  }
+  if( za==0 ) za = "";
+  if( zb==0 ) zb = "";
+  c = memcmp(za, zb, na<nb ? na : nb);
+  if( c==0 ) c = na<nb ? -1 : na>nb ? 1 : 0;
+  sqlite3_free(fa);
+  sqlite3_free(fb);
+  return c<0 ? -1 : c>0 ? 1 : 0;
+}
+
+static int cvNumCmp(CVal *a, CVal *b){
+  if( a->bInt && b->bInt ) return a->i<b->i ? -1 : a->i>b->i ? 1 : 0;
+  return a->r<b->r ? -1 : a->r>b->r ? 1 : 0;
+}
+
+/* Cypher equality: 1, 0 or -1 for null. */
+static int cvEq(CVal *a, CVal *b){
+  if( a->k==K_NULL || b->k==K_NULL ) return -1;
+  if( a->k!=b->k ) return 0;
+  switch( a->k ){
+    case K_TEMPORAL:
+      return a->pVal && b->pVal && cypherTemporalCmp(a->pVal, b->pVal, 1)==0;
+    case K_NUM:  return cvNumCmp(a, b)==0;
+    case K_BOOL: return a->z[0]==b->z[0];
+    case K_STRING: return cvStrCmp(a, b)==0;
+    case K_NODE: case K_REL: {
+      const char *za, *zb; int na, nb;
+      if( jObjectGet(a->z, a->z+a->n, "_id", 3, &za, &na)
+       && jObjectGet(b->z, b->z+b->n, "_id", 3, &zb, &nb) ){
+        return na==nb && memcmp(za, zb, na)==0;
+      }
+      return 0;
+    }
+    case K_LIST: case K_PATH: {
+      ListIter la, lb;
+      int i, r = 1;
+      const char *za = a->z, *zb = b->z;
+      int na = a->n, nb = b->n;
+      if( a->k==K_PATH ){
+        /* paths are equal when their relationships and nodes are */
+        if( !jObjectGet(a->z, a->z+a->n, "_nodes", 6, &za, &na)
+         || !jObjectGet(b->z, b->z+b->n, "_nodes", 6, &zb, &nb) ) return 0;
+      }
+      memset(&la, 0, sizeof(la));
+      memset(&lb, 0, sizeof(lb));
+      jArrayEach(za, za+na, listCollect, &la);
+      jArrayEach(zb, zb+nb, listCollect, &lb);
+      if( la.n!=lb.n ){
+        r = 0;
+      }else{
+        for(i=0; i<la.n; i++){
+          int e = cvEq(&la.aVal[i], &lb.aVal[i]);
+          if( e==0 ){ r = 0; break; }
+          if( e<0 ) r = -1;
+        }
+      }
+      sqlite3_free(la.aVal);
+      sqlite3_free(lb.aVal);
+      return r;
+    }
+    case K_MAP: {
+      /* same keys, equal values */
+      int r = 1, nA = 0, nB = 0;
+      const char *z = jWs(a->z+1, a->z+a->n), *zEnd = a->z+a->n;
+      while( z<zEnd && *z=='"' ){
+        const char *zK = z, *zV, *zVEnd, *zOther; int nOther;
+        z = jSkip(z, zEnd);
+        if( z==0 ) return 0;
+        {
+          int nK = (int)(z - zK);
+          sqlite3_str *s = sqlite3_str_new(0);
+          char *zKey; int nKey;
+          z = jWs(z, zEnd);
+          zV = jWs(z+1, zEnd);
+          zVEnd = jSkip(zV, zEnd);
+          if( zVEnd==0 ){ sqlite3_str_free(s); return 0; }
+          jDecodeString(s, zK, nK);
+          nKey = sqlite3_str_length(s);
+          zKey = sqlite3_str_finish(s);
+          nA++;
+          if( !jObjectGet(b->z, b->z+b->n, zKey ? zKey : "", nKey, &zOther, &nOther) ){
+            sqlite3_free(zKey);
+            return 0;
+          }
+          sqlite3_free(zKey);
+          {
+            CVal va, vb;
+            int e;
+            cvFromJson(&va, zV, (int)(zVEnd-zV));
+            cvFromJson(&vb, zOther, nOther);
+            e = cvEq(&va, &vb);
+            if( e==0 ) return 0;
+            if( e<0 ) r = -1;
+          }
+        }
+        z = jWs(zVEnd, zEnd);
+        if( z<zEnd && *z==',' ) z = jWs(z+1, zEnd);
+      }
+      /* count b's keys */
+      z = jWs(b->z+1, b->z+b->n); zEnd = b->z+b->n;
+      while( z<zEnd && *z=='"' ){
+        z = jSkip(z, zEnd); if( z==0 ) return 0;
+        z = jWs(z, zEnd); z = jSkip(jWs(z+1, zEnd), zEnd); if( z==0 ) return 0;
+        nB++;
+        z = jWs(z, zEnd);
+        if( z<zEnd && *z==',' ) z = jWs(z+1, zEnd);
+      }
+      return nA==nB ? r : 0;
+    }
+  }
+  return 0;
+}
+
+/* Ordering comparison: -1, 0, 1, or -2 if not comparable (null). */
+static int cvCmp(CVal *a, CVal *b){
+  if( a->k==K_NULL || b->k==K_NULL ) return -2;
+  if( a->k!=b->k ) return -2;
+  switch( a->k ){
+    case K_TEMPORAL:
+      return a->pVal && b->pVal ? cypherTemporalCmp(a->pVal, b->pVal, 0) : -2;
+    case K_NUM:
+      if( (!a->bInt && a->r!=a->r) || (!b->bInt && b->r!=b->r) ) return -2;  /* NaN */
+      return cvNumCmp(a, b);
+    case K_STRING: return cvStrCmp(a, b);
+    case K_BOOL: return a->z[0]==b->z[0] ? 0 : a->z[0]=='f' ? -1 : 1;
+    case K_LIST: {
+      ListIter la, lb;
+      int i, r = 0;
+      memset(&la, 0, sizeof(la));
+      memset(&lb, 0, sizeof(lb));
+      jArrayEach(a->z, a->z+a->n, listCollect, &la);
+      jArrayEach(b->z, b->z+b->n, listCollect, &lb);
+      for(i=0; i<la.n && i<lb.n; i++){
+        int c = cvCmp(&la.aVal[i], &lb.aVal[i]);
+        if( c!=0 ){ r = c; break; }
+      }
+      if( r==0 ) r = la.n<lb.n ? -1 : la.n>lb.n ? 1 : 0;
+      sqlite3_free(la.aVal);
+      sqlite3_free(lb.aVal);
+      return r;
+    }
+  }
+  return -2;
+}
+
+/* Set the result of ctx to the JSON value z[0..n). */
+static void resultFromJson(sqlite3_context *ctx, const char *z, int n){
+  CVal v;
+  cvFromJson(&v, z, n);
+  switch( v.k ){
+    case K_NULL: sqlite3_result_null(ctx); return;
+    case K_NUM:
+      if( v.bInt ) sqlite3_result_int64(ctx, v.i); else sqlite3_result_double(ctx, v.r);
+      return;
+    case K_BOOL:
+      sqlite3_result_text(ctx, v.z[0]=='t' ? "true" : "false", -1, SQLITE_STATIC);
+      sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+      return;
+    case K_STRING: {
+      sqlite3_str *s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+      int len;
+      char *zOut;
+      jDecodeString(s, v.z, v.n);
+      len = sqlite3_str_length(s);
+      zOut = sqlite3_str_finish(s);
+      if( zOut==0 && len>0 ){ sqlite3_result_error_nomem(ctx); return; }
+      sqlite3_result_text(ctx, zOut ? zOut : "", len, zOut ? sqlite3_free : SQLITE_STATIC);
+      return;
+    }
+    default:
+      sqlite3_result_text(ctx, v.z, v.n, SQLITE_TRANSIENT);
+      sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+  }
+}
+
+static void resultBool(sqlite3_context *ctx, int b){
+  sqlite3_result_text(ctx, b ? "true" : "false", -1, SQLITE_STATIC);
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+}
+
+static void typeError(sqlite3_context *ctx, const char *zMsg){
+  char *z = sqlite3_mprintf("TypeError: %s", zMsg);
+  sqlite3_result_error(ctx, z ? z : zMsg, -1);
+  sqlite3_free(z);
+}
+
+static const char *kindName(int k){
+  static const char *const az[] = {"null","map","node","relationship","list","path",
+                                   "temporal value","string","boolean","number"};
+  return k>=0 && k<=K_NUM ? az[k] : "value";
+}
+
+/* ------------------------------------------------------------------ */
+/* SQL functions                                                        */
+/* ------------------------------------------------------------------ */
+
+static void fnGet(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *z = (const char*)sqlite3_value_text(argv[0]);
+  const char *zKey = (const char*)sqlite3_value_text(argv[1]);
+  const char *zV; int nV;
+  (void)argc;
+  if( z==0 || zKey==0 ) return;
+  if( jObjectGet(z, z+sqlite3_value_bytes(argv[0]), zKey, sqlite3_value_bytes(argv[1]), &zV, &nV) ){
+    resultFromJson(ctx, zV, nV);
+  }
+}
+
+static void fnValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *z = (const char*)sqlite3_value_text(argv[0]);
+  (void)argc;
+  if( sqlite3_value_type(argv[0])!=SQLITE_TEXT ){
+    sqlite3_result_value(ctx, argv[0]);
+    return;
+  }
+  resultFromJson(ctx, z, sqlite3_value_bytes(argv[0]));
+}
+
+static void fnElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *zType = (const char*)sqlite3_value_text(argv[0]);
+  (void)argc;
+  if( zType && strcmp(zType,"true")==0 ){ resultBool(ctx, 1); return; }
+  if( zType && strcmp(zType,"false")==0 ){ resultBool(ctx, 0); return; }
+  sqlite3_result_value(ctx, argv[1]);
+  if( zType && (strcmp(zType,"array")==0 || strcmp(zType,"object")==0) ){
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+  }
+}
+
+static void fnGetv(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  const char *zKey = (const char*)sqlite3_value_text(argv[1]);
+  const char *zV; int nV;
+  const char *z;
+  int n;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  if( v.k==K_NULL || zKey==0 ) return;
+  if( v.k==K_STRING && v.n>0 && v.z[0]=='{' ){
+    /* a map that lost its subtype on the way */
+    cvFromJson(&v, v.z, v.n);
+  }
+  z = v.z; n = v.n;
+  if( (v.k==K_STRING || v.k==K_TEMPORAL)
+   && cypherTemporalComponent(ctx, argv[0], zKey) ){
+    return;   /* d.year and friends */
+  }
+  if( v.k==K_NODE || v.k==K_REL ){
+    if( !jObjectGet(z, z+n, "_props", 6, &z, &n) ) return;
+  }else if( v.k!=K_MAP ){
+    char *zMsg = sqlite3_mprintf("cannot read property `%s` of a %s", zKey, kindName(v.k));
+    typeError(ctx, zMsg ? zMsg : "property access on a non-map");
+    sqlite3_free(zMsg);
+    return;
+  }
+  if( jObjectGet(z, z+n, zKey, sqlite3_value_bytes(argv[1]), &zV, &nV) ){
+    resultFromJson(ctx, zV, nV);
+  }
+}
+
+typedef struct NthArg NthArg;
+struct NthArg { int iWant; int i; const char *z; int n; };
+static int nthElem(void *pArg, const char *z, int n){
+  NthArg *p = (NthArg*)pArg;
+  if( p->i++==p->iWant ){ p->z = z; p->n = n; return 1; }
+  return 0;
+}
+
+static void fnIndex(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v, ix;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  cvFromValue(&ix, argv[1]);
+  if( v.k==K_NULL || ix.k==K_NULL ) return;
+  if( v.k==K_STRING && v.n>0 && (v.z[0]=='[' || v.z[0]=='{') ) cvFromJson(&v, v.z, v.n);
+  if( v.k==K_LIST ){
+    NthArg a;
+    int n;
+    if( ix.k!=K_NUM || !ix.bInt ){ typeError(ctx, "a list index must be an integer"); return; }
+    n = jArrayEach(v.z, v.z+v.n, 0, 0);
+    memset(&a, 0, sizeof(a));
+    a.iWant = (int)(ix.i<0 ? n + ix.i : ix.i);
+    if( a.iWant<0 || a.iWant>=n ) return;
+    jArrayEach(v.z, v.z+v.n, nthElem, &a);
+    if( a.z ) resultFromJson(ctx, a.z, a.n);
+    return;
+  }
+  if( v.k==K_MAP || v.k==K_NODE || v.k==K_REL || v.k==K_PATH ){
+    const char *z = v.z, *zV; int n = v.n, nV;
+    if( ix.k!=K_STRING ){ typeError(ctx, "a map key must be a string"); return; }
+    if( (v.k==K_NODE || v.k==K_REL) && !jObjectGet(z, z+n, "_props", 6, &z, &n) ) return;
+    if( jObjectGet(z, z+n, (const char*)sqlite3_value_text(argv[1]),
+                   sqlite3_value_bytes(argv[1]), &zV, &nV) ){
+      resultFromJson(ctx, zV, nV);
+    }
+    return;
+  }
+  typeError(ctx, "only lists and maps can be indexed");
+}
+
+/* SQL truth value (1, 0, NULL) -> Cypher boolean. */
+static void fnBool(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_NULL: return;
+    case SQLITE_TEXT: {
+      const char *z = (const char*)sqlite3_value_text(argv[0]);
+      if( strcmp(z,"true")==0 ){ resultBool(ctx, 1); return; }
+      if( strcmp(z,"false")==0 ){ resultBool(ctx, 0); return; }
+      resultBool(ctx, sqlite3_value_double(argv[0])!=0.0);
+      return;
+    }
+    default:
+      resultBool(ctx, sqlite3_value_double(argv[0])!=0.0);
+  }
+}
+
+/* Cypher boolean -> SQL truth value. Integers count (0 is false) so that
+** applications can bind booleans as integers. */
+static void fnTruthy(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  switch( sqlite3_value_type(argv[0]) ){
+    case SQLITE_NULL: return;
+    case SQLITE_INTEGER: sqlite3_result_int(ctx, sqlite3_value_int64(argv[0])!=0); return;
+    case SQLITE_TEXT: {
+      const char *z = (const char*)sqlite3_value_text(argv[0]);
+      if( strcmp(z,"true")==0 ){ sqlite3_result_int(ctx, 1); return; }
+      if( strcmp(z,"false")==0 ){ sqlite3_result_int(ctx, 0); return; }
+    }
+    /* fall through */
+    default:
+      typeError(ctx, "expected a boolean");
+  }
+}
+
+static void fnEq(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal a, b;
+  int r;
+  (void)argc;
+  cvFromValue(&a, argv[0]);
+  cvFromValue(&b, argv[1]);
+  r = cvEq(&a, &b);
+  if( r>=0 ) sqlite3_result_int(ctx, r);
+}
+
+static void fnCmp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal a, b;
+  int r;
+  (void)argc;
+  cvFromValue(&a, argv[0]);
+  cvFromValue(&b, argv[1]);
+  r = cvCmp(&a, &b);
+  if( r!=-2 ) sqlite3_result_int(ctx, r);
+}
+
+static void fnIsNum(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t = sqlite3_value_type(argv[0]);
+  (void)argc;
+  if( t==SQLITE_NULL ) return;
+  sqlite3_result_int(ctx, t==SQLITE_INTEGER || t==SQLITE_FLOAT);
+}
+
+static void fnIsStr(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t = sqlite3_value_type(argv[0]);
+  (void)argc;
+  if( t==SQLITE_NULL ) return;
+  sqlite3_result_int(ctx, t==SQLITE_TEXT && sqlite3_value_subtype(argv[0])!=JSON_SUBTYPE
+                          && !cypherIsTemporal(argv[0]));
+}
+
+typedef struct InArg InArg;
+struct InArg { CVal *pX; int bFound; int bNull; };
+static int inElem(void *pArg, const char *z, int n){
+  InArg *p = (InArg*)pArg;
+  CVal e;
+  int r;
+  cvFromJson(&e, z, n);
+  r = cvEq(p->pX, &e);
+  if( r>0 ){ p->bFound = 1; return 1; }
+  if( r<0 ) p->bNull = 1;
+  return 0;
+}
+
+static void fnIn(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal x;
+  InArg a;
+  const char *z;
+  int n;
+  (void)argc;
+  if( sqlite3_value_type(argv[1])==SQLITE_NULL ) return;
+  z = (const char*)sqlite3_value_text(argv[1]);
+  cvFromValue(&x, argv[0]);
+  memset(&a, 0, sizeof(a));
+  a.pX = &x;
+  n = jArrayEach(z, z+sqlite3_value_bytes(argv[1]), inElem, &a);
+  if( n<0 ){ typeError(ctx, "IN expects a list"); return; }
+  if( a.bFound ){ sqlite3_result_int(ctx, 1); return; }
+  if( a.bNull ) return;
+  sqlite3_result_int(ctx, 0);
+}
+
+static void fnTypeRank(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  if( v.k==K_NULL ) return;
+  sqlite3_result_int(ctx, v.k);
+}
+
+/*
+** An order-preserving byte key for x, for sorting lists element by element
+** (other values sort correctly by type rank and their SQL value).
+** Element keys are self-delimiting: a rank byte, then a big-endian number,
+** a zero-terminated string, a boolean byte, or a nested list.
+*/
+static void sortKey(sqlite3_str *s, CVal *v){
+  sqlite3_str_appendchar(s, 1, (char)(v->k==K_NULL ? 0x7f : 0x10+v->k));
+  switch( v->k ){
+    case K_NUM: {
+      double r = v->bInt ? (double)v->i : v->r;
+      unsigned char a[8];
+      sqlite3_uint64 u;
+      int i;
+      memcpy(&u, &r, 8);
+      u = (u>>63) ? ~u : (u | ((sqlite3_uint64)1<<63));
+      for(i=0; i<8; i++) a[i] = (unsigned char)(u>>(56-8*i));
+      sqlite3_str_append(s, (const char*)a, 8);
+      break;
+    }
+    case K_STRING:
+      if( v->bJsonStr ){
+        jDecodeString(s, v->z, v->n);
+      }else{
+        sqlite3_str_append(s, v->z, v->n);
+      }
+      sqlite3_str_appendchar(s, 1, 0);
+      break;
+    case K_BOOL:
+      sqlite3_str_appendchar(s, 1, v->z[0]=='t' ? 1 : 0);
+      break;
+    case K_LIST: {
+      ListIter l;
+      int i;
+      memset(&l, 0, sizeof(l));
+      jArrayEach(v->z, v->z+v->n, listCollect, &l);
+      for(i=0; i<l.n; i++){
+        sqlite3_str_appendchar(s, 1, 1);
+        sortKey(s, &l.aVal[i]);
+      }
+      sqlite3_str_appendchar(s, 1, 0);
+      sqlite3_free(l.aVal);
+      break;
+    }
+    default:
+      sqlite3_str_append(s, v->z, v->n);
+      sqlite3_str_appendchar(s, 1, 0);
+  }
+}
+
+static void fnSortKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  sqlite3_str *s;
+  int n;
+  char *z;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  if( v.k==K_TEMPORAL ){
+    s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+    sqlite3_str_appendchar(s, 1, (char)('0' + cypherTemporalRank(argv[0])));
+    cypherTemporalSortKey(argv[0], s);
+    n = sqlite3_str_length(s);
+    z = sqlite3_str_finish(s);
+    if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_result_blob(ctx, z, n, sqlite3_free);
+    return;
+  }
+  if( v.k!=K_LIST ) return;
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sortKey(s, &v);
+  n = sqlite3_str_length(s);
+  z = sqlite3_str_finish(s);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  sqlite3_result_blob(ctx, z, n, sqlite3_free);
+}
+
+/* cypher_idlist(',1,5,9,', skipFirst): the JSON list [1,5,9] (or [5,9]). */
+static void fnIdList(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *z = (const char*)sqlite3_value_text(argv[0]);
+  int bSkip = argc>1 && sqlite3_value_int(argv[1]);
+  sqlite3_str *s;
+  int n = 0;
+  if( z==0 ) return;
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendchar(s, 1, '[');
+  while( *z ){
+    const char *zEnd;
+    while( *z==',' ) z++;
+    if( *z==0 ) break;
+    zEnd = z;
+    while( *zEnd && *zEnd!=',' ) zEnd++;
+    if( bSkip ){
+      bSkip = 0;
+    }else{
+      if( n++ ) sqlite3_str_appendchar(s, 1, ',');
+      sqlite3_str_append(s, z, (int)(zEnd - z));
+    }
+    z = zEnd;
+  }
+  sqlite3_str_appendchar(s, 1, ']');
+  n = sqlite3_str_length(s);
+  {
+    char *zOut = sqlite3_str_finish(s);
+    if( zOut==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_result_text(ctx, zOut, n, sqlite3_free);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+  }
+}
+
+/* length(x): relationships in a path, elements of a list, characters of a
+** string. */
+static void fnLength(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  switch( v.k ){
+    case K_NULL: return;
+    case K_PATH: {
+      const char *z; int n;
+      if( jObjectGet(v.z, v.z+v.n, "_rels", 5, &z, &n) ){
+        sqlite3_result_int(ctx, jArrayEach(z, z+n, 0, 0));
+      }
+      return;
+    }
+    case K_LIST:
+      sqlite3_result_int(ctx, jArrayEach(v.z, v.z+v.n, 0, 0));
+      return;
+    case K_STRING: {
+      int i, len = 0;
+      const unsigned char *z = sqlite3_value_text(argv[0]);
+      int nb = sqlite3_value_bytes(argv[0]);
+      if( nb>0 && z[0]=='[' ){
+        int k = jArrayEach((const char*)z, (const char*)z+nb, 0, 0);
+        if( k>=0 ){ sqlite3_result_int(ctx, k); return; }
+      }
+      for(i=0; i<nb; i++) if( (z[i]&0xc0)!=0x80 ) len++;
+      sqlite3_result_int(ctx, len);
+      return;
+    }
+    default:
+      typeError(ctx, "length() expects a path, a list or a string");
+  }
+}
+
+/* A percentile must be a number from 0 to 1. */
+static void fnFraction(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t = sqlite3_value_type(argv[0]);
+  double r = sqlite3_value_double(argv[0]);
+  (void)argc;
+  if( t==SQLITE_NULL ) return;
+  if( (t!=SQLITE_INTEGER && t!=SQLITE_FLOAT) || r<0.0 || r>1.0 ){
+    sqlite3_result_error(ctx, "ArgumentError: the percentile must be a number from 0.0 to 1.0", -1);
+    return;
+  }
+  sqlite3_result_double(ctx, r);
+}
+
+/* stDev (sample) and stDevP (population), with Welford's algorithm. */
+typedef struct StdevCtx StdevCtx;
+struct StdevCtx { sqlite3_int64 n; double mean; double m2; };
+static void stdevStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  StdevCtx *p = (StdevCtx*)sqlite3_aggregate_context(ctx, sizeof(StdevCtx));
+  int t = sqlite3_value_type(argv[0]);
+  double x, d;
+  (void)argc;
+  if( p==0 || t==SQLITE_NULL ) return;
+  if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT ){
+    typeError(ctx, "stDev() expects numbers");
+    return;
+  }
+  x = sqlite3_value_double(argv[0]);
+  p->n++;
+  d = x - p->mean;
+  p->mean += d / (double)p->n;
+  p->m2 += d * (x - p->mean);
+}
+static void stdevFinal(sqlite3_context *ctx){
+  StdevCtx *p = (StdevCtx*)sqlite3_aggregate_context(ctx, 0);
+  int bPop = sqlite3_user_data(ctx)!=0;
+  if( p==0 || p->n==0 || (!bPop && p->n<2) ){ sqlite3_result_double(ctx, 0.0); return; }
+  sqlite3_result_double(ctx, sqrt(p->m2 / (double)(bPop ? p->n : p->n-1)));
+}
+
+/* percentileDisc(x, p): the input value at rank ceil(p*n) (nearest rank),
+** keeping its type. */
+typedef struct PctCtx PctCtx;
+struct PctCtx { sqlite3_value **a; int n, nAlloc; double p; int bBad; };
+static void pctStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  PctCtx *c = (PctCtx*)sqlite3_aggregate_context(ctx, sizeof(PctCtx));
+  int t = sqlite3_value_type(argv[0]);
+  double p = sqlite3_value_double(argv[1]);
+  (void)argc;
+  if( c==0 ) return;
+  if( sqlite3_value_type(argv[1])==SQLITE_NULL || p<0.0 || p>1.0 ){ c->bBad = 1; return; }
+  c->p = p;
+  if( t==SQLITE_NULL ) return;
+  if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT ){ c->bBad = 2; return; }
+  if( c->n>=c->nAlloc ){
+    int nNew = c->nAlloc ? c->nAlloc*2 : 16;
+    sqlite3_value **a = (sqlite3_value**)sqlite3_realloc(c->a, (int)sizeof(void*)*nNew);
+    if( a==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    c->a = a; c->nAlloc = nNew;
+  }
+  c->a[c->n] = sqlite3_value_dup(argv[0]);
+  if( c->a[c->n] ) c->n++;
+}
+static int pctCmp(const void *x, const void *y){
+  double a = sqlite3_value_double(*(sqlite3_value*const*)x);
+  double b = sqlite3_value_double(*(sqlite3_value*const*)y);
+  return a<b ? -1 : a>b ? 1 : 0;
+}
+static void pctFinal(sqlite3_context *ctx){
+  PctCtx *c = (PctCtx*)sqlite3_aggregate_context(ctx, 0);
+  int i;
+  if( c==0 ) return;
+  if( c->bBad==1 ){
+    sqlite3_result_error(ctx, "ArgumentError: the percentile must be a number from 0.0 to 1.0", -1);
+  }else if( c->bBad==2 ){
+    typeError(ctx, "percentileDisc() expects numbers");
+  }else if( c->n>0 ){
+    int k = (int)ceil(c->p * c->n) - 1;
+    if( k<0 ) k = 0;
+    qsort(c->a, c->n, sizeof(void*), pctCmp);
+    sqlite3_result_value(ctx, c->a[k]);
+  }
+  for(i=0; i<c->n; i++) sqlite3_value_free(c->a[i]);
+  sqlite3_free(c->a);
+}
+
+/* ---- arithmetic ---- */
+
+static int numArgs(sqlite3_context *ctx, sqlite3_value **argv, int n, const char *zOp){
+  int i;
+  for(i=0; i<n; i++){
+    int t = sqlite3_value_type(argv[i]);
+    if( t==SQLITE_NULL ) return 0;
+    if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT ){
+      char *z = sqlite3_mprintf("%s expects numbers", zOp);
+      typeError(ctx, z ? z : "expected a number");
+      sqlite3_free(z);
+      return 0;
+    }
+  }
+  return 1;
+}
+static int bothInt(sqlite3_value **argv){
+  return sqlite3_value_type(argv[0])==SQLITE_INTEGER && sqlite3_value_type(argv[1])==SQLITE_INTEGER;
+}
+static void overflow(sqlite3_context *ctx){
+  sqlite3_result_error(ctx, "ArithmeticError: integer overflow", -1);
+}
+
+static void fnSub(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( cypherTemporalArith(ctx, '-', argv[0], argv[1]) ) return;
+  if( !numArgs(ctx, argv, 2, "-") ) return;
+  if( bothInt(argv) ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
+    if( (b<0 && a>0x7fffffffffffffffLL+b) || (b>0 && a<(-0x7fffffffffffffffLL-1)+b) ){
+      overflow(ctx); return;
+    }
+    sqlite3_result_int64(ctx, a-b);
+  }else{
+    sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) - sqlite3_value_double(argv[1]));
+  }
+}
+
+static void fnMul(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( cypherTemporalArith(ctx, '*', argv[0], argv[1]) ) return;
+  if( !numArgs(ctx, argv, 2, "*") ) return;
+  if( bothInt(argv) ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
+    double r = (double)a * (double)b;
+    if( r>9.2e18 || r<-9.2e18 ){ overflow(ctx); return; }
+    sqlite3_result_int64(ctx, a*b);
+  }else{
+    sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) * sqlite3_value_double(argv[1]));
+  }
+}
+
+static void fnDiv(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( cypherTemporalArith(ctx, '/', argv[0], argv[1]) ) return;
+  if( !numArgs(ctx, argv, 2, "/") ) return;
+  if( bothInt(argv) ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
+    if( b==0 ){ sqlite3_result_error(ctx, "ArithmeticError: / by zero", -1); return; }
+    if( b==-1 && a==(-0x7fffffffffffffffLL-1) ){ overflow(ctx); return; }
+    sqlite3_result_int64(ctx, a/b);
+  }else{
+    double b = sqlite3_value_double(argv[1]);
+    sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) / b);
+  }
+}
+
+static void fnMod(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !numArgs(ctx, argv, 2, "%") ) return;
+  if( bothInt(argv) ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
+    if( b==0 ){ sqlite3_result_error(ctx, "ArithmeticError: / by zero", -1); return; }
+    if( b==-1 ){ sqlite3_result_int64(ctx, 0); return; }
+    sqlite3_result_int64(ctx, a%b);
+  }else{
+    sqlite3_result_double(ctx, fmod(sqlite3_value_double(argv[0]), sqlite3_value_double(argv[1])));
+  }
+}
+
+static void fnNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !numArgs(ctx, argv, 1, "unary -") ) return;
+  if( sqlite3_value_type(argv[0])==SQLITE_INTEGER ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]);
+    if( a==(-0x7fffffffffffffffLL-1) ){ overflow(ctx); return; }
+    sqlite3_result_int64(ctx, -a);
+  }else{
+    sqlite3_result_double(ctx, -sqlite3_value_double(argv[0]));
+  }
+}
+
+int cypherValuesRegister(sqlite3 *db){
+  static const struct {
+    const char *zName;
+    int nArg;
+    int flags;
+    void (*x)(sqlite3_context*, int, sqlite3_value**);
+  } aFunc[] = {
+#define DET (SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS)
+#define SUB (SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE)
+    { "cypher_get",      2, DET|SQLITE_RESULT_SUBTYPE, fnGet },
+    { "cypher_value",    1, DET|SQLITE_RESULT_SUBTYPE, fnValue },
+    { "cypher_elem",     2, DET|SUB, fnElem },
+    { "cypher_getv",     2, DET|SUB, fnGetv },
+    { "cypher_index",    2, DET|SUB, fnIndex },
+    { "cypher_bool",     1, DET|SQLITE_RESULT_SUBTYPE, fnBool },
+    { "cypher_truthy",   1, DET, fnTruthy },
+    { "cypher_eq",       2, DET|SQLITE_SUBTYPE, fnEq },
+    { "cypher_cmp",      2, DET|SQLITE_SUBTYPE, fnCmp },
+    { "cypher_isnum",    1, DET, fnIsNum },
+    { "cypher_isstr",    1, DET|SQLITE_SUBTYPE, fnIsStr },
+    { "cypher_in",       2, DET|SQLITE_SUBTYPE, fnIn },
+    { "cypher_typerank", 1, DET|SQLITE_SUBTYPE, fnTypeRank },
+    { "cypher_sortkey",  1, DET|SQLITE_SUBTYPE, fnSortKey },
+    { "cypher_idlist",   2, DET|SQLITE_RESULT_SUBTYPE, fnIdList },
+    { "cypher_length",   1, DET|SQLITE_SUBTYPE, fnLength },
+    { "cypher_fraction", 1, DET, fnFraction },
+    { "cypher_sub",      2, DET|SUB, fnSub },
+    { "cypher_mul",      2, DET|SUB, fnMul },
+    { "cypher_div",      2, DET|SUB, fnDiv },
+    { "cypher_mod",      2, DET, fnMod },
+    { "cypher_neg",      1, DET, fnNeg },
+#undef DET
+#undef SUB
+  };
+  int i, rc;
+  for(i=0; i<(int)(sizeof(aFunc)/sizeof(aFunc[0])); i++){
+    rc = sqlite3_create_function(db, aFunc[i].zName, aFunc[i].nArg, aFunc[i].flags,
+                                 0, aFunc[i].x, 0, 0);
+    if( rc!=SQLITE_OK ) return rc;
+  }
+  rc = sqlite3_create_function(db, "cypher_stdev", 1, SQLITE_UTF8|SQLITE_INNOCUOUS,
+                               0, 0, stdevStep, stdevFinal);
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "cypher_stdevp", 1, SQLITE_UTF8|SQLITE_INNOCUOUS,
+                                 (void*)1, 0, stdevStep, stdevFinal);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "cypher_percentile_disc", 2, SQLITE_UTF8|SQLITE_INNOCUOUS,
+                                 0, 0, pctStep, pctFinal);
+  }
+  return rc;
+}

@@ -1,0 +1,202 @@
+# 2026 December 4
+#
+# Tests for named paths, shortestPath(), reduce(), map projections, pattern
+# comprehensions, CALL { } subqueries, FOREACH, MERGE of repeated
+# patterns, dynamic labels, statistical aggregates, indexable labels,
+# property columns and seeded variable-length walks.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# a -> b -> c, and a shortcut a -> c
+do_execsql_test lang-0.0 {
+  CREATE (a:Stop {name: 'a'})-[:NEXT {km: 1}]->(b:Stop {name: 'b'})-[:NEXT {km: 2}]->(c:Stop {name: 'c'}),
+         (a)-[:NEXT {km: 5}]->(c);
+} {}
+
+# --- Named paths ----------------------------------------------------------------
+do_execsql_test lang-1.0 {
+  MATCH p = (:Stop {name: 'a'})-[:NEXT*]->(:Stop {name: 'c'})
+  RETURN length(p) AS hops, [n IN nodes(p) | n.name] AS stops,
+         reduce(t = 0, r IN relationships(p) | t + r.km) AS km
+  ORDER BY hops;
+} {1 {["a","c"]} 5 2 {["a","b","c"]} 3}
+
+do_execsql_test lang-1.1 {
+  MATCH p = (s:Stop {name: 'b'})-[r:NEXT]->(t) RETURN length(p), nodes(p)[0].name, relationships(p)[0].km;
+} {1 b 2}
+
+do_execsql_test lang-1.2 {
+  MATCH p = (s:Stop {name: 'c'}) RETURN length(p) AS l, size(nodes(p)) AS n;
+} {0 1}
+
+do_catchsql_test lang-1.3 {
+  MATCH p = (p)-->() RETURN p;
+} {1 {SyntaxError: Variable `p` already declared}}
+
+do_execsql_test lang-1.4 {
+  MATCH p = shortestPath((:Stop {name: 'a'})-[:NEXT*]->(:Stop {name: 'c'})) RETURN length(p);
+} {1}
+
+do_execsql_test lang-1.5 {
+  MATCH p = allShortestPaths((:Stop {name: 'a'})-[*]-(:Stop {name: 'b'})) RETURN length(p);
+} {1}
+
+# --- reduce, map projections, pattern comprehensions ---------------------------------
+do_execsql_test lang-2.0 {
+  RETURN reduce(s = 0, x IN [1, 2, 3] | s + x) AS sum,
+         reduce(s = '', w IN ['a', 'b'] | s + w) AS cat,
+         reduce(s = 0, x IN [] | s + x) AS empty, reduce(s = 1, x IN null | s) AS nul;
+} {6 ab 0 {}}
+
+do_execsql_test lang-2.1 {
+  MATCH (s:Stop {name: 'a'}) RETURN s {.name, kind: 'stop', .nope} AS m, s {.*} AS all;
+} {{{"name":"a","kind":"stop","nope":null}} {{"name":"a"}}}
+
+do_execsql_test lang-2.2 {
+  WITH {a: 1, b: 2} AS m, 5 AS x RETURN m {.a, x} AS p;
+} {{{"a":1,"x":5}}}
+
+do_execsql_test lang-2.3 {
+  MATCH (s:Stop) RETURN s.name AS name, [(s)-[r:NEXT]->(t) WHERE r.km < 5 | t.name] AS near
+  ORDER BY name;
+} {a {["b"]} b {["c"]} c {[]}}
+
+# --- CALL { } ------------------------------------------------------------------------
+do_execsql_test lang-3.0 {
+  MATCH (s:Stop)
+  CALL { WITH s MATCH (s)-[:NEXT]->(t) RETURN count(t) AS out, collect(t.name) AS names }
+  RETURN s.name, out, size(names) ORDER BY s.name;
+} {a 2 2 b 1 1 c 0 0}
+
+do_execsql_test lang-3.1 {
+  MATCH (s:Stop) CALL { WITH s MATCH (s)-[:NEXT]->(t) RETURN t.name AS t }
+  RETURN s.name, t ORDER BY s.name, t;
+} {a b a c b c}
+
+do_execsql_test lang-3.2 {
+  UNWIND [1, 2] AS i CALL { MATCH (s:Stop) RETURN count(s) AS stops } RETURN i, stops;
+} {1 3 2 3}
+
+do_execsql_test lang-3.3 {
+  MATCH (s:Stop {name: 'c'}) CALL { WITH s CREATE (s)-[:LOOP]->(s) } RETURN s.name;
+} {c}
+
+do_execsql_test lang-3.4 {
+  MATCH ()-[l:LOOP]->() RETURN count(l);
+} {1}
+
+do_catchsql_test lang-3.5 {
+  CALL db.labels() YIELD label RETURN label;
+} {1 {ProcedureError: There is no procedure with the name `db.labels`}}
+
+# --- FOREACH --------------------------------------------------------------------------
+do_execsql_test lang-4.0 {
+  MATCH (s:Stop {name: 'a'})
+  FOREACH (n IN [1, 2, 3] | CREATE (s)-[:TICK]->(:Tick {n: n}))
+  RETURN s.name;
+} {a}
+
+do_execsql_test lang-4.1 {
+  MATCH (:Stop {name: 'a'})-[:TICK]->(t:Tick) RETURN count(t), sum(t.n);
+} {3 6}
+
+do_execsql_test lang-4.2 {
+  MATCH (t:Tick) FOREACH (x IN CASE WHEN t.n > 1 THEN [1] ELSE [] END | SET t.big = true)
+  WITH t ORDER BY t.n RETURN t.n, t.big;
+} {1 {} 2 true 3 true}
+
+# --- MERGE creates a repeated pattern once -----------------------------------------
+do_execsql_test lang-5.0 {
+  UNWIND ['x', 'y', 'x'] AS v MATCH (s:Stop {name: 'a'}) MERGE (s)-[:HAS]->(:Tag {v: v});
+  MATCH (:Stop {name: 'a'})-[:HAS]->(t:Tag) RETURN t.v ORDER BY t.v;
+} {x y}
+
+do_execsql_test lang-5.1 {
+  UNWIND [1, 1, 2] AS i MERGE (:Pair {i: i})-[:WITH]->(:Pair {j: i});
+  MATCH (a:Pair)-[:WITH]->(b:Pair) RETURN a.i, b.j ORDER BY a.i;
+} {1 1 2 2}
+
+# --- Dynamic labels, statistics -----------------------------------------------------
+do_execsql_test lang-6.0 {
+  .parameter init
+  .parameter set $lab 'Busy'
+  MATCH (s:Stop {name: 'b'}) SET s:$lab RETURN labels(s);
+} {{["Stop","Busy"]}}
+
+do_execsql_test lang-6.1 {
+  .parameter init
+  .parameter set $lab 'Busy'
+  MATCH (s:Stop {name: 'b'}) REMOVE s:$lab RETURN labels(s);
+} {{["Stop"]}}
+
+do_execsql_test lang-6.2 {
+  UNWIND [2, 4, 4, 4, 5, 5, 7, 9] AS x
+  RETURN stDevP(x) AS p, round(stDev(x) * 1000) / 1000 AS s,
+         percentileDisc(x, 0.5) AS d, percentileCont(x, 0.25) AS c;
+} {2.0 2.138 4 4.0}
+
+do_catchsql_test lang-6.3 {
+  UNWIND [1, 2] AS x RETURN percentileCont(x, 1.5);
+} {1 {ArgumentError: the percentile must be a number from 0.0 to 1.0}}
+
+# --- Labels are indexed ------------------------------------------------------------
+do_execsql_test lang-7.0 {
+  SELECT label, count(*) FROM cypher_node_labels WHERE label IN ('Stop', 'Tick') GROUP BY label ORDER BY label;
+} {Stop 3 Tick 3}
+
+do_test lang-7.1 {
+  set plan [execsql {EXPLAIN QUERY PLAN MATCH (s:Stop) RETURN s.name;}]
+  string match {*cypher_node_labels USING PRIMARY KEY*} $plan
+} {1}
+
+# A database made before the label table is migrated the first time
+# Cypher uses it.
+do_test lang-7.2 {
+  file delete -force old.db
+  exec $::env(CYPHERLITE) old.db {
+    CREATE TABLE cypher_nodes(id INTEGER PRIMARY KEY AUTOINCREMENT,
+      labels TEXT NOT NULL DEFAULT '[]', properties TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE cypher_edges(id INTEGER PRIMARY KEY AUTOINCREMENT, src INTEGER NOT NULL,
+      dst INTEGER NOT NULL, type TEXT NOT NULL, properties TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE cypher_meta(key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO cypher_nodes(labels, properties) VALUES ('["Old"]', '{"v":1}'), ('["Old","X"]', '{"v":2}');
+  }
+  string trim [exec $::env(CYPHERLITE) old.db {MATCH (n:Old) RETURN count(n);
+                                               SELECT count(*) FROM cypher_node_labels;}]
+} "2\n3"
+
+# --- Property columns ----------------------------------------------------------------
+do_execsql_test lang-8.0 {
+  CREATE PROPERTY COLUMN FOR (n) ON (n.name);
+  CREATE INDEX FOR (s:Stop) ON (s.name);
+  SELECT sql FROM sqlite_schema WHERE name = 'index_Stop_name';
+} {{CREATE INDEX "index_Stop_name" ON cypher_nodes("prop_name")}}
+
+do_test lang-8.1 {
+  set plan [execsql {.eqp on
+    MATCH (s:Stop) WHERE s.name = 'b' RETURN s.name;}]
+  list [string match {*USING INDEX index_Stop_name*} $plan] [lindex $plan end]
+} {1 b}
+
+do_execsql_test lang-8.2 {
+  SELECT prop_name FROM cypher_nodes WHERE prop_name IS NOT NULL ORDER BY 1;
+} {a b c}
+
+do_execsql_test lang-8.3 {
+  DROP INDEX index_Stop_name;
+  DROP PROPERTY COLUMN FOR (n) ON (n.name);
+  MATCH (s:Stop) WHERE s.name = 'b' RETURN s.name;
+} {b}
+
+# --- Variable-length walks start only where the pattern can start ------------------
+do_test lang-9.0 {
+  set sql [execsql {SELECT cypher_sql('MATCH (s:Stop {name: ''a''})-[:NEXT*]->(t) RETURN t.name');}]
+  string match {*e.src IN (SELECT node_id FROM cypher_node_labels WHERE label='Stop')*} $sql
+} {1}
+
+do_execsql_test lang-9.1 {
+  MATCH (s:Stop)-[:NEXT*2]->(t) WHERE s.name = 'a' RETURN t.name;
+} {c}
+
+finish_test

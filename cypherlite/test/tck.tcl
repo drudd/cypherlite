@@ -9,8 +9,8 @@
 #
 #   - result rows, in order or in any order, optionally ignoring the order
 #     of elements inside lists, and the column names
-#   - expected errors (any error counts: Cypherlite does not classify errors
-#     into the TCK's SyntaxError/TypeError/... categories)
+#   - expected errors (the error message must start with the expected type,
+#     such as "SyntaxError:"; the detail code is not checked)
 #   - side effects: +/- nodes, relationships, properties and labels, measured
 #     exactly as the TCK defines them, from snapshots taken before and after
 #
@@ -574,6 +574,10 @@ proc tck::evaluate {shell steps} {
       set expectError 1
       if {$err eq ""} {
         return [list FAIL "expected $etype ($detail), but the query succeeded"]
+      }
+      # Cypherlite starts its error messages with the error's type.
+      if {![regexp "(^|\\W)$etype:" $err]} {
+        return [list FAIL "expected $etype ($detail), got: $err"]
       }
       continue
     }

@@ -17,8 +17,9 @@ the design notes in [`plans/`](plans/).
 |------|------------|
 | `sqlite/` | An unmodified copy of upstream SQLite (currently 3.54.0). Never edit it; see [Updating SQLite](#updating-sqlite). |
 | `cypherlite/src/` | The Cypher front-end: tokenizer, parser, Cypher-to-SQL translator, helper SQL functions, and `cypher_hook.c`, the glue that plugs it into SQLite. |
-| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`). |
+| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`) and the bulk loader `cypher-import.py`. |
 | `cypherlite/test/` | Test suites and the test runner, including the vendored openCypher TCK. |
+| `bindings/` | Python (`bindings/python/cypherlite.py`) and Node.js (`bindings/node/cypherlite.js`) bindings. |
 | `docs/` | The [tutorial](docs/tutorial.md). |
 | `plans/` | Design notes. |
 | `Makefile`, `Makefile.msc` | Build files for Linux/macOS (GNU make) and Windows (MSVC nmake). |
@@ -146,11 +147,52 @@ GROUP BY c.country;
 ╰─────────┴────────╯
 ```
 
+`EXPLAIN QUERY PLAN` works in front of Cypher, and `cypher_sql()` shows
+the SQL that a Cypher statement compiles to:
+
+```sql
+.mode list
+SELECT cypher_sql('MATCH (p:Person {name: $who}) RETURN p.age') AS sql;
+.mode box
+```
+
+```text
+sql
+SELECT cypher_get(n1.properties,'age') AS "p.age" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Person')) AND (cypher_get(n1.properties,'name') = $who)
+```
+
 **[Read the full tutorial](docs/tutorial.md)**. It builds a book-club graph
-step by step: patterns, filtering, sorting, paths of any length, grouping,
-updates, transactions, parameters, joins with SQL tables, views, recursive
-queries, full-text search, indexes and the C API. Every example in it (and
-in this README) is run by the test suite, so the outputs you see are real.
+step by step: patterns, filtering, sorting, paths of any length and shortest
+paths, grouping, subqueries, dates and times, updates, transactions,
+parameters, joins with SQL tables, views, recursive queries, full-text
+search, indexes and constraints, and using Cypherlite from C, Python and
+Node.js. Every example in it (and in this README) is run by the test suite,
+so the outputs you see are real.
+
+### From Python, Node.js and the command line
+
+```python
+import cypherlite                       # bindings/python/cypherlite.py
+db = cypherlite.connect("social.db")
+rows = db.execute("MATCH (p:Person) WHERE p.age > $min RETURN p.name AS name", {"min": 30})
+```
+
+```js
+const db = require('./bindings/node/cypherlite').open('social.db');
+const rows = db.query("MATCH (p:Person) RETURN p.name AS name");
+```
+
+```sh
+# Bulk-load CSV, JSON or JSON-lines files with UNWIND $rows
+python3 cypherlite/tool/cypher-import.py social.db nodes people.csv --label Person
+python3 cypherlite/tool/cypher-import.py social.db relationships knows.csv \
+        --type KNOWS --from Person:id --to Person:id
+```
+
+The Python binding loads the Cypherlite library with `ctypes` (no other
+dependencies); the Node binding runs the `cypherlite` shell, so it needs only
+Node itself. Heavy users of Node can load `libcypherlite` through an FFI
+package instead, as the Python binding does.
 
 ## Tests
 
@@ -160,13 +202,15 @@ make test          # Windows: nmake /f Makefile.msc test
 
 There are four suites. Each prints one PASS/FAIL line per test and writes a
 Markdown report listing every test to `build/cypherlite/test-report.md`.
+`make test-bindings` tests the Python and Node.js bindings and the bulk
+loader.
 
 | Suite | What it checks | Fails the build? |
 |-------|----------------|------------------|
 | **core** (`cypherlite/test/*.test`) | Cypherlite's own regression tests, in SQLite's Tcl test style. | Yes |
 | **tutorial** | Every `cypher`/`sql` example in [`docs/tutorial.md`](docs/tutorial.md) and this README, run in order and compared with the output shown. | Yes |
-| **opencypher9** (`cypherlite/test/opencypher9/`) | Every example query in the [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf), run on the reference's example graphs. | No: tracks progress |
-| **tck** (`cypherlite/test/tck/`) | The [openCypher Technology Compatibility Kit](https://github.com/opencypher/openCypher/tree/master/tck), the official conformance suite: about 3,900 scenarios checking results, errors and side effects. | No: tracks progress |
+| **opencypher9** (`cypherlite/test/opencypher9/`) | Every example query in the [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf), run on the reference's example graphs. | Only if fewer pass than in `baseline.txt` |
+| **tck** (`cypherlite/test/tck/`) | The [openCypher Technology Compatibility Kit](https://github.com/opencypher/openCypher/tree/master/tck), the official conformance suite: about 3,900 scenarios checking results, error types and side effects. | Only if fewer pass than in `baseline.txt` |
 
 Run one suite with `make test-core`, `make test-tutorial`,
 `make test-opencypher9` or `make test-tck` (`nmake /f Makefile.msc ...` on
@@ -174,10 +218,17 @@ Windows). GitHub Actions runs all suites on Linux and the core and tutorial
 suites on Windows on every push, and puts the per-test report on the run's
 summary page.
 
-In the tck suite, a scenario that expects an error passes if Cypherlite
-raises any error, since Cypherlite does not classify errors the way the TCK
-does. The TCK is vendored unchanged from upstream; refresh it with
-`tclsh cypherlite/tool/update-tck.tcl`.
+The opencypher9 and tck suites are a ratchet: `cypherlite/test/baseline.txt`
+records how many of their tests pass, and a run fails if fewer pass, so
+support can grow but not shrink. After an improvement, record the new counts
+with `tclsh cypherlite/test/all.tcl -update-baseline SHELL` and commit the
+file.
+
+Cypherlite's error messages start with the error's type, as in openCypher
+(``SyntaxError: Variable `x` not defined``, `TypeError: ...`,
+`ConstraintVerificationFailed: ...`), and the tck suite checks that a scenario
+that expects an error gets one of the right type. The TCK is vendored
+unchanged from upstream; refresh it with `tclsh cypherlite/tool/update-tck.tcl`.
 
 ## Updating SQLite
 
@@ -199,21 +250,27 @@ broken.
 
 ## Status
 
-Cypherlite implements most of openCypher 9's clauses and expressions:
-`MATCH`, `OPTIONAL MATCH`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CREATE`,
-`MERGE` (with `ON CREATE`/`ON MATCH`), `SET`, `REMOVE`, `DELETE`, `CASE`,
-list comprehensions, quantifiers, pattern predicates, and the common string,
-list, number and conversion functions (see
+Cypherlite implements nearly all of openCypher 9: every clause (`MATCH`,
+`OPTIONAL MATCH`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CALL { }`, `CREATE`,
+`MERGE` with `ON CREATE`/`ON MATCH`, `SET`, `REMOVE`, `DELETE`, `FOREACH`),
+named and shortest paths, list and pattern comprehensions, map projections,
+quantifiers, `reduce`, `EXISTS { }`, real booleans, typed comparisons,
+temporal values, and the string, list, number, statistics and conversion
+functions. It adds schema commands: `CREATE INDEX ... FOR (n:Label) ON
+(n.prop)`, `CREATE CONSTRAINT ... REQUIRE n.prop IS UNIQUE`, and `CREATE
+PROPERTY COLUMN`. See
 [`plans/001-cypher-query-engine.md`](plans/001-cypher-query-engine.md) for
-the design). The opencypher9 and tck suites measure exactly how much, and the
-tutorial's
+the design. The opencypher9 and tck suites measure exactly how much works, and
+the tutorial's
 [chapter 19](docs/tutorial.md#19-what-cypherlite-does-not-support-yet)
-lists the main gaps: named paths, `CALL`, temporal types and a number of the
-type errors openCypher requires.
+lists the gaps: procedures (`CALL db.labels()`), named time zones, `NaN`,
+and some type errors.
 
-Every query compiles to plain SQL over the two graph tables, so SQLite's
-planner does the work: a property read is `json_extract(...)` on the node's
-row, and an index on that expression speeds it up (see the tutorial's
+Every query compiles to plain SQL over the graph tables, so SQLite's planner
+does the work: a property read is `cypher_get(properties, 'key')` on the
+node's row, which `CREATE INDEX FOR` indexes; a label is found through the
+`cypher_node_labels` table; and a variable-length pattern walks only from the
+nodes it can start at (see the tutorial's
 [chapter 17](docs/tutorial.md#17-making-queries-fast)). A query that writes
 runs as one statement, so it is atomic; it can end with `RETURN`.
 
