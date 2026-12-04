@@ -17,8 +17,9 @@ the design notes in [`plans/`](plans/).
 |------|------------|
 | `sqlite/` | An unmodified copy of upstream SQLite (currently 3.54.0). Never edit it; see [Updating SQLite](#updating-sqlite). |
 | `cypherlite/src/` | The Cypher front-end: tokenizer, parser, Cypher-to-SQL translator, helper SQL functions, and `cypher_hook.c`, the glue that plugs it into SQLite. |
-| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `extract-opencypher9.py`). |
-| `cypherlite/test/` | Test suites and the test runner. |
+| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`). |
+| `cypherlite/test/` | Test suites and the test runner, including the vendored openCypher TCK. |
+| `docs/` | The [tutorial](docs/tutorial.md). |
 | `plans/` | Design notes. |
 | `Makefile`, `Makefile.msc` | Build files for Linux/macOS (GNU make) and Windows (MSVC nmake). |
 
@@ -86,82 +87,35 @@ stepped. If any part fails, SQLite rolls back the entire write. Because the
 wrapper is an `INSERT`, `sqlite3_stmt_readonly()`, read-only connections and
 authorizers all treat it as the write it is.
 
-## Tutorial
+## Quick start
 
-This walk-through uses the `cypherlite` shell. Everything works the same
-through the C API (`sqlite3_prepare_v2`, `sqlite3_exec`, and so on) when you
-link against Cypherlite instead of SQLite.
-
-### 1. Open a database
+Open a database with the `cypherlite` shell (it is the SQLite shell, so all
+its dot-commands work), then mix SQL and Cypher freely:
 
 ```sh
 ./build/cypherlite/cypherlite social.db
 ```
 
-It is a normal SQLite database. Turn on readable output:
-
 ```sql
 .headers on
 .mode box
-```
-
-### 2. Use plain SQL as usual
-
-```sql
 CREATE TABLE cities(name TEXT PRIMARY KEY, country TEXT);
-INSERT INTO cities VALUES ('Berlin','DE'), ('Lisbon','PT');
+INSERT INTO cities VALUES ('Berlin', 'DE'), ('Lisbon', 'PT');
 ```
-
-### 3. Create graph nodes with Cypher
-
-Type Cypher straight into the same prompt. Cypherlite recognizes it and
-creates its graph tables the first time you use Cypher.
 
 ```cypher
-CREATE (:Person {name: 'Alice', age: 34, city: 'Berlin'});
-CREATE (:Person {name: 'Bob',   age: 29, city: 'Lisbon'});
-CREATE (:Person {name: 'Carol', age: 41, city: 'Berlin'});
-```
+CREATE (a:Person {name: 'Alice', age: 34, city: 'Berlin'}),
+       (b:Person {name: 'Bob',   age: 29, city: 'Lisbon'}),
+       (c:Person {name: 'Carol', age: 41, city: 'Berlin'}),
+       (a)-[:KNOWS {since: 2019}]->(b),
+       (b)-[:KNOWS {since: 2021}]->(c);
 
-### 4. Query nodes
-
-```cypher
-MATCH (n:Person) RETURN n.name AS name, n.age AS age ORDER BY n.age;
-```
-
-```
-╭───────┬─────╮
-│ name  │ age │
-╞═══════╪═════╡
-│ Bob   │  29 │
-│ Alice │  34 │
-│ Carol │  41 │
-╰───────┴─────╯
-```
-
-Use `AS` to name result columns. Without it, Cypherlite currently shows the
-SQL expression it generated as the column name (see [Status](#status)).
-
-### 5. Connect nodes with relationships
-
-Match the two endpoints, then `CREATE` the relationship between them:
-
-```cypher
-MATCH (a:Person), (b:Person) WHERE a.name = 'Alice' AND b.name = 'Bob'
-CREATE (a)-[:KNOWS {since: 2019}]->(b);
-
-MATCH (a:Person), (b:Person) WHERE a.name = 'Bob' AND b.name = 'Carol'
-CREATE (a)-[:KNOWS {since: 2021}]->(b);
-```
-
-### 6. Traverse the graph
-
-```cypher
 MATCH (a:Person)-[k:KNOWS]->(b:Person)
-RETURN a.name AS person, k.since AS since, b.name AS knows;
+RETURN a.name AS person, k.since AS since, b.name AS knows
+ORDER BY k.since;
 ```
 
-```
+```text
 ╭────────┬───────┬───────╮
 │ person │ since │ knows │
 ╞════════╪═══════╪═══════╡
@@ -170,40 +124,7 @@ RETURN a.name AS person, k.since AS since, b.name AS knows;
 ╰────────┴───────┴───────╯
 ```
 
-Variable-length paths find friends of friends:
-
-```cypher
-MATCH (a:Person)-[:KNOWS*1..2]->(b:Person) WHERE a.name = 'Alice'
-RETURN b.name AS reachable;
-```
-
-```
-╭───────────╮
-│ reachable │
-╞═══════════╡
-│ Bob       │
-│ Carol     │
-╰───────────╯
-```
-
-### 7. Aggregate, update and merge
-
-```cypher
-MATCH (p:Person) WHERE p.age > 30 RETURN count(*) AS over_30;   -- 2
-
-MATCH (p:Person) WHERE p.name = 'Bob' SET p.age = 30;
-
-MERGE (:Person {name: 'Dave'});   -- creates Dave
-MERGE (:Person {name: 'Dave'});   -- finds him; no duplicate
-MATCH (p:Person) RETURN count(*) AS people;                     -- 4
-```
-
-### 8. Mix SQL and the graph
-
-The graph lives in two ordinary tables, `cypher_nodes(id, labels, properties)`
-and `cypher_edges(id, src, dst, type, properties)`, with labels and properties
-stored as JSON. Helper functions such as `cypher_prop()` and
-`cypher_has_label()` make them easy to join with your own tables:
+The graph lives in ordinary tables, so SQL can join it with your own:
 
 ```sql
 SELECT c.country, count(*) AS people
@@ -213,7 +134,7 @@ WHERE cypher_has_label(n.labels, 'Person')
 GROUP BY c.country;
 ```
 
-```
+```text
 ╭─────────┬────────╮
 │ country │ people │
 ╞═════════╪════════╡
@@ -222,28 +143,11 @@ GROUP BY c.country;
 ╰─────────┴────────╯
 ```
 
-Because it is all one SQLite database, `BEGIN` / `COMMIT` / `ROLLBACK`,
-backups, `.dump` and every other SQLite tool cover the graph too.
-
-### 9. Use it from C
-
-```c
-#include "sqlite3.h"   /* the unchanged SQLite header */
-
-sqlite3 *db;
-sqlite3_stmt *stmt;
-sqlite3_open("social.db", &db);
-sqlite3_prepare_v2(db,
-    "MATCH (p:Person) WHERE p.age > 30 RETURN p.name AS name", -1, &stmt, 0);
-while (sqlite3_step(stmt) == SQLITE_ROW) {
-  printf("%s\n", sqlite3_column_text(stmt, 0));
-}
-sqlite3_finalize(stmt);
-sqlite3_close(db);
-```
-
-Link with `libcypherlite.a` (or `libcypherlite.lib` / `cypherlite.dll` on
-Windows) instead of SQLite.
+**[Read the full tutorial](docs/tutorial.md)**. It builds a book-club graph
+step by step: patterns, filtering, sorting, paths of any length, grouping,
+updates, transactions, parameters, joins with SQL tables, views, recursive
+queries, full-text search, indexes and the C API. Every example in it (and
+in this README) is run by the test suite, so the outputs you see are real.
 
 ## Tests
 
@@ -251,21 +155,26 @@ Windows) instead of SQLite.
 make test          # Windows: nmake /f Makefile.msc test
 ```
 
-There are two suites. Each prints one PASS/FAIL line per test and writes a
+There are four suites. Each prints one PASS/FAIL line per test and writes a
 Markdown report listing every test to `build/cypherlite/test-report.md`.
 
-- **core** (`cypherlite/test/*.test`): Cypherlite's own regression tests,
-  written in SQLite's Tcl test style. The build fails if any of them fail.
-- **opencypher9** (`cypherlite/test/opencypher9/`): every example query in the
-  [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf),
-  run against the reference's example graphs and checked against its printed
-  results. This suite measures how much of openCypher 9 Cypherlite supports.
-  Its failures are reported but do not fail the build; see its
-  [README](cypherlite/test/opencypher9/README.md).
+| Suite | What it checks | Fails the build? |
+|-------|----------------|------------------|
+| **core** (`cypherlite/test/*.test`) | Cypherlite's own regression tests, in SQLite's Tcl test style. | Yes |
+| **tutorial** | Every `cypher`/`sql` example in [`docs/tutorial.md`](docs/tutorial.md) and this README, run in order and compared with the output shown. | Yes |
+| **opencypher9** (`cypherlite/test/opencypher9/`) | Every example query in the [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf), run on the reference's example graphs. | No: tracks progress |
+| **tck** (`cypherlite/test/tck/`) | The [openCypher Technology Compatibility Kit](https://github.com/opencypher/openCypher/tree/master/tck), the official conformance suite: about 3,900 scenarios checking results, errors and side effects. | No: tracks progress |
 
-`make test-core` and `make test-opencypher9` run one suite. GitHub Actions
-runs the tests on every push, on Linux (both suites) and Windows (core), and
-puts the full per-test report in the run's summary page.
+Run one suite with `make test-core`, `make test-tutorial`,
+`make test-opencypher9` or `make test-tck` (`nmake /f Makefile.msc ...` on
+Windows). GitHub Actions runs all suites on Linux and the core and tutorial
+suites on Windows on every push, and puts the per-test report on the run's
+summary page.
+
+In the tck suite, a scenario that expects an error passes if Cypherlite
+raises any error, since Cypherlite does not classify errors the way the TCK
+does. The TCK is vendored unchanged from upstream; refresh it with
+`tclsh cypherlite/tool/update-tck.tcl`.
 
 ## Updating SQLite
 
@@ -289,27 +198,24 @@ broken.
 
 Cypherlite implements a first subset of openCypher 9 (see
 [`plans/001-cypher-query-engine.md`](plans/001-cypher-query-engine.md)). The
-openCypher 9 suite shows exactly which reference examples work today. Known
-gaps it exposes include:
+opencypher9 and tck suites measure exactly how much, and the tutorial's
+[last chapter](docs/tutorial.md#18-what-cypherlite-does-not-support-yet)
+lists the main gaps. Beyond those:
 
-- Result columns are named after the generated SQL instead of the Cypher
-  expression (`n.name`) unless you use `AS`.
-- Inline property maps in `MATCH` patterns, as in `MATCH (n {name: 'A'})`,
-  produce invalid SQL. Filter with `WHERE` instead.
-- `RETURN count(*)` over a `MATCH` that finds nothing returns no row instead
-  of `0`.
 - Cypher statements fail on a read-only connection, even reads, because
   Cypherlite tries to create its graph tables first.
 - Deleting a node that still has relationships (plain `DELETE`, not
   `DETACH DELETE`) succeeds and leaves those relationships behind; openCypher
   requires an error.
-- Not yet supported: `CALL` procedures, `UNION`, `shortestPath`, list
-  comprehensions, temporal and spatial functions, and parameters (`$name`) in
-  most positions.
+- `log()` is base 10 instead of the natural logarithm.
+- Each property read runs a small nested SQL statement, which is slow on
+  large graphs.
 
 ## License
 
 Cypherlite's own code is licensed under the Apache License 2.0 (see
 [`LICENSE`](LICENSE)). The SQLite source in `sqlite/` is in the public domain.
-The openCypher 9 examples in `cypherlite/test/opencypher9/` come from the
-openCypher reference, also Apache 2.0; see its [`NOTICE`](cypherlite/test/opencypher9/NOTICE).
+The openCypher 9 examples in `cypherlite/test/opencypher9/` and the TCK in
+`cypherlite/test/tck/` come from the openCypher project, also Apache 2.0; see
+[`cypherlite/test/opencypher9/NOTICE`](cypherlite/test/opencypher9/NOTICE)
+and [`cypherlite/test/tck/NOTICE`](cypherlite/test/tck/NOTICE).

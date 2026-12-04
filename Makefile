@@ -5,7 +5,8 @@
 #   make sqlite        vanilla SQLite only (build/sqlite/sqlite3)
 #   make cypherlite    Cypherlite: build/cypherlite/cypherlite (shell),
 #                      libcypherlite.a and libcypherlite.so (.dylib on macOS)
-#   make test          build Cypherlite and run all tests (core + openCypher 9)
+#   make test          build Cypherlite and run all test suites
+#   make check         only the suites that must pass (core + tutorial)
 #   make clean         remove the build directory
 #
 # Requires a C compiler and Tcl (tclsh), as any SQLite build does.
@@ -59,7 +60,8 @@ CYPHER_HDR   := $(CYPHER_SRC)/cypher.h $(CYPHER_SRC)/cypherInt.h
 
 CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC)
 
-.PHONY: all sqlite cypherlite amalgamation test test-core test-opencypher9 clean
+.PHONY: all sqlite cypherlite amalgamation test check test-core test-tutorial \
+        test-opencypher9 test-tck clean
 
 all: sqlite cypherlite
 
@@ -119,8 +121,9 @@ cypherlite: $(CYPHER_BLD)/cypherlite $(CYPHER_BLD)/libcypherlite.a \
 	@echo "Built $(CYPHER_BLD)/cypherlite, libcypherlite.a, libcypherlite.$(SHLIB_EXT)"
 
 # ---------------------------------------------------------------------------
-# Tests. Both suites print one line per test and write a Markdown report
-# under build/; see cypherlite/test/README.md.
+# Tests. Every suite prints one line per test, and a Markdown report
+# listing every test is written to build/cypherlite/test-report.md. Only
+# core and tutorial failures fail the build; see the README.
 # ---------------------------------------------------------------------------
 test: cypherlite
 	$(TCLSH) $(CYPHER_TEST)/all.tcl $(CYPHER_BLD)/cypherlite
@@ -130,6 +133,15 @@ test-core: cypherlite
 
 test-opencypher9: cypherlite
 	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite opencypher9 $(CYPHER_BLD)/cypherlite
+
+test-tutorial: cypherlite
+	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite tutorial $(CYPHER_BLD)/cypherlite
+
+test-tck: cypherlite
+	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite tck $(CYPHER_BLD)/cypherlite
+
+check: cypherlite
+	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite core,tutorial $(CYPHER_BLD)/cypherlite
 
 clean:
 	rm -rf $(BLD)

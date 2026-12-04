@@ -201,7 +201,9 @@ static void emitExpr(Translator *t, CypherExpr *e){
       cypherStrAppendQuoted(t->pOut, e->zStr, -1);
       break;
     case CYPH_EXPR_PARAM:
-      cypherStrAppendf(t->pOut, ":%s", e->zStr);
+      /* Keep Cypher's $name form: SQLite treats $name and :name as
+      ** different parameters, and callers bind the name they wrote. */
+      cypherStrAppendf(t->pOut, "$%s", e->zStr);
       break;
     case CYPH_EXPR_VAR:
       emitVar(t, e->zStr);

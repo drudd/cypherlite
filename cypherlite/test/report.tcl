@@ -34,13 +34,15 @@ proc report::counts {suite} {
   return [list $pass $fail]
 }
 
-proc report::MdEscape {s} {
+proc report::MdEscape {s {max 300}} {
   set s [string map {| \\| \n " " \r ""} $s]
-  if {[string length $s] > 300} { set s "[string range $s 0 296]..." }
+  if {[string length $s] > $max} {
+    set s [expr {$max > 3 ? "[string range $s 0 [expr {$max - 4}]]..." : ""}]
+  }
   return $s
 }
 
-proc report::markdown {suites} {
+proc report::markdown {suites {maxDetail 300}} {
   variable results
   set md "# Cypherlite test report\n\n"
   append md "| Suite | Passed | Failed | Total |\n|---|---:|---:|---:|\n"
@@ -77,7 +79,7 @@ proc report::markdown {suites} {
       lassign $r s id ch title status reason
       if {$s ne $suite} continue
       set mark [expr {$status eq "PASS" ? "✅ pass" : "❌ fail"}]
-      append md "| $mark | `$id` | [report::MdEscape $ch] | [report::MdEscape $title] | [report::MdEscape $reason] |\n"
+      append md "| $mark | `$id` | [report::MdEscape $ch] | [report::MdEscape $title] | [report::MdEscape $reason $maxDetail] |\n"
     }
     append md "\n"
   }

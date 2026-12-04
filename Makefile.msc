@@ -11,7 +11,10 @@
 #                                      static library libcypherlite.lib
 #   nmake /f Makefile.msc test         build Cypherlite and run all tests
 #                                      (core + openCypher 9 examples)
-#   nmake /f Makefile.msc test-core    core tests only
+#   nmake /f Makefile.msc check        only the suites that must pass
+#                                      (core + tutorial)
+#   nmake /f Makefile.msc test-core    core tests only (also test-tutorial,
+#                                      test-opencypher9, test-tck)
 #   nmake /f Makefile.msc clean        remove the build directory
 #
 # Everything is built under build\. The sqlite\ directory is used read-only:
@@ -123,6 +126,15 @@ test-core: cypherlite
 
 test-opencypher9: cypherlite
 	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite opencypher9 $(CYPHER_BLD)\cypherlite.exe
+
+test-tutorial: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite tutorial $(CYPHER_BLD)\cypherlite.exe
+
+test-tck: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite tck $(CYPHER_BLD)\cypherlite.exe
+
+check: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite core,tutorial $(CYPHER_BLD)\cypherlite.exe
 
 clean:
 	if exist $(BLD) rmdir /S /Q $(BLD)

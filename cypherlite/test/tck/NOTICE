@@ -1,0 +1,26 @@
+The files under features/ and graphs/ are the openCypher Technology
+Compatibility Kit (TCK), copied unchanged from
+https://github.com/opencypher/openCypher/tree/master/tck at the commit
+recorded in UPSTREAM.
+
+  Copyright (c) "Neo4j"
+  Neo4j Sweden AB [https://neo4j.com]
+
+They are licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0); each file carries its own
+license header.
+
+Attribution Notice under the terms of the Apache License 2.0 (from the TCK):
+
+  This work was created by the collective efforts of the openCypher
+  community. Without limiting the terms of Section 6, any Derivative Work
+  that is not approved by the public consensus process of the openCypher
+  Implementers Group should not be described as "Cypher" (and Cypher(R) is a
+  registered trademark of Neo4j Inc.) or as "openCypher". Extensions by
+  implementers or prototypes or proposals for change that have been
+  documented or implemented should only be described as "implementation
+  extensions to Cypher" or as "proposed changes to Cypher that are not yet
+  approved by the openCypher community".
+
+Cypherlite runs these scenarios with its own runner
+(cypherlite/test/tck.tcl); refresh them with cypherlite/tool/update-tck.tcl.

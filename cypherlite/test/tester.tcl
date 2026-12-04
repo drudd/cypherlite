@@ -42,6 +42,8 @@ if {![info exists ::cypherlite_test_state]} {
 # Run SQL in the shell. On success return {0 RESULT}, where RESULT is the
 # concatenation of every result row; on error return {1 MESSAGE}.
 proc cypherlite_run {sql} {
+  # Dot-commands must start in column 0; tests may indent them.
+  regsub -all -line {^[ \t]+(\.)} $sql {\1} sql
   set script ".mode tcl\n.bail on\n$sql\n;\n"
   set rc [catch {
     exec $::env(CYPHERLITE) -batch test.db << $script 2>@1

@@ -235,6 +235,49 @@ static const char *readIdent(const char *z, int *pn){
   return zStart;
 }
 
+/*
+** z points just after a leading WITH. Return 1 if what follows is an SQL
+** common table expression, "WITH [RECURSIVE] name [(columns)] AS
+** [[NOT] MATERIALIZED] (", which Cypher's "WITH expr AS alias" never is.
+*/
+static int looksLikeSqlCte(const char *z){
+  int n;
+  const char *id;
+  z = skipTriviaForward(z);
+  id = readIdent(z, &n);
+  if( n>0 && icmp(id,n,"RECURSIVE") ) return 1;
+  /* CTE name: identifier or quoted identifier */
+  if( z[0]=='"' || z[0]=='[' || z[0]=='`' ){
+    char cEnd = z[0]=='[' ? ']' : z[0];
+    z++;
+    while( z[0] && z[0]!=cEnd ) z++;
+    if( z[0]==0 ) return 0;
+    z++;
+  }else{
+    if( n==0 ) return 0;
+    z += n;
+  }
+  z = skipTriviaForward(z);
+  if( z[0]=='(' ){
+    /* column list */
+    while( z[0] && z[0]!=')' ) z++;
+    if( z[0]==0 ) return 0;
+    z = skipTriviaForward(z+1);
+  }
+  id = readIdent(z, &n);
+  if( n==0 || !icmp(id,n,"AS") ) return 0;
+  z = skipTriviaForward(z+n);
+  id = readIdent(z, &n);
+  if( n>0 && icmp(id,n,"NOT") ){
+    z = skipTriviaForward(z+n);
+    id = readIdent(z, &n);
+  }
+  if( n>0 && icmp(id,n,"MATERIALIZED") ){
+    z = skipTriviaForward(z+n);
+  }
+  return z[0]=='(';
+}
+
 int sqlite3CypherSniffDialect(const char *zSql){
   if( zSql==0 ) return 0;
   const char *z = skipTriviaForward(zSql);
@@ -242,11 +285,15 @@ int sqlite3CypherSniffDialect(const char *zSql){
   const char *id = readIdent(z, &n);
   if( n==0 ) return 0;
 
+  /* WITH starts both Cypher queries and SQL common table expressions. */
+  if( icmp(id,n,"WITH") ){
+    return !looksLikeSqlCte(z + n);
+  }
+
   /* Unconditionally-Cypher leaders. */
   if( icmp(id,n,"MATCH")
    || icmp(id,n,"OPTIONAL")
    || icmp(id,n,"MERGE")
-   || icmp(id,n,"WITH")
    || icmp(id,n,"UNWIND")
    || icmp(id,n,"RETURN")
    || icmp(id,n,"DETACH")

@@ -1,0 +1,66 @@
+# 2026 December 4
+#
+# Tests for how Cypherlite coexists with SQL: plain SQL statements that
+# share keywords with Cypher, query parameters, and indexes on graph
+# properties.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test sql-1.0 {
+  CREATE (:Person {name: 'Ann', age: 40});
+  CREATE (:Person {name: 'Bob', age: 25});
+} {}
+
+# --- SQL common table expressions stay SQL ---------------------------
+do_execsql_test sql-2.0 {
+  WITH t(x) AS (VALUES (1), (2), (3)) SELECT sum(x) FROM t;
+} {6}
+
+do_execsql_test sql-2.1 {
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4)
+  SELECT group_concat(i) FROM n;
+} {1,2,3,4}
+
+do_execsql_test sql-2.2 {
+  WITH "quoted name" AS MATERIALIZED (SELECT 7 AS v) SELECT v FROM "quoted name";
+} {7}
+
+do_execsql_test sql-2.3 {
+  WITH t AS NOT MATERIALIZED (SELECT 8 AS v) SELECT v FROM t;
+} {8}
+
+# A Cypher WITH still goes to the Cypher translator (which reports that it
+# does not support WITH yet), not to SQLite's parser.
+do_test sql-2.4 {
+  set r [catchsql {MATCH (n) WITH n AS m RETURN m.name;}]
+  list [lindex $r 0] [string match {*syntax error*} [lindex $r 1]]
+} {1 0}
+
+# --- Parameters keep the name the query uses -------------------------
+do_execsql_test sql-3.0 {
+  .parameter init
+  .parameter set $who 'Ann'
+  MATCH (p:Person) WHERE p.name = $who RETURN p.age AS age;
+} {40}
+
+do_execsql_test sql-3.1 {
+  .parameter init
+  .parameter set $min 30
+  MATCH (p:Person) WHERE p.age >= $min RETURN p.name AS name;
+} {Ann}
+
+# --- Graph properties can be indexed ---------------------------------
+do_execsql_test sql-4.0 {
+  CREATE INDEX person_name ON cypher_nodes(cypher_prop(properties, '$.name'));
+} {}
+
+do_test sql-4.1 {
+  set plan [execsql {
+    .eqp on
+    MATCH (p:Person) WHERE p.name = 'Bob' RETURN p.age AS age;
+  }]
+  list [string match {*USING INDEX person_name*} $plan] [lindex $plan end]
+} {1 25}
+
+finish_test

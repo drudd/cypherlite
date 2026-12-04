@@ -124,18 +124,18 @@ int cypherFuncsRegister(sqlite3 *db){
         SQLITE_UTF8|SQLITE_DIRECTONLY, 0, fnExec, 0, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_has_label", 2,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC, 0, fnHasLabel, 0, 0);
+        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnHasLabel, 0, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_prop", 2,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC, 0, fnProp, 0, 0);
+        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnProp, 0, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_labels", 1,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC, 0, fnPassthroughText, 0, 0);
+        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnPassthroughText, 0, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_type", 1,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC, 0, fnPassthroughText, 0, 0);
+        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnPassthroughText, 0, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_id", 1,
-        SQLITE_UTF8|SQLITE_DETERMINISTIC, 0, fnPassthroughText, 0, 0);
+        SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS, 0, fnPassthroughText, 0, 0);
   return rc;
 }
