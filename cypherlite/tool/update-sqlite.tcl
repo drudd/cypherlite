@@ -44,10 +44,14 @@ puts "Fetching $ref from $repo ..."
 git fetch --depth 1 --no-tags $repo $ref
 set commit [git rev-parse FETCH_HEAD]
 
+# Swap the staged tree for upstream's, then make the working files match it:
+# checkout writes every upstream file, and clean removes files that upstream
+# no longer has (they became untracked). Letting git do this, rather than
+# deleting the directory, is safe even if a tool briefly holds a file open.
 git rm -r -q --cached sqlite
 git read-tree --prefix=sqlite/ FETCH_HEAD
-file delete -force sqlite
-git checkout -- sqlite
+git checkout -f -- sqlite
+git clean -fdq -- sqlite
 
 set newVersion [string trim [git show :sqlite/VERSION]]
 set tree [git write-tree --prefix=sqlite/]
