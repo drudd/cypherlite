@@ -15,6 +15,19 @@
 */
 #include "sqliteInt.h"
 
+#ifdef SQLITE_ENABLE_CYPHER
+/*
+** Forward declarations of the Cypher front-end. The implementations
+** live in ext/cypher/. When a SQL string smells like Cypher we ask the
+** Cypher translator to convert it to SQL, then hand the converted
+** string off to the regular SQL parser unchanged. This means the rest
+** of the SQLite pipeline (VDBE codegen, optimizer, executor) requires
+** no Cypher-awareness whatsoever.
+*/
+int sqlite3CypherSniffDialect(const char *zSql);
+int sqlite3CypherTranslate(sqlite3*, const char*, char**, char**);
+#endif
+
 /*
 ** Fill the InitData structure with an error message that indicates
 ** that the database is corrupt.
@@ -776,14 +789,69 @@ static int sqlite3Prepare(
     }
     zSqlCopy = sqlite3DbStrNDup(db, zSql, nBytes);
     if( zSqlCopy ){
+#ifdef SQLITE_ENABLE_CYPHER
+      if( sqlite3CypherSniffDialect(zSqlCopy) ){
+        char *zXlate = 0;
+        char *zXlateErr = 0;
+        int rcX = sqlite3CypherTranslate(db, zSqlCopy, &zXlate, &zXlateErr);
+        if( rcX!=SQLITE_OK ){
+          sqlite3ErrorWithMsg(db, rcX, "%s",
+              zXlateErr ? zXlateErr : "cypher translation failed");
+          if( zXlateErr ) sqlite3_free(zXlateErr);
+          sParse.rc = rcX;
+          sqlite3DbFree(db, zSqlCopy);
+          sParse.zTail = &zSql[nBytes];
+          goto end_prepare;
+        }
+        sqlite3DbFree(db, zSqlCopy);
+        zSqlCopy = sqlite3DbStrDup(db, zXlate);
+        sqlite3_free(zXlate);
+        if( zXlateErr ) sqlite3_free(zXlateErr);
+        if( zSqlCopy==0 ){
+          sParse.zTail = &zSql[nBytes];
+          goto end_prepare;
+        }
+        sqlite3RunParser(&sParse, zSqlCopy);
+        /* Cypher consumes the whole input; report end of buffer. */
+        sParse.zTail = &zSql[nBytes];
+        sqlite3DbFree(db, zSqlCopy);
+      } else {
+        sqlite3RunParser(&sParse, zSqlCopy);
+        sParse.zTail = &zSql[sParse.zTail-zSqlCopy];
+        sqlite3DbFree(db, zSqlCopy);
+      }
+#else
       sqlite3RunParser(&sParse, zSqlCopy);
       sParse.zTail = &zSql[sParse.zTail-zSqlCopy];
       sqlite3DbFree(db, zSqlCopy);
+#endif
     }else{
       sParse.zTail = &zSql[nBytes];
     }
   }else{
+#ifdef SQLITE_ENABLE_CYPHER
+    if( sqlite3CypherSniffDialect(zSql) ){
+      char *zXlate = 0;
+      char *zXlateErr = 0;
+      int rcX = sqlite3CypherTranslate(db, zSql, &zXlate, &zXlateErr);
+      if( rcX!=SQLITE_OK ){
+        sqlite3ErrorWithMsg(db, rcX, "%s",
+            zXlateErr ? zXlateErr : "cypher translation failed");
+        if( zXlateErr ) sqlite3_free(zXlateErr);
+        sParse.rc = rcX;
+        sParse.zTail = zSql + (nBytes<0 ? (int)strlen(zSql) : nBytes);
+        goto end_prepare;
+      }
+      sqlite3RunParser(&sParse, zXlate);
+      sqlite3_free(zXlate);
+      if( zXlateErr ) sqlite3_free(zXlateErr);
+      sParse.zTail = zSql + (nBytes<0 ? (int)strlen(zSql) : nBytes);
+    } else {
+      sqlite3RunParser(&sParse, zSql);
+    }
+#else
     sqlite3RunParser(&sParse, zSql);
+#endif
   }
   assert( 0==sParse.nQueryLoop );
 
