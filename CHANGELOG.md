@@ -13,6 +13,11 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- Dates, times and durations keep their types across `WITH`, `CALL` subqueries
+  and `reduce()`. A date and an identical-looking string remain distinct.
+- Comparisons and sorting preserve nanosecond precision. Changing a datetime's
+  UTC offset works for dates centuries from the epoch. Selecting only the date
+  from a zoned datetime leaves the supplied local time intact.
 - Undirected variable-length paths count a self-loop once at each hop. Parallel
   relationships between two nodes still produce distinct paths.
 - List slices propagate an explicit null bound and evaluate each bound once.
@@ -36,6 +41,10 @@ Each release's binaries for Windows and Linux are on the
 
 ### Changed
 
+- `shortestPath()` and `allShortestPaths()` rank one set of candidate paths
+  per endpoint pair. Searches skip repeated-node detours when the minimum
+  length permits and retain tied paths through parallel relationships.
+- Numeric values pass between query clauses in their native SQLite types.
 - The first graph write creates its temporary tables with all required columns in
   one step. Later writes reuse those tables.
 - The Windows release archive includes the DLL import library for C applications.

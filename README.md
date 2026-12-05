@@ -1,4 +1,4 @@
-# <img src="cypherlite-logo.png" alt="A SQL table joined to three graph nodes" width="80" align="middle"> Cypherlite
+# <img src="cypherlite-icon.png" alt="A SQL table joined to three graph nodes" width="80" align="middle"> Cypherlite
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
 
@@ -7,7 +7,7 @@
 > [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
 > run in Cypherlite and give the reference's results. On the
 > [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
-> 3,597 of 3,897 scenarios pass (92.3%). See [Tests](#tests) for every suite.
+> 3,643 of 3,897 scenarios pass (93.5%). See [Tests](#tests) for every suite.
 
 Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using [Cypher graph language](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) in addition to SQL langauge to extract records and update them
 The same database file holds your SQL tables and your graph, so SQL and
@@ -225,7 +225,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **395/395 tests (100%)**. The multigraph tests compare
+The core suite passes **411/411 tests (100%)**. The multigraph tests compare
 complete Cypher results with SQL joins on the same transit graph, including
 parallel tracks, self-loops and an isolated stop. [Multigraph tests](cypherlite/test/cypher_multigraph.test)
 
@@ -301,7 +301,7 @@ results the manual shows. Results as of this commit:
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.5% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.6% |
 
 Most failures are features of one product rather than of Cypher itself:
 Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
@@ -337,7 +337,7 @@ the Neo4j Cypher Manual's examples, run for their results.
 | List and pattern comprehensions | 373 | 95.4% | 91.4% | 35 | 62.9% |
 | `UNWIND` | 130 | 90.0% | 67.7% | 51 | 52.9% |
 | Aggregation | 2,099 | 99.0% | 95.7% | 86 | 62.8% |
-| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 52.6% |
+| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 53.9% |
 | `OPTIONAL MATCH` | 63 | 96.8% | 88.9% | 17 | 64.7% |
 | Temporal and spatial values | 209 | 96.2% | 42.1% | 98 | 15.3% |
 | `CASE` expressions | 68 | 97.1% | 85.3% | 9 | 55.6% |
@@ -347,7 +347,7 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 0% |
 | Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.5%** |
+| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.6%** |
 
 #### By query category and source
 
@@ -371,7 +371,7 @@ queries in that category.
 | List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 63% (35) |
 | `UNWIND` | 86% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 53% (51) |
 | Aggregation | 99.6% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
-| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 53% (154) |
+| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 54% (154) |
 | `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 65% (17) |
 | Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 15% (98) |
 | `CASE` | | 89% (26) | 100% (23) | 100% (3) | 57% (7) | 100% (2) | 100% (3) | | 0% (4) | | | | | | 56% (9) |
@@ -381,7 +381,7 @@ queries in that category.
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 0% (1) |
 | Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
-| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.5%** |
+| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.6%** |
 
 What the categories show:
 

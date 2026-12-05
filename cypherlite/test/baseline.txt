@@ -1,9 +1,9 @@
 # Minimum number of passing tests per conformance suite; see all.tcl.
 # A run that passes fewer fails. The tck count is a few below the measured
-# 3597 because some TCK scenarios build random inputs with rand(), and the
-# neo4j-manual count a few below the measured 746 for the same reason.
+# 3643 because some TCK scenarios build random inputs with rand(), and the
+# neo4j-manual count a few below the measured 748 for the same reason.
 opencypher9 245
-tck 3591
+tck 3637
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
 corpus/apache-age 2136
@@ -22,7 +22,7 @@ corpus/ldbc-snb-interactive-v2 36
 parse/ldbc-snb-interactive-v2 37
 corpus/libcypher-parser 52
 parse/libcypher-parser 89
-corpus/neo4j-manual 742
+corpus/neo4j-manual 744
 corpus/opencypher-front-end 24
 parse/opencypher-front-end 59
 corpus/opencypher-transpiler 71
