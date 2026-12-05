@@ -27,6 +27,11 @@ tclsh cypherlite/test/all.tcl -update-baseline build/cypherlite/cypherlite
 and commit `baseline.txt` with the change. If a count goes down for a good
 reason (a test passed by accident before), say why in the pull request.
 
+Run `python cypherlite/tool/bench-query.py` to measure indexed list reads,
+short slices and the first graph write on an in-memory database. To compare
+two builds on the same machine, set `CYPHERLITE_LIB` to the absolute path of
+each shared library in turn. The script reports median query times after warm-up.
+
 ## Rules of the code
 
 - **`sqlite/` is upstream SQLite, byte for byte.** Never edit it. Cypherlite

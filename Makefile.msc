@@ -103,19 +103,19 @@ $(CYPHER_BLD)\shell.obj: $(CYPHER_BLD)\cypherlite.c
 $(CYPHER_OBJ): $(CYPHER_HDR) $(CYPHER_BLD)\cypherlite.c
 
 $(CYPHER_BLD)\cypherlite.exe: $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
-	link $(LDFLAGS) /OUT:$@ $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+	link $(LDFLAGS) /NOIMPLIB /OUT:$@ $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
 
 $(CYPHER_BLD)\libcypherlite.lib: $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
 	lib /NOLOGO /OUT:$@ $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
 
 $(CYPHER_BLD)\cypherlite.dll: $(CYPHER_BLD)\cypherlite_dll.obj $(CYPHER_OBJ)
-	link $(LDFLAGS) /DLL /OUT:$@ $(CYPHER_BLD)\cypherlite_dll.obj $(CYPHER_OBJ)
+	link $(LDFLAGS) /DLL /OUT:$@ /IMPLIB:$(CYPHER_BLD)\cypherlite.lib $(CYPHER_BLD)\cypherlite_dll.obj $(CYPHER_OBJ)
 
 $(CYPHER_BLD)\sqlite3.h: amalgamation $(CYPHER_BLD)
 	copy /Y $(SQLITE_BLD)\sqlite3.h $@ >NUL
 
 cypherlite: $(CYPHER_BLD)\cypherlite.exe $(CYPHER_BLD)\libcypherlite.lib $(CYPHER_BLD)\cypherlite.dll $(CYPHER_BLD)\sqlite3.h
-	@echo Built $(CYPHER_BLD)\cypherlite.exe, cypherlite.dll, libcypherlite.lib
+	@echo Built $(CYPHER_BLD)\cypherlite.exe, cypherlite.dll, cypherlite.lib, libcypherlite.lib
 
 # ---------------------------------------------------------------------------
 # Tests. Each test prints a PASS/FAIL line, and a Markdown report listing

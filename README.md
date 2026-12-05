@@ -7,7 +7,7 @@
 > [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
 > run in Cypherlite and give the reference's results. On the
 > [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
-> 3,570 of 3,897 scenarios pass (91.6%). See [Tests](#tests) for every suite.
+> 3,597 of 3,897 scenarios pass (92.3%). See [Tests](#tests) for every suite.
 
 Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using [Cypher graph language](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) in addition to SQL langauge to extract records and update them
 The same database file holds your SQL tables and your graph, so SQL and
@@ -83,6 +83,7 @@ The Cypherlite build produces:
 | `cypherlite.c` + `sqlite3.h` | SQLite's amalgamation with the Cypher hook. Compile it like `sqlite3.c`, together with `cypherlite/src/cypher_*.c`. |
 | `libcypherlite.a` / `libcypherlite.lib` | Static library: SQLite plus Cypher. |
 | `libcypherlite.so` / `.dylib` / `cypherlite.dll` | Shared library with the full SQLite C API. |
+| `cypherlite.lib` | MSVC import library for applications that link to `cypherlite.dll`. |
 
 ### How the two builds relate
 
@@ -281,7 +282,7 @@ results the manual shows. Results as of this commit:
 | [pycypher](https://github.com/Mizzlr/pycypher) tests | 109 | 100% | 91.7% |
 | [Shopify cypher-parser](https://github.com/Shopify/cypher-parser) tests | 96 | 91.7% | 90.6% |
 | [Microsoft openCypherTranspiler](https://github.com/microsoft/openCypherTranspiler) tests | 79 | 98.7% | 89.9% |
-| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.0% | 83.4% |
+| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.1% | 83.4% |
 | [Neo4j Cypher-DSL](https://github.com/neo4j/cypher-dsl) parser tests | 297 | 91.6% | 80.5% |
 | [Kuzu](https://github.com/kuzudb/kuzu) tests | 6,182 | 85.4% | 57.2% |
 | [ANTLR grammars-v4](https://github.com/antlr/grammars-v4/tree/master/cypher) examples | 63 | 81.0% | 66.7% |
@@ -292,7 +293,7 @@ results the manual shows. Results as of this commit:
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.4% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.5% |
 
 Most failures are features of one product rather than of Cypher itself:
 Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
@@ -323,7 +324,7 @@ the Neo4j Cypher Manual's examples, run for their results.
 | `MERGE` | 184 | 96.7% | 92.9% | 35 | 88.6% |
 | `DELETE` and `REMOVE` | 223 | 95.5% | 91.9% | 16 | 68.8% |
 | `SET` and `FOREACH` | 317 | 91.2% | 84.9% | 58 | 72.4% |
-| `CREATE` | 1,870 | 97.8% | 94.5% | 45 | 82.2% |
+| `CREATE` | 1,870 | 97.9% | 94.5% | 45 | 82.2% |
 | Paths and variable-length patterns | 983 | 83.1% | 78.8% | 78 | 37.2% |
 | List and pattern comprehensions | 373 | 95.4% | 91.4% | 35 | 62.9% |
 | `UNWIND` | 130 | 90.0% | 67.7% | 51 | 52.9% |
@@ -335,10 +336,10 @@ the Neo4j Cypher Manual's examples, run for their results.
 | `ORDER BY`, `SKIP` and `LIMIT` | 1,088 | 99.0% | 96.8% | 50 | 48.0% |
 | Filtering (`WHERE`) | 1,710 | 94.2% | 89.1% | 109 | 88.1% |
 | Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 67.8% |
-| Expressions (`RETURN` only) | 1,871 | 84.6% | 34.4% | 177 | 50.8% |
+| Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 0% |
 | Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.4%** |
+| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.5%** |
 
 #### By query category and source
 
@@ -372,7 +373,7 @@ queries in that category.
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 0% (1) |
 | Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
-| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.4%** |
+| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.5%** |
 
 What the categories show:
 

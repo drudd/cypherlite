@@ -7,6 +7,7 @@
 */
 #include "cypherInt.h"
 #include "sqlite3.h"
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -145,54 +146,51 @@ static void appendStr(CypherParse *p, char ***paz, int *pn, const char *z, int l
 
 /* ---- expression parser (precedence climbing variant) ---- */
 
+/* Accumulate a negative value so that LLONG_MIN is representable too. */
+static CypherExpr *integerLiteral(CypherParse *p, Tok r, int bNegative){
+  const char *z = r.t.z;
+  long long v = 0, limit = bNegative ? LLONG_MIN : -LLONG_MAX;
+  int base = 10, i = 0;
+  CypherExpr *e;
+  if( r.t.n>=2 && z[0]=='0' ){
+    if( z[1]=='x' || z[1]=='X' ){ base = 16; i = 2; }
+    if( z[1]=='o' || z[1]=='O' ){ base = 8; i = 2; }
+  }
+  if( i<r.t.n ){
+    for(; i<r.t.n; i++){
+      int digit;
+      if( z[i]>='0' && z[i]<='9' ) digit = z[i]-'0';
+      else if( z[i]>='a' && z[i]<='f' ) digit = z[i]-'a'+10;
+      else if( z[i]>='A' && z[i]<='F' ) digit = z[i]-'A'+10;
+      else break;
+      if( digit>=base ) break;
+      if( v < (limit+digit)/base ){
+        cypherParseError(p, "integer literal is too large: %.*s", r.t.n, z);
+        return 0;
+      }
+      v = v*base - digit;
+    }
+    if( i==r.t.n ){
+      e = newExpr(p, CYPH_EXPR_INT);
+      if( e ) e->iVal = bNegative ? v : -v;
+      return e;
+    }
+  }
+  cypherParseError(p, "invalid number literal: %.*s", r.t.n, z);
+  return 0;
+}
+
 static CypherExpr *parseAtom(CypherParse *p){
   Tok r = peek(p);
-  if( r.e==CYPH_TK_INT ){
-    next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_INT);
-    if( e ){
-      char buf[32];
-      int n = r.t.n < (int)sizeof(buf)-1 ? r.t.n : (int)sizeof(buf)-1;
-      memcpy(buf, r.t.z, n); buf[n] = 0;
-      {
-        /* decimal, 0x hexadecimal or 0o octal; reject bad digits and
-        ** values that do not fit in 64 bits */
-        int base = 10, i = 0, bad = 0;
-        unsigned long long v = 0;
-        if( buf[0]=='0' && (buf[1]=='x' || buf[1]=='X') ){ base = 16; i = 2; }
-        else if( buf[0]=='0' && (buf[1]=='o' || buf[1]=='O') ){ base = 8; i = 2; }
-        if( buf[i]==0 ) bad = 1;
-        for(; buf[i] && !bad; i++){
-          int d;
-          char c = buf[i];
-          if( c>='0' && c<='9' ) d = c-'0';
-          else if( c>='a' && c<='f' ) d = c-'a'+10;
-          else if( c>='A' && c<='F' ) d = c-'A'+10;
-          else { bad = 1; break; }
-          if( d>=base ){ bad = 1; break; }
-          if( v > (0x7fffffffffffffffULL - (unsigned)d)/(unsigned)base ){
-            cypherParseError(p, "integer literal is too large: %.*s", r.t.n, r.t.z);
-            return 0;
-          }
-          v = v*base + d;
-        }
-        if( bad ){
-          cypherParseError(p, "invalid number literal: %.*s", r.t.n, r.t.z);
-          return 0;
-        }
-        e->iVal = (long long)v;
-      }
-    }
-    return e;
-  }
+  if( r.e==CYPH_TK_INT ) return integerLiteral(p, next(p), 0);
   if( r.e==CYPH_TK_FLOAT ){
     next(p);
     CypherExpr *e = newExpr(p, CYPH_EXPR_FLOAT);
     if( e ){
-      char buf[64];
-      int n = r.t.n < (int)sizeof(buf)-1 ? r.t.n : (int)sizeof(buf)-1;
-      memcpy(buf, r.t.z, n); buf[n] = 0;
-      e->rVal = strtod(buf, 0);
+      e->zStr = cypherStrDup(p, r.t.z, r.t.n);
+      if( e->zStr && !cypherFiniteFloatLiteral(e->zStr) ){
+        cypherParseError(p, "FloatingPointOverflow: %s", e->zStr);
+      }
     }
     return e;
   }
@@ -886,6 +884,16 @@ static CypherExpr *parseUnary(CypherParse *p){
   Tok r = peek(p);
   if( r.e == CYPH_TK_DASH ){
     next(p);
+    if( peek(p).e==CYPH_TK_INT ){
+      ParseMark m = markPos(p);
+      Tok number = next(p);
+      int op = peek(p).e;
+      /* Postfix operators bind before the unary minus. */
+      if( op!=CYPH_TK_LB && op!=CYPH_TK_DOT && op!=CYPH_TK_COLON ){
+        return integerLiteral(p, number, 1);
+      }
+      rewindPos(p, m);
+    }
     CypherExpr *e = newExpr(p, CYPH_EXPR_UNARYOP);
     if( e ){
       e->iOp = '-';

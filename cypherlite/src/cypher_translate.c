@@ -326,22 +326,6 @@ static int containsAgg(CypherExpr *e){
   return 0;
 }
 
-/* True if e is certainly a number, so '+' can be SQL addition. */
-static int isStaticNum(CypherExpr *e){
-  if( e==0 ) return 0;
-  switch( e->eOp ){
-    case CYPH_EXPR_INT: case CYPH_EXPR_FLOAT: return 1;
-    case CYPH_EXPR_UNARYOP: return isStaticNum(e->pLeft);
-    case CYPH_EXPR_POW: return 1;
-    case CYPH_EXPR_BINOP:
-      if( e->iOp=='+' || e->iOp=='-' || e->iOp=='*' || e->iOp=='/' || e->iOp=='%' ){
-        return isStaticNum(e->pLeft) && isStaticNum(e->pRight);
-      }
-      return 0;
-  }
-  return 0;
-}
-
 /* The variable named by e, if e is a bare variable bound in scope. */
 static Var *exprVar(Translator *t, CypherExpr *e){
   if( e==0 || e->eOp!=CYPH_EXPR_VAR ) return 0;
@@ -591,9 +575,11 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     }
     if( azType[k] ){
       const char *zSub = zDot ? zDot+1 : 0;
-      if( zSub==0 ){
+      if( zSub==0 || sqlite3_stricmp(zSub,"statement")==0 || sqlite3_stricmp(zSub,"transaction")==0
+       || sqlite3_stricmp(zSub,"realtime")==0 ){
+        int realtime = zSub && sqlite3_stricmp(zSub,"realtime")==0 && nArg(e)==0;
         if( nArg(e)>1 ){ cypherParseError(t->p, "%s() takes at most one argument", zFn); return; }
-        cypherStrAppendf(o, "cypher_temporal('%s'", azType[k]);
+        cypherStrAppendf(o, "%s('%s'", realtime ? "cypher_temporal_realtime" : "cypher_temporal", azType[k]);
         if( nArg(e)==1 ){ cypherStrAppend(o, ",", 1); emitExpr(t, o, a0); }
         cypherStrAppend(o, ")", 1);
         return;
@@ -601,13 +587,6 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
       if( sqlite3_stricmp(zSub,"truncate")==0 && (nArg(e)==2 || nArg(e)==3) ){
         cypherStrAppendf(o, "cypher_truncate('%s',", azType[k]);
         emitArgs(t, o, e, 0);
-        cypherStrAppend(o, ")", 1);
-        return;
-      }
-      if( sqlite3_stricmp(zSub,"statement")==0 || sqlite3_stricmp(zSub,"transaction")==0
-       || sqlite3_stricmp(zSub,"realtime")==0 ){
-        cypherStrAppendf(o, "cypher_temporal('%s'", azType[k]);
-        if( nArg(e)==1 ){ cypherStrAppend(o, ",", 1); emitExpr(t, o, a0); }
         cypherStrAppend(o, ")", 1);
         return;
       }
@@ -670,10 +649,7 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     return;
   }
   if( sqlite3_stricmp(zFn,"tail")==0 && nArg(e)==1 ){
-    char *x = exprSql(t, a0);
-    cypherStrAppendf(o,
-      "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT json_group_array(cypher_elem(type,value)) FROM"
-      " json_each(cypher_list(%s)) WHERE key>0) END)", x, x);
+    cypherStrAppendf(o, "cypher_slice(json(cypher_list(%s)),1)", exprSql(t, a0));
     return;
   }
 
@@ -1181,15 +1157,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
   switch( e->eOp ){
     case CYPH_EXPR_NULL:  cypherStrAppend(o, "NULL", 4); break;
     case CYPH_EXPR_INT:   cypherStrAppendf(o, "%lld", e->iVal); break;
-    case CYPH_EXPR_FLOAT: {
-      char *z = sqlite3_mprintf("%!.17g", e->rVal);
-      cypherStrAppend(o, z, -1);
-      if( z && strchr(z,'.')==0 && strchr(z,'e')==0 && strchr(z,'n')==0 ){
-        cypherStrAppend(o, ".0", 2);
-      }
-      sqlite3_free(z);
-      break;
-    }
+    case CYPH_EXPR_FLOAT: cypherStrAppend(o, e->zStr, -1); break;
     case CYPH_EXPR_STRING:
       cypherStrAppendQuoted(o, e->zStr, -1);
       break;
@@ -1253,11 +1221,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       emitBinary(t, o, "pow(%s,%s)", e->pLeft, e->pRight);
       break;
     case CYPH_EXPR_UNARYOP:
-      if( isStaticNum(e->pLeft) ){
-        cypherStrAppendf(o, "(-%s)", exprSql(t, e->pLeft));
-      }else{
-        cypherStrAppendf(o, "cypher_neg(%s)", exprSql(t, e->pLeft));
-      }
+      cypherStrAppendf(o, "cypher_neg(%s)", exprSql(t, e->pLeft));
       break;
     case CYPH_EXPR_CASE: {
       char *zTest = e->pLeft ? exprSql(t, e->pLeft) : 0;
@@ -1289,25 +1253,12 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       break;
     }
     case CYPH_EXPR_SLICE: {
-      char *x = exprSql(t, e->pLeft);
       CypherExpr *pFrom = e->pList->apExpr[0];
       CypherExpr *pTo = e->pList->apExpr[1];
-      char *zL = tPrintf(t, "cypher_list(%s)", x);
-      char *zLen = tPrintf(t, "json_array_length(%s)", zL);
-      cypherStrAppendf(o,
-        "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT json_group_array(cypher_elem(type,value))"
-        " FROM json_each(%s) WHERE 1", x, zL);
-      if( pFrom ){
-        char *f = exprSql(t, pFrom);
-        cypherStrAppendf(o, " AND key >= (CASE WHEN (%s)<0 THEN %s+(%s) ELSE (%s) END)",
-                         f, zLen, f, f);
-      }
-      if( pTo ){
-        char *z = exprSql(t, pTo);
-        cypherStrAppendf(o, " AND key < (CASE WHEN (%s)<0 THEN %s+(%s) ELSE (%s) END)",
-                         z, zLen, z, z);
-      }
-      cypherStrAppend(o, ") END)", -1);
+      cypherStrAppendf(o, "cypher_slice(json(cypher_list(%s)),%s", exprSql(t, e->pLeft),
+                       pFrom ? exprSql(t, pFrom) : "0");
+      if( pTo ) cypherStrAppendf(o, ",%s", exprSql(t, pTo));
+      cypherStrAppend(o, ")", 1);
       break;
     }
     case CYPH_EXPR_REDUCE: {
@@ -2198,8 +2149,8 @@ static char *limitExpr(Translator *t, CypherExpr *e, const char *zWhat){
       "It is not allowed to refer to variables in %s", zWhat);
     return 0;
   }
-  if( e->eOp==CYPH_EXPR_INT ) return tPrintf(t, "%lld", e->iVal);
-  if( e->eOp==CYPH_EXPR_FLOAT
+  if( e->eOp==CYPH_EXPR_INT && e->iVal>=0 ) return tPrintf(t, "%lld", e->iVal);
+  if( e->eOp==CYPH_EXPR_INT || e->eOp==CYPH_EXPR_FLOAT
    || (e->eOp==CYPH_EXPR_UNARYOP && e->pLeft
        && (e->pLeft->eOp==CYPH_EXPR_INT || e->pLeft->eOp==CYPH_EXPR_FLOAT)) ){
     cypherParseError(t->p,
@@ -3501,20 +3452,28 @@ struct SavedRows {
   char *zCols;
 };
 
-static void saveRows(Translator *t, SavedRows *pS){
+/* Scratch tables can have extra columns from earlier queries on this
+** connection. Only copy the slots used by the current query. */
+static char *copyToSaveTable(Translator *t, int depth){
   CypherStr cols;
+  char *zCols;
   int i;
+  cypherStrInit(&cols);
+  cypherStrAppend(&cols, "rid,g", -1);
+  for(i=0; i<t->nSlot; i++) cypherStrAppendf(&cols, ",c%d", i);
+  zCols = strTake(t, &cols);
+  cypherStrAppendf(&t->script,
+    "DELETE FROM temp.cypher_save%d; INSERT INTO temp.cypher_save%d(%s) SELECT %s FROM temp.cypher_rows; ",
+    depth, depth, zCols, zCols);
+  return zCols;
+}
+
+static void saveRows(Translator *t, SavedRows *pS){
   ensureStored(t);
   memset(pS, 0, sizeof(*pS));
   pS->iDepth = ++t->nSave;
   if( t->nSave > t->nSaveMax ) t->nSaveMax = t->nSave;
-  cypherStrInit(&cols);
-  cypherStrAppend(&cols, "rid,g", -1);
-  for(i=0; i<t->nSlot; i++) cypherStrAppendf(&cols, ",c%d", i);
-  pS->zCols = strTake(t, &cols);
-  cypherStrAppendf(&t->script,
-    "DELETE FROM temp.cypher_save%d; INSERT INTO temp.cypher_save%d(%s) SELECT %s FROM temp.cypher_rows; ",
-    pS->iDepth, pS->iDepth, pS->zCols, pS->zCols);
+  pS->zCols = copyToSaveTable(t, pS->iDepth);
   pS->apVar = (Var**)cypherAlloc(t->p, sizeof(Var*)*(t->nVar+1));
   if( pS->apVar ) memcpy(pS->apVar, t->apVar, sizeof(Var*)*t->nVar);
   pS->nVar = t->nVar;
@@ -3643,9 +3602,7 @@ static void compileCall(Translator *t, CypherClause *c, int bStandalone){
       if( t->bWrite ){
         iSave = ++t->nSave;
         if( t->nSave > t->nSaveMax ) t->nSaveMax = t->nSave;
-        cypherStrAppendf(&t->script,
-          "DELETE FROM temp.cypher_save%d; INSERT INTO temp.cypher_save%d SELECT * FROM temp.cypher_rows; ",
-          iSave, iSave);
+        copyToSaveTable(t, iSave);
       }else{
         zOuter = t->zLastStage;
       }

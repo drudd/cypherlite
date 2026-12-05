@@ -102,6 +102,9 @@ static int lexNumber(CypherParse *p, CypherToken *pOut){
     isFloat = 1;
     advance(p, 1);
     if( p->zCursor[0]=='+' || p->zCursor[0]=='-' ) advance(p, 1);
+    if( !isdigit((unsigned char)p->zCursor[0]) ){
+      cypherParseError(p, "invalid number literal at line %d col %d", iLine, iCol);
+    }
     while( isdigit((unsigned char)p->zCursor[0]) ) advance(p, 1);
   }
   pOut->z = zStart;

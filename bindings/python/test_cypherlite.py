@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cypherlite  # noqa: E402
@@ -50,6 +51,15 @@ class CypherliteTest(unittest.TestCase):
         with self.assertRaises(cypherlite.Error) as cm:
             self.db.execute("RETURN nosuch")
         self.assertIn("SyntaxError", str(cm.exception))
+
+    def test_independent_connections_in_threads(self):
+        def write_and_read(i):
+            with cypherlite.connect(":memory:") as db:
+                db.execute("CREATE (:Item {value: $v})", {"v": i})
+                return db.execute("MATCH (n:Item) RETURN n.value")[0][0]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            self.assertEqual(list(pool.map(write_and_read, range(36))), list(range(36)))
 
 
 if __name__ == "__main__":

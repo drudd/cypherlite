@@ -462,61 +462,33 @@ int cypherIsCypherKeyword(const char *z, int n){
 /* Per-connection state.                                              */
 /* ----------------------------------------------------------------- */
 
-/* Stored under this sentinel pointer using sqlite3_set_auxdata via a
-** dummy bound function. We instead keep a global, per-process cache
-** keyed on sqlite3* pointer to avoid touching sqlite3 internals.
-**
-** Connections are looked up via a small linked list. This is fine for
-** the typical case of a handful of open connections; if it ever becomes
-** hot it can become a hash table.
-*/
-typedef struct CypherConnNode CypherConnNode;
-struct CypherConnNode {
-  sqlite3 *db;
-  CypherConn state;
-  CypherConnNode *pNext;
-};
+static const char zConnKey[] = "org.cypherlite.connection";
 
-static CypherConnNode *g_pConns = 0;
-
-static void cypherCloseHookXDestroy(void *p){
-  CypherConnNode *pNode = (CypherConnNode*)p;
-  CypherConnNode **pp = &g_pConns;
-  while( *pp && *pp != pNode ) pp = &(*pp)->pNext;
-  if( *pp ){
-    *pp = pNode->pNext;
-    sqlite3_free(pNode->state.zPropCols);
-    sqlite3_free(pNode);
-  }
+static void freeConn(void *p){
+  CypherConn *pConn = (CypherConn*)p;
+  sqlite3_free(pConn->zPropCols);
+  sqlite3_free(pConn);
 }
 
 CypherConn *cypherConnGet(sqlite3 *db){
-  CypherConnNode *p = g_pConns;
-  while( p && p->db != db ) p = p->pNext;
-  if( p ) return &p->state;
-  p = (CypherConnNode*)sqlite3_malloc(sizeof(*p));
-  if( p==0 ) return 0;
+  return (CypherConn*)sqlite3_get_clientdata(db, zConnKey);
+}
+
+static int initConn(sqlite3 *db){
+  static const char hex[] = "0123456789abcdef";
+  unsigned char aRand[16];
+  int i;
+  CypherConn *p;
+  if( cypherConnGet(db) ) return SQLITE_OK;
+  p = (CypherConn*)sqlite3_malloc(sizeof(*p));
+  if( p==0 ) return SQLITE_NOMEM;
   memset(p, 0, sizeof(*p));
-  p->db = db;
-  {
-    static const char hex[] = "0123456789abcdef";
-    unsigned char aRand[16];
-    int i;
-    sqlite3_randomness(sizeof(aRand), aRand);
-    for(i=0; i<16; i++){
-      p->state.zExecToken[i*2]   = hex[aRand[i]>>4];
-      p->state.zExecToken[i*2+1] = hex[aRand[i]&0xf];
-    }
-    p->state.zExecToken[32] = 0;
+  sqlite3_randomness(sizeof(aRand), aRand);
+  for(i=0; i<(int)sizeof(aRand); i++){
+    p->zExecToken[i*2]   = hex[aRand[i]>>4];
+    p->zExecToken[i*2+1] = hex[aRand[i]&0xf];
   }
-  p->pNext = g_pConns;
-  g_pConns = p;
-  /* Register a no-op collation purely as a hook for connection close.
-  ** SQLite calls the destructor when the connection closes via
-  ** sqlite3_close, giving us a chance to free our per-conn state. */
-  sqlite3_create_collation_v2(db, "cypher_lifecycle", SQLITE_UTF8,
-                              p, 0, cypherCloseHookXDestroy);
-  return &p->state;
+  return sqlite3_set_clientdata(db, zConnKey, p, freeConn);
 }
 
 int sqlite3CypherExplainPrefix(const char *zSql){
@@ -700,7 +672,5 @@ int sqlite3CypherParseOnly(sqlite3 *db, const char *zCypher, char **pzErrOut){
 int sqlite3CypherInit(sqlite3 *db){
   int rc = cypherFuncsRegister(db);
   if( rc!=SQLITE_OK ) return rc;
-  /* Pre-create the connection state so the lifecycle hook fires. */
-  (void)cypherConnGet(db);
-  return SQLITE_OK;
+  return initConn(db);
 }

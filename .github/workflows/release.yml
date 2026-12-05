@@ -71,6 +71,14 @@ jobs:
           strip "$d/cypherlite" "$d/libcypherlite.so"
           tar czf "$d.tar.gz" "$d"
 
+      - name: Link and run a C application against the archive
+        run: |
+          d=cypherlite-$V-linux-x86_64
+          mkdir smoke
+          tar xzf "$d.tar.gz" -C smoke
+          cc -I"smoke/$d" cypherlite/test/embed_smoke.c -L"smoke/$d" -lcypherlite -o smoke/embed
+          LD_LIBRARY_PATH="$PWD/smoke/$d" ./smoke/embed
+
       - uses: actions/upload-artifact@v4
         with:
           name: cypherlite-linux
@@ -109,10 +117,21 @@ jobs:
           $d = "cypherlite-$env:V-windows-x64"
           New-Item -ItemType Directory $d | Out-Null
           Copy-Item build\cypherlite\cypherlite.exe, build\cypherlite\cypherlite.dll, `
-                    build\cypherlite\libcypherlite.lib, build\cypherlite\sqlite3.h, `
+                    build\cypherlite\libcypherlite.lib, build\cypherlite\cypherlite.lib, `
+                    build\cypherlite\sqlite3.h, `
                     bindings\python\cypherlite.py, bindings\node\cypherlite.js, `
                     LICENSE, README.md, CHANGELOG.md $d
           Compress-Archive -Path $d -DestinationPath "$d.zip"
+
+      - name: Link and run a C application against the archive
+        shell: pwsh
+        run: |
+          $d = "cypherlite-$env:V-windows-x64"
+          Expand-Archive "$d.zip" -DestinationPath smoke
+          $pkg = "smoke\$d"
+          cl /nologo "/I$pkg" cypherlite\test\embed_smoke.c "/Fe:$pkg\embed.exe" "$pkg\cypherlite.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$pkg\embed.exe"
 
       - uses: actions/upload-artifact@v4
         with:

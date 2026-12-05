@@ -350,4 +350,29 @@ do_execsql_test query-16.0 {
   MATCH (p:Person {name: 'Ann'}) RETURN p.age; MATCH (p:Person {name: 'Bob'}) RETURN p.age;
 } {30 25}
 
+do_execsql_test query-17.0 {
+  WITH [1, 2, 3] AS a
+  RETURN a[..null], a[null..2], a[..], a[-100..-1], a[2..1];
+} {{} {} {[1,2,3]} {[1,2]} {[]}}
+
+do_execsql_test query-17.1 {
+  WITH [0, true, {k: [1, 2]}, null] AS a
+  RETURN a[1..3], tail(a), tail(null);
+} {{[true,{"k":[1,2]}]} {[true,{"k":[1,2]},null]} {}}
+
+do_execsql_test query-17.2 {
+  WITH [10, 20, 30] AS a
+  RETURN a[0], a[-1], a[4294967296], a[-4294967298],
+         a[-9223372036854775808..9223372036854775807];
+} {10 30 {} {} {[10,20,30]}}
+
+do_catchsql_test query-17.3 {
+  WITH 1.5 AS bound RETURN [1, 2][..bound];
+} {1 {TypeError: list slice bounds must be integers}}
+
+do_catchsql_test query-17.4 {
+  .parameter set $n 1.0
+  RETURN 1 LIMIT $n;
+} {1 {SyntaxError: Invalid input for LIMIT: expected a non-negative integer}}
+
 finish_test

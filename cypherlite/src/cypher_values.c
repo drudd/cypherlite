@@ -34,6 +34,7 @@
 */
 #include "cypherInt.h"
 #include "sqlite3.h"
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
@@ -259,20 +260,9 @@ static void cvFromJson(CVal *p, const char *z, int n){
     case '"': p->k = K_STRING; p->bJsonStr = 1; return;
     case '[': p->k = K_LIST; return;
     case '{': p->k = jsonObjectKind(z, n); return;
-    default: {
-      char buf[64];
-      int m = n<63 ? n : 63;
-      memcpy(buf, z, m); buf[m] = 0;
+    default:
       p->k = K_NUM;
-      if( strpbrk(buf, ".eE")==0 ){
-        char *zEnd;
-        p->i = strtoll(buf, &zEnd, 10);
-        p->bInt = 1;
-        p->r = (double)p->i;
-      }else{
-        p->r = strtod(buf, 0);
-      }
-    }
+      p->bInt = cypherJsonNumber(z, n, &p->i, &p->r);
   }
 }
 
@@ -344,6 +334,8 @@ static int cvStrCmp(CVal *a, CVal *b){
 
 static int cvNumCmp(CVal *a, CVal *b){
   if( a->bInt && b->bInt ) return a->i<b->i ? -1 : a->i>b->i ? 1 : 0;
+  if( a->bInt ) return cypherIntFloatCompare(a->i, b->r);
+  if( b->bInt ) return -cypherIntFloatCompare(b->i, a->r);
   return a->r<b->r ? -1 : a->r>b->r ? 1 : 0;
 }
 
@@ -608,12 +600,16 @@ static void fnIndex(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( v.k==K_STRING && v.n>0 && (v.z[0]=='[' || v.z[0]=='{') ) cvFromJson(&v, v.z, v.n);
   if( v.k==K_LIST ){
     NthArg a;
-    int n;
+    sqlite3_int64 i;
     if( ix.k!=K_NUM || !ix.bInt ){ typeError(ctx, "a list index must be an integer"); return; }
-    n = jArrayEach(v.z, v.z+v.n, 0, 0);
+    i = ix.i;
+    /* A JSON array cannot have more elements than bytes. Check before
+    ** narrowing the index, and scan only as far as the requested element. */
+    if( i < -(sqlite3_int64)v.n || i>=v.n ) return;
+    if( i<0 ) i += jArrayEach(v.z, v.z+v.n, 0, 0);
+    if( i<0 ) return;
     memset(&a, 0, sizeof(a));
-    a.iWant = (int)(ix.i<0 ? n + ix.i : ix.i);
-    if( a.iWant<0 || a.iWant>=n ) return;
+    a.iWant = (int)i;
     jArrayEach(v.z, v.z+v.n, nthElem, &a);
     if( a.z ) resultFromJson(ctx, a.z, a.n);
     return;
@@ -629,6 +625,64 @@ static void fnIndex(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     return;
   }
   typeError(ctx, "only lists and maps can be indexed");
+}
+
+/* Copy the contiguous span of JSON elements selected by [first..end). */
+typedef struct SliceArg SliceArg;
+struct SliceArg {
+  sqlite3_int64 first, end;
+  int i;
+  const char *zFirst, *zEnd;
+};
+static int sliceElem(void *pArg, const char *z, int n){
+  SliceArg *p = (SliceArg*)pArg;
+  if( p->i>=p->first ){
+    if( p->zFirst==0 ) p->zFirst = z;
+    p->zEnd = z+n;
+  }
+  return ++p->i>=p->end;
+}
+
+/* The translator passes a validated JSON array. A missing upper bound
+** omits the third argument, while an explicitly null bound yields null. */
+static void fnSlice(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  SliceArg a = {0};
+  const char *z;
+  int i, n;
+  char *zResult;
+  for(i=0; i<argc; i++){
+    if( sqlite3_value_type(argv[i])==SQLITE_NULL ) return;
+  }
+  z = (const char*)sqlite3_value_text(argv[0]);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  if( sqlite3_value_subtype(argv[0])!=JSON_SUBTYPE || z[0]!='[' ){
+    typeError(ctx, "list slicing expects a JSON array");
+    return;
+  }
+  for(i=1; i<argc; i++){
+    if( sqlite3_value_type(argv[i])!=SQLITE_INTEGER ){
+      typeError(ctx, "list slice bounds must be integers");
+      return;
+    }
+  }
+  n = sqlite3_value_bytes(argv[0]);
+  a.first = sqlite3_value_int64(argv[1]);
+  a.end = argc==3 ? sqlite3_value_int64(argv[2]) : n;
+  if( a.first<0 || a.end<0 ){
+    int len = jArrayEach(z, z+n, 0, 0);
+    if( len<0 ) return;
+    if( a.first<0 ) a.first += len;
+    if( a.end<0 ) a.end += len;
+  }
+  if( a.end>0 && a.first<a.end && a.first<n ) jArrayEach(z, z+n, sliceElem, &a);
+  if( a.zFirst ){
+    zResult = sqlite3_mprintf("[%.*s]", (int)(a.zEnd-a.zFirst), a.zFirst);
+    if( zResult==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_result_text(ctx, zResult, (int)(a.zEnd-a.zFirst)+2, sqlite3_free);
+  }else{
+    sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+  }
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
 }
 
 /* SQL truth value (1, 0, NULL) -> Cypher boolean. */
@@ -1069,8 +1123,10 @@ static void fnMul(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( !numArgs(ctx, argv, 2, "*") ) return;
   if( bothInt(argv) ){
     sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
-    double r = (double)a * (double)b;
-    if( r>9.2e18 || r<-9.2e18 ){ overflow(ctx); return; }
+    if( (a>0 && (b>LLONG_MAX/a || b<LLONG_MIN/a))
+     || (a<0 && ((b>0 && a<LLONG_MIN/b) || (b<0 && a<LLONG_MAX/b))) ){
+      overflow(ctx); return;
+    }
     sqlite3_result_int64(ctx, a*b);
   }else{
     sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) * sqlite3_value_double(argv[1]));
@@ -1339,6 +1395,8 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_elem",     2, DET|SUB, fnElem },
     { "cypher_getv",     2, DET|SUB, fnGetv },
     { "cypher_index",    2, DET|SUB, fnIndex },
+    { "cypher_slice",    2, DET|SUB, fnSlice },
+    { "cypher_slice",    3, DET|SUB, fnSlice },
     { "cypher_bool",     1, DET|SQLITE_RESULT_SUBTYPE, fnBool },
     { "cypher_truthy",   1, DET, fnTruthy },
     { "cypher_eq",       2, DET|SQLITE_SUBTYPE, fnEq },

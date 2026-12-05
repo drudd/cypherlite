@@ -122,9 +122,8 @@ void cypherStrFree(CypherStr*);
 struct CypherExpr {
   int eOp;
   int iOp;            /* sub-operator for BINOP/UNARYOP: '=','<','>','+'... */
-  char *zStr;         /* string literal, identifier, function name, prop key, param name */
+  char *zStr;         /* string or float literal, identifier, function, key or parameter */
   long long iVal;     /* integer literal */
-  double rVal;        /* float literal */
   CypherExpr *pLeft;
   CypherExpr *pRight;
   CypherExprList *pList;  /* function args, list elements, map values */
@@ -382,6 +381,9 @@ int cypherIsCypherKeyword(const char *z, int n);
 ** success; on error sets p->zErrMsg and returns a non-zero code.
 */
 int cypherParse(CypherParse *p);
+int cypherFiniteFloatLiteral(const char *z);
+int cypherJsonNumber(const char *z, int n, sqlite3_int64 *pInt, double *pReal);
+int cypherIntFloatCompare(sqlite3_int64 i, double r);
 int sqlite3CypherParseOnly(sqlite3*, const char *zCypher, char **pzErrOut);
 
 /*
@@ -409,7 +411,6 @@ int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave);
 typedef struct CypherConn CypherConn;
 struct CypherConn {
   int bSchemaReady;
-  int bScratchReady;  /* temp.cypher_rows and temp.cypher_out exist */
   int bLabelTable;    /* cypher_node_labels exists (see cypher_storage.c) */
   int iSchemaCookie;  /* schema version that azPropCol was read at */
   char *zPropCols;    /* ",n:key,r:key," for each prop_<key> generated column */
@@ -429,6 +430,7 @@ CypherConn *cypherConnGet(sqlite3 *db);
 
 /* Temporal values (cypher_temporal.c). */
 int cypherTemporalRegister(sqlite3 *db);
+sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);
 int cypherTemporalRank(sqlite3_value *v);
 int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq);

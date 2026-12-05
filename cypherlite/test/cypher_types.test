@@ -201,4 +201,74 @@ do_test types-7.2 {
        [execsql {MATCH (n:X) RETURN count(*);}]
 } {1 0}
 
+do_execsql_test types-8.0 {
+  RETURN -9223372036854775808 AS dec, -0x8000000000000000 AS hex,
+         -0o1000000000000000000000 AS oct, 0x0000000000000000000000000000000002 AS two;
+} {-9223372036854775808 -9223372036854775808 -9223372036854775808 2}
+
+do_test types-8.1 {
+  set zeros [string repeat 0 80]
+  execsql "RETURN 1${zeros}.0 = 1e80 AS large, .${zeros}1 = 1e-81 AS small;"
+} {true true}
+
+do_execsql_test types-8.2 {
+  SELECT cypher_check('RETURN 1e999', 'parse') LIKE 'SyntaxError: FloatingPointOverflow:%',
+         cypher_check('RETURN 1e+', 'parse') LIKE 'SyntaxError: invalid number literal%',
+         cypher_check('RETURN 9223372036854775808', 'parse') IS NOT NULL,
+         cypher_check('RETURN -9223372036854775809', 'parse') IS NOT NULL,
+         cypher_check('RETURN 0x000000000000000000000000000000000G', 'parse') IS NOT NULL;
+} {1 1 1 1 1}
+
+do_execsql_test types-8.3 {
+  RETURN 9223372036854775807 * 1, -1 * (-9223372036854775807),
+         -4611686018427387904 * 2, 2 * -4611686018427387904;
+} {9223372036854775807 9223372036854775807 -9223372036854775808 -9223372036854775808}
+
+do_catchsql_test types-8.4 {
+  RETURN -(-9223372036854775808);
+} {1 {ArithmeticError: integer overflow}}
+
+do_catchsql_test types-8.5 {
+  RETURN -9223372036854775808 * -1;
+} {1 {ArithmeticError: integer overflow}}
+
+do_execsql_test types-8.6 {
+  RETURN range(9223372036854775806,9223372036854775807),
+         range(-9223372036854775807,-9223372036854775808,-1),
+         range(0,-9223372036854775808,-9223372036854775808);
+} {{[9223372036854775806,9223372036854775807]} {[-9223372036854775807,-9223372036854775808]} {[0,-9223372036854775808]}}
+
+do_catchsql_test types-8.7 {
+  RETURN range(-9223372036854775808,9223372036854775807);
+} {1 {ArgumentError: range() is too large}}
+
+do_execsql_test types-8.8 {
+  RETURN toInteger(true), toInteger(false), toInteger('true'),
+         toInteger('9223372036854775808'), toInteger(1e40), toFloat('100000000000000000000') = 1e20,
+         toIntegerOrNull([1]), toFloatOrNull(true), toIntegerList([true, {}, '3']);
+} {1 0 {} {} {} true {} {} {[1,null,3]}}
+
+do_catchsql_test types-8.9 {
+  UNWIND [{x: 1}] AS item RETURN toInteger(item);
+} {1 {TypeError: toInteger() expects a number, string or boolean}}
+
+do_catchsql_test types-8.10 {
+  RETURN toFloat(true);
+} {1 {TypeError: toFloat() expects a number or string}}
+
+do_test types-8.11 {
+  set zeros [string repeat 0 80]
+  execsql "SELECT cypher_get('{\"v\":1${zeros}.0}', 'v') = 1e80,
+                  cypher_index(json('\[0.${zeros}1,2\]'), 0) = 1e-81,
+                  typeof(cypher_value('9223372036854775808')),
+                  cypher_value('-9223372036854775808');"
+} {1 1 real -9223372036854775808}
+
+do_execsql_test types-8.12 {
+  SELECT cypher_eq(json('[9007199254740993]'), json('[9007199254740992.0]')),
+         cypher_cmp(9223372036854775807, 9223372036854775808.0),
+         cypher_cmp(9223372036854775808.0, 9223372036854775807),
+         cypher_eq(-9223372036854775808, -9223372036854775808.0);
+} {0 -1 1 1}
+
 finish_test

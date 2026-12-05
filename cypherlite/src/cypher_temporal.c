@@ -643,20 +643,6 @@ static void convertTo(TV *t, int eWant){
   t->eType = eWant;
 }
 
-static void nowTv(TV *t, int eType){
-  sqlite3_int64 ms = 0;
-  sqlite3_vfs *pVfs = sqlite3_vfs_find(0);
-  memset(t, 0, sizeof(*t));
-  if( pVfs && pVfs->iVersion>=2 && pVfs->xCurrentTimeInt64 ){
-    pVfs->xCurrentTimeInt64(pVfs, &ms);    /* Julian day * 86400000 */
-    ms -= 210866760000000LL;               /* to Unix epoch */
-  }
-  t->days = floorDiv(ms, 86400000LL);
-  t->nanos = floorMod(ms, 86400000LL) * 1000000LL;
-  t->eType = T_DT;
-  convertTo(t, eType);
-}
-
 /* Build from a map; returns an error message or 0. */
 static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLocal){
   double r;
@@ -815,8 +801,16 @@ static void fnTemporal(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *zErr = 0;
   if( eType==0 ){ sqlite3_result_error(ctx, "unknown temporal type", -1); return; }
   if( argc<2 ){
+    sqlite3_int64 ms;
     if( eType==T_DUR ){ sqlite3_result_error(ctx, "SyntaxError: duration() needs an argument", -1); return; }
-    nowTv(&t, eType);
+    ms = cypherClockMillis(ctx, sqlite3_user_data(ctx)!=0);
+    if( ms==0 ){ sqlite3_result_error(ctx, "cannot read the current time", -1); return; }
+    ms -= 210866760000000LL;  /* Julian milliseconds to Unix milliseconds */
+    memset(&t, 0, sizeof(t));
+    t.days = floorDiv(ms, 86400000LL);
+    t.nanos = floorMod(ms, 86400000LL) * 1000000LL;
+    t.eType = T_DT;
+    convertTo(&t, eType);
     resultTv(ctx, &t);
     return;
   }
@@ -1194,6 +1188,8 @@ int cypherTemporalRegister(sqlite3 *db){
   int rc;
   int f = SQLITE_UTF8|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE;
   rc = sqlite3_create_function(db, "cypher_temporal", 1, f, 0, fnTemporal, 0, 0);
+  if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_temporal_realtime", 1,
+                                                  f, (void*)1, fnTemporal, 0, 0);
   if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_temporal", 2,
                                                   f|SQLITE_DETERMINISTIC, 0, fnTemporal, 0, 0);
   if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_truncate", 3,

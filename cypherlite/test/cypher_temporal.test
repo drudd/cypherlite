@@ -114,4 +114,15 @@ do_execsql_test temporal-5.1 {
   MATCH (e:Event) RETURN duration.between(e.on, date('2020-03-31')) AS gap, e.on - duration('P1D') AS before;
 } {P1M2D 2020-02-28}
 
+# All calls made while computing one result see the same clock reading.
+do_execsql_test temporal-6.0 {
+  WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<19999)
+  SELECT count(DISTINCT cypher_temporal('localtime')) FROM seq;
+} {1}
+
+do_execsql_test temporal-6.1 {
+  RETURN duration.inSeconds(datetime(), datetime.statement()),
+         datetime.realtime() IS :: ZONED DATETIME;
+} {PT0S true}
+
 finish_test

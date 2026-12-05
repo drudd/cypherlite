@@ -16,6 +16,33 @@
 ** all Cypherlite integration happens on the generated amalgamation.
 */
 
+/* Use the same locale-independent conversion as an SQL floating literal. */
+int cypherFiniteFloatLiteral(const char *z){
+  double value;
+  return sqlite3AtoF(z, &value)>0 && !sqlite3IsOverflow(value);
+}
+
+/* A JSON number ends at a delimiter, whitespace, or the SQL text's NUL.
+** Keep integers exact and use SQLite's real conversion for all other values. */
+int cypherJsonNumber(const char *z, int n, sqlite3_int64 *pInt, double *pReal){
+  if( sqlite3Atoi64(z, pInt, n, SQLITE_UTF8)==0 ) return 1;
+  sqlite3AtoF(z, pReal);
+  return 0;
+}
+
+int cypherIntFloatCompare(sqlite3_int64 i, double r){
+  return sqlite3IntFloatCompare(i, r);
+}
+
+/* Read this connection's VFS clock. Ordinary constructors share SQLite's
+** timestamp within a step, while .realtime() requests a fresh reading. */
+sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime){
+  sqlite3_int64 ms = 0;
+  if( !realtime ) return sqlite3StmtCurrentTime(ctx);
+  if( sqlite3OsCurrentTimeInt64(sqlite3_context_db_handle(ctx)->pVfs, &ms)!=SQLITE_OK ) return 0;
+  return ms;
+}
+
 /*
 ** Replacement for SQLite's parser entry point. Plain SQL goes straight
 ** to the original parser. Cypher is translated first. As with SQL, one

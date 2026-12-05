@@ -11,6 +11,34 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- List slices propagate an explicit null bound and evaluate each bound once.
+  Slices copy the selected JSON elements directly. Positive indexes skip the
+  initial pass that counted every element in the list.
+- Numeric literals retain their full precision up to the limits of SQLite's integer
+  and real types. Multiplication and `range()` handle the signed 64-bit endpoints.
+  Numeric conversions handle booleans, unsupported types and overflow consistently.
+- Numeric JSON properties and list elements use SQLite's number conversion.
+  Run `REINDEX index_name` on existing property indexes that contain numbers
+  longer than 63 characters, integers outside the signed 64-bit range, or
+  high-precision decimals that round differently under SQLite.
+- A rolled-back first graph write can be retried on the same connection. Upgrading
+  a legacy graph rebuilds its label index before marking it ready, so label matches
+  include existing nodes.
+- Repeated temporal constructors in a result row share SQLite's timestamp.
+  The explicit `.realtime()` form reads the connection's clock on each call.
+- Queries with writes inside aggregating `CALL` subqueries work after a wider query
+  has used the same connection. Graph state belongs to its SQLite connection, so
+  opening and closing independent connections is safe across threads.
+
+### Changed
+
+- The first graph write creates its temporary tables with all required columns in
+  one step. Later writes reuse those tables.
+- The Windows release archive includes the DLL import library for C applications.
+  The release workflow links and runs a C application against both platform archives.
+
 ## [0.1.0] - 2026-12-05
 
 The first release: SQLite 3.54.0 with openCypher queries.

@@ -97,4 +97,73 @@ do_execsql_test writes-5.1 {
   SELECT count(*) FROM cypher_edges;
 } {2}
 
+# The first compilation may take place inside an application transaction.
+do_execsql_test writes-6.0 {
+  .open :memory:
+  SAVEPOINT app;
+  CREATE (:Transient);
+  ROLLBACK TO app;
+  RELEASE app;
+  MATCH (n) RETURN count(n);
+  CREATE (n:Kept) RETURN id(n);
+  MATCH (n:Kept) RETURN count(n);
+} {0 1 1}
+
+do_execsql_test writes-6.1 {
+  .open :memory:
+  CREATE TABLE log(result);
+  INSERT INTO log VALUES(cypher_check('RETURN 1'));
+  SELECT result IS NULL FROM log;
+  CREATE (n:First) RETURN id(n);
+} {1 1}
+
+# A failed legacy label backfill is retryable on the same connection.
+do_execsql_test writes-6.2 {
+  .open :memory:
+  CREATE TABLE cypher_nodes(id INTEGER PRIMARY KEY, labels TEXT, properties TEXT);
+  INSERT INTO cypher_nodes VALUES(1, 'bad JSON', '{}');
+  SELECT cypher_check('MATCH (n:Old) RETURN n') IS NOT NULL;
+  SELECT count(*) FROM sqlite_schema WHERE name IN ('cypher_edges','cypher_node_labels');
+  UPDATE cypher_nodes SET labels='["Old"]';
+  MATCH (n:Old) RETURN id(n);
+  SELECT value FROM cypher_meta WHERE key='schema_version';
+} {1 0 1 2}
+
+do_test writes-6.3 {
+  set nodes {}
+  for {set i 0} {$i<20} {incr i} { lappend nodes "(v$i)" }
+  execsql "CREATE [join $nodes ,];
+           CREATE (:Marker) CALL { MATCH (m:Absent) RETURN count(m) AS c } RETURN c;"
+} {0}
+
+do_execsql_test writes-6.4 {
+  .open :memory:
+  CREATE TABLE cypher_nodes(id INTEGER PRIMARY KEY, labels TEXT, properties TEXT);
+  CREATE TABLE cypher_edges(id INTEGER PRIMARY KEY, src, dst, type, properties);
+  INSERT INTO cypher_nodes VALUES(1, '["Legacy"]', '{}');
+  PRAGMA query_only=ON;
+  MATCH (n:Legacy) RETURN id(n);
+  PRAGMA query_only=OFF;
+  MATCH (n:Legacy) RETURN id(n);
+  SELECT count(*) FROM cypher_node_labels;
+} {1 1 1}
+
+# A pre-existing label table from an interrupted upgrade can contain stale
+# rows even when all the schema objects are present.
+do_test writes-6.5 {
+  execsql {
+    .open upgrade.db
+    CREATE (:Old);
+    UPDATE cypher_meta SET value='1' WHERE key='schema_version';
+    DELETE FROM cypher_node_labels;
+    INSERT INTO cypher_node_labels VALUES('Stale', 1);
+  }
+  execsql {
+    .open upgrade.db
+    MATCH (n:Old) RETURN count(n);
+    MATCH (n:Stale) RETURN count(n);
+    SELECT value FROM cypher_meta WHERE key='schema_version';
+  }
+} {1 0 2}
+
 finish_test
