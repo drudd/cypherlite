@@ -3,11 +3,9 @@
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
 
 > [!IMPORTANT]
-> **openCypher 9 coverage: 100%.** All 245 example queries in the
-> [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-> run in Cypherlite and give the reference's results. On the
-> [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
-> 3,656 of 3,897 scenarios pass (93.8%). See [Tests](#tests) for every suite.
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 93.8% of the official openCypher 9 compatibility scenarios.**
+>
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,656/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 Cypherlite adds the Cypher graph query language to SQLite. Store your graph
 and SQL tables in one database file, traverse relationships with Cypher, and
