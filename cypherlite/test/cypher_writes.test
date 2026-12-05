@@ -166,4 +166,46 @@ do_test writes-6.5 {
   }
 } {1 0 2}
 
+# SQL and Cypher use the same savepoint stack. Releasing an inner savepoint
+# leaves its edits subject to rollback by the outer one.
+# https://sqlite.org/lang_savepoint.html
+do_execsql_test writes-7.0 {
+  .open :memory:
+  CREATE TABLE audit(note TEXT);
+  BEGIN;
+  CREATE (:Kept);
+  SAVEPOINT edits;
+  INSERT INTO audit VALUES('discarded');
+  CREATE (:Draft)-[:TEMP]->(:Draft);
+  SAVEPOINT more;
+  MATCH (n:Kept) SET n:Changed;
+  RELEASE more;
+  ROLLBACK TO edits;
+  INSERT INTO audit VALUES('retried');
+  CREATE (:Published);
+  RELEASE edits;
+  COMMIT;
+  SELECT note FROM audit;
+  SELECT label,count(*) FROM cypher_node_labels GROUP BY label ORDER BY label;
+  MATCH ()-[r]->() RETURN count(r);
+} {retried Kept 1 Published 1 0}
+
+# Reusing a savepoint name rolls back to the most recent one. The outer
+# savepoint can still undo a released inner edit and a SQL property update.
+do_execsql_test writes-7.1 {
+  .open :memory:
+  CREATE (:Parcel {state:'packed'});
+  SAVEPOINT batch;
+  MATCH (n:Parcel) SET n.state='sent';
+  SAVEPOINT batch;
+  UPDATE cypher_nodes SET properties='{"state":"lost"}';
+  ROLLBACK TO batch;
+  MATCH (n:Parcel) RETURN n.state;
+  RELEASE batch;
+  UPDATE cypher_nodes SET properties='{"state":"delivered"}';
+  ROLLBACK TO batch;
+  RELEASE batch;
+  MATCH (n:Parcel) RETURN n.state;
+} {sent packed}
+
 finish_test

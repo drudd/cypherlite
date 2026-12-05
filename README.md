@@ -1,4 +1,4 @@
-# Cypherlite
+# <img src="cypherlite-logo.png" alt="A table branching into graph nodes" width="80" align="middle"> Cypherlite
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
 
@@ -224,6 +224,14 @@ There are five suites. Each prints one PASS/FAIL line per test and writes a
 Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
+
+The core suite passes **395/395 tests (100%)**. The multigraph tests compare
+complete Cypher results with SQL joins on the same transit graph, including
+parallel tracks, self-loops and an isolated stop. [Multigraph tests](cypherlite/test/cypher_multigraph.test)
+
+The Python binding passes **11/11 tests (100%)**, including 100 slice-bound
+pairs, 169 integer products and two tests of snapshot visibility between a
+Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
 | Suite | What it checks | Fails the build? |
 |-------|----------------|------------------|

@@ -13,6 +13,8 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- Undirected variable-length paths count a self-loop once at each hop. Parallel
+  relationships between two nodes still produce distinct paths.
 - List slices propagate an explicit null bound and evaluate each bound once.
   Slices copy the selected JSON elements directly. Positive indexes skip the
   initial pass that counted every element in the list.

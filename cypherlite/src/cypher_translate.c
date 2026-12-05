@@ -1644,7 +1644,10 @@ static char *seedCond(Translator *t, CypherNodePat *n, Var *vBound, const char *
 
 static const char *matchVarLength(Translator *t, CypherRelPat *rel,
                            const char *zPrev, const char *zNext,
-                           CypherNodePat *pPrevPat, Var *vPrevBound, int eShortest){ Var *pRelList = 0;
+                           CypherNodePat *pPrevPat, Var *vPrevBound, int eShortest){
+  /* The extra orientation of an undirected edge adds no new path for a loop. */
+  static const char *const azDirFilter[] = {"", " AND e.src<>e.dst"};
+  Var *pRelList = 0;
   const char *zW = newAlias(t, "w");
   CypherStr flt, sub;
   int i, d;
@@ -1673,8 +1676,8 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
     const char *zTo = bRev ? "src" : "dst";
     if( d ) cypherStrAppend(&sub, " UNION ALL ", -1);
     cypherStrAppendf(&sub,
-      "SELECT e.%s, e.%s, 1, ','||e.id||',', ','||e.%s||','||e.%s||',' FROM cypher_edges e WHERE %s%s",
-      zFrom, zTo, zFrom, zTo, strZ(&flt),
+      "SELECT e.%s, e.%s, 1, ','||e.id||',', ','||e.%s||','||e.%s||',' FROM cypher_edges e WHERE %s%s%s",
+      zFrom, zTo, zFrom, zTo, strZ(&flt), azDirFilter[d],
       seedCond(t, pPrevPat, vPrevBound, tPrintf(t, "e.%s", zFrom)));
   }
   for(d=0; d<nDir; d++){
@@ -1683,8 +1686,8 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
     const char *zTo = bRev ? "src" : "dst";
     cypherStrAppendf(&sub,
       " UNION ALL SELECT w.st, e.%s, w.depth+1, w.path||e.id||',', w.npath||e.%s||','"
-      " FROM %s_t w JOIN cypher_edges e ON e.%s = w.en WHERE %s AND instr(w.path, ','||e.id||',')=0",
-      zTo, zTo, zW, zFrom, strZ(&flt));
+      " FROM %s_t w JOIN cypher_edges e ON e.%s = w.en WHERE %s%s AND instr(w.path, ','||e.id||',')=0",
+      zTo, zTo, zW, zFrom, strZ(&flt), azDirFilter[d]);
     if( rel->iMax>=0 ) cypherStrAppendf(&sub, " AND w.depth < %d", rel->iMax);
   }
   cypherStrAppendf(&sub, ") SELECT st, en, depth, path, npath FROM %s_t WHERE depth >= %d",

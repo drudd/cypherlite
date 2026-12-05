@@ -67,7 +67,7 @@ jobs:
           cp build/cypherlite/cypherlite build/cypherlite/libcypherlite.so \
              build/cypherlite/libcypherlite.a build/cypherlite/sqlite3.h \
              bindings/python/cypherlite.py bindings/node/cypherlite.js \
-             LICENSE README.md CHANGELOG.md "$d/"
+             LICENSE README.md CHANGELOG.md cypherlite-logo.png "$d/"
           strip "$d/cypherlite" "$d/libcypherlite.so"
           tar czf "$d.tar.gz" "$d"
 
@@ -120,7 +120,7 @@ jobs:
                     build\cypherlite\libcypherlite.lib, build\cypherlite\cypherlite.lib, `
                     build\cypherlite\sqlite3.h, `
                     bindings\python\cypherlite.py, bindings\node\cypherlite.js, `
-                    LICENSE, README.md, CHANGELOG.md $d
+                    LICENSE, README.md, CHANGELOG.md, cypherlite-logo.png $d
           Compress-Archive -Path $d -DestinationPath "$d.zip"
 
       - name: Link and run a C application against the archive
