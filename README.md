@@ -14,6 +14,14 @@ The same database file holds your SQL tables and your graph, so SQL and
 Cypher work on one source of truth and share SQLite's transactions,
 durability and tooling.
 
+**[Read the full tutorial](docs/tutorial.md)**. It builds a book-club graph
+step by step: patterns, filtering, sorting, paths of any length and shortest
+paths, grouping, subqueries, dates and times, updates, transactions,
+parameters, joins with SQL tables, views, recursive queries, full-text
+search, indexes and constraints, and using Cypherlite from C, Python and
+Node.js. Every example in it (and in this README) is run by the test suite,
+so the outputs you see are real.
+
 To learn more about how Cypherlite works and why it is built this way, read
 the design notes in [`plans/`](plans/).
 
@@ -166,14 +174,6 @@ SELECT cypher_sql('MATCH (p:Person {name: $who}) RETURN p.age') AS sql;
 sql
 SELECT cypher_get(n1.properties,'age') AS "p.age" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Person')) AND (cypher_get(n1.properties,'name') = $who)
 ```
-
-**[Read the full tutorial](docs/tutorial.md)**. It builds a book-club graph
-step by step: patterns, filtering, sorting, paths of any length and shortest
-paths, grouping, subqueries, dates and times, updates, transactions,
-parameters, joins with SQL tables, views, recursive queries, full-text
-search, indexes and constraints, and using Cypherlite from C, Python and
-Node.js. Every example in it (and in this README) is run by the test suite,
-so the outputs you see are real.
 
 ### From Python, Node.js and the command line
 
