@@ -86,8 +86,12 @@ Then run:
 
 ```sh
 python3 cypherlite/tool/extract-corpus.py SRCDIR
-tclsh cypherlite/test/all.tcl -suite corpus build/cypherlite/cypherlite
+tclsh cypherlite/test/all.tcl -suite corpus -metrics cypherlite/test/corpus/METRICS.md build/cypherlite/cypherlite
 ```
+
+`-metrics` rewrites [`METRICS.md`](METRICS.md): the results by query
+category (cypherlite/test/category.tcl), for all sources together and for
+each source. Copy its tables into the README's "By query category" section.
 
 The counts are ratcheted like the TCK's: `cypherlite/test/baseline.txt`
 records them, and a run that passes fewer fails. Record new counts with

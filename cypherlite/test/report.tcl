@@ -13,9 +13,9 @@ namespace eval report {
   variable results {}
 }
 
-proc report::add {suite id chapter title status reason} {
+proc report::add {suite id chapter title status reason {category ""}} {
   variable results
-  lappend results [list $suite $id $chapter $title $status $reason]
+  lappend results [list $suite $id $chapter $title $status $reason $category]
   if {[string match parse/* $suite]} return   ;# a second view of corpus/*
   set label [expr {$title ne "" ? "$chapter: $title" : $chapter}]
   puts [format "%-4s  %-28s %s" $status $id $label]
@@ -43,6 +43,95 @@ proc report::MdEscape {s {max 300}} {
   return $s
 }
 
+proc report::Get {arr k} {
+  upvar 1 $arr a
+  return [expr {[info exists a($k)] ? $a($k) : 0}]
+}
+
+proc report::pct {p n} {
+  if {$n == 0} { return "–" }
+  return "[format %.1f [expr {100.0 * $p / $n}]]%"
+}
+
+# Markdown tables of the corpus suites by query category (category.tcl):
+# one with every source together, one with a column per source. Sources
+# with queries.txt report how many queries parse and compile; sources run
+# for results (the Neo4j manual) report how many give the right result.
+# Returns "" if SUITES has no corpus suites.
+proc report::categories {suites} {
+  variable results
+  set checked {}   ;# corpus/<x> suites that also have parse/<x>
+  set run {}       ;# corpus/<x> suites run for results
+  foreach s $suites {
+    if {![string match corpus/* $s]} continue
+    if {"parse/[string range $s 7 end]" in $suites} { lappend checked $s } else { lappend run $s }
+  }
+  if {![llength $checked] && ![llength $run]} { return "" }
+
+  # n(suite,category) and p(suite,category); suite "*" sums the checked ones.
+  array set n {}; array set p {}
+  set cats {}
+  foreach r $results {
+    lassign $r s id ch title status reason cat
+    if {$s ni $checked && $s ni $run && ![string match parse/* $s]} continue
+    if {[string match parse/* $s] && "corpus/[string range $s 6 end]" ni $checked} continue
+    if {$cat eq ""} { set cat Other }
+    if {$cat ni $cats} { lappend cats $cat }
+    set keys [list "$s,$cat" "$s,*"]
+    if {$s in $checked} { lappend keys "*,$cat" "*,*" }
+    if {[string match parse/* $s]} { lappend keys "parse,$cat" "parse,*" }
+    if {$s in $run} { lappend keys "run,$cat" "run,*" }
+    foreach k $keys {
+      if {![info exists n($k)]} { set n($k) 0; set p($k) 0 }
+      incr n($k)
+      if {$status eq "PASS"} { incr p($k) }
+    }
+  }
+  set order {}
+  foreach c [category::all] { if {$c in $cats} { lappend order $c } }
+  foreach c $cats { if {$c ni $order} { lappend order $c } }
+
+
+  set md "## Corpus by query category\n\n"
+  append md "Each query is put in one category: the most specific feature it uses, in the order below (see cypherlite/test/category.tcl).\n\n"
+  append md "| Category | Queries | Parses | Compiles |"
+  if {[llength $run]} { append md " Manual examples | Manual: right result |" }
+  append md "\n|---|---:|---:|---:|"
+  if {[llength $run]} { append md "---:|---:|" }
+  append md "\n"
+  foreach c [concat $order *] {
+    set q [report::Get n "*,$c"]
+    set label [expr {$c eq "*" ? "**All**" : $c}]
+    append md "| $label | $q | [report::pct [report::Get p parse,$c] $q] | [report::pct [report::Get p *,$c] $q] |"
+    if {[llength $run]} {
+      set m [report::Get n "run,$c"]
+      append md " $m | [report::pct [report::Get p run,$c] $m] |"
+    }
+    append md "\n"
+  }
+  append md "\n"
+
+  set cols [concat $checked $run]
+  append md "## Corpus by query category and source\n\n"
+  append md "Queries that compile (for the Neo4j manual: examples that give the manual's result), as a percentage of the queries in that category; the number of queries is in brackets.\n\n"
+  append md "| Category |"
+  foreach s $cols { append md " [string range $s 7 end] |" }
+  append md "\n|---|"
+  foreach s $cols { append md "---:|" }
+  append md "\n"
+  foreach c [concat $order *] {
+    append md "| [expr {$c eq {*} ? {**All**} : $c}] |"
+    foreach s $cols {
+      set k "$s,$c"
+      set q [report::Get n $k]
+      append md [expr {$q ? " [report::pct [report::Get p $k] $q] ($q) |" : " |"}]
+    }
+    append md "\n"
+  }
+  append md "\n"
+  return $md
+}
+
 # Corpus suites list only their failures (they have thousands of tests);
 # with full 0, suites list no tests at all, only their counts.
 proc report::markdown {suites {maxDetail 300} {full 1}} {
@@ -55,10 +144,11 @@ proc report::markdown {suites {maxDetail 300} {full 1}} {
     append md "| $suite | $p | $f | [expr {$p + $f}] | [format %.1f $pct]% |\n"
   }
   append md "\n"
+  append md [report::categories $suites]
 
   foreach suite $suites {
     lassign [report::counts $suite] p f
-    append md "## $suite: $p of [expr {$p + $f}] passed\n\n"
+    append md "## $suite:$p of [expr {$p + $f}] passed\n\n"
 
     # Per-chapter summary.
     set chapters {}

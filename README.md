@@ -284,6 +284,96 @@ In the manual, `PROFILE` alone accounts for 166 examples, and named time
 zones, points and vectors for most of the rest. The TCK measures
 conformance; the corpus measures how much real-world Cypher runs.
 
+#### By query category
+
+Every query is also put in one category: the most specific feature it uses,
+taken in the order of the table, so a query with a procedure call and a
+`LIMIT` counts as a procedure call, and one whose most advanced feature is
+`LIMIT` counts under `ORDER BY, SKIP and LIMIT`
+([`category.tcl`](cypherlite/test/category.tcl)). The last two columns are
+the Neo4j Cypher Manual's examples, run for their results.
+
+| Category | Queries | Parses | Compiles | Manual examples | Give the manual's result |
+|---|---:|---:|---:|---:|---:|
+| Schema and administration | 56 | 76.8% | 0% | 3 | 0% |
+| Data import (`LOAD CSV`, `LOAD FROM`) | 224 | 0% | 0% | 40 | 0% |
+| Procedure calls | 188 | 98.9% | 0.5% | 1 | 0% |
+| Subqueries (`CALL { }`, `EXISTS { }`, `COUNT { }`) | 292 | 87.7% | 76.4% | 97 | 38.1% |
+| `UNION` | 187 | 70.1% | 59.4% | 8 | 25.0% |
+| `MERGE` | 184 | 96.7% | 92.9% | 35 | 54.3% |
+| `DELETE` and `REMOVE` | 223 | 95.5% | 91.9% | 16 | 50.0% |
+| `SET` and `FOREACH` | 317 | 90.9% | 84.9% | 58 | 56.9% |
+| `CREATE` | 1,870 | 97.6% | 94.3% | 45 | 68.9% |
+| Paths and variable-length patterns | 983 | 83.0% | 78.8% | 78 | 29.5% |
+| List and pattern comprehensions | 373 | 95.4% | 91.4% | 35 | 60.0% |
+| `UNWIND` | 130 | 89.2% | 67.7% | 51 | 47.1% |
+| Aggregation | 2,099 | 98.6% | 95.6% | 86 | 43.0% |
+| `WITH` (multi-part queries) | 517 | 89.2% | 82.6% | 154 | 43.5% |
+| `OPTIONAL MATCH` | 63 | 96.8% | 88.9% | 17 | 29.4% |
+| Temporal and spatial values | 209 | 96.2% | 42.1% | 98 | 15.3% |
+| `CASE` expressions | 68 | 97.1% | 85.3% | 9 | 55.6% |
+| `ORDER BY`, `SKIP` and `LIMIT` | 1,088 | 98.9% | 96.6% | 50 | 36.0% |
+| Filtering (`WHERE`) | 1,710 | 94.2% | 89.1% | 109 | 48.6% |
+| Basic `MATCH ... RETURN` | 1,966 | 88.1% | 66.6% | 143 | 35.7% |
+| Expressions (`RETURN` only) | 1,871 | 84.1% | 34.0% | 177 | 49.7% |
+| Other | 3 | 33.3% | 0% | 1 | 0% |
+| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
+| **All** | **14,636** | **90.7%** | **76.0%** | **1,369** | **41.5%** |
+
+#### By query category and source
+
+Queries that compile, as a percentage of the source's queries in that
+category (for the Neo4j manual: examples that give the manual's result).
+The number of queries is in brackets; a blank cell means the source has no
+queries in that category.
+
+| Category | Text2Cypher | Kuzu | Apache AGE | Cypher-DSL | Language support | pycypher | Shopify | Transpiler | libcypher-parser | front-end | ANTLR | LDBC Int. v1 | LDBC Int. v2 | LDBC BI | Neo4j manual |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Schema and administration | | 0% (42) | | | 0% (1) | | | | 0% (1) | 0% (12) | | | | | 0% (3) |
+| Data import | | 0% (189) | | | | | | | 0% (3) | 0% (1) | | | | 0% (31) | 0% (40) |
+| Procedure calls | | 0% (157) | 10% (10) | 0% (4) | 0% (1) | | | | | 0% (5) | 0% (3) | | 0% (1) | 0% (7) | 0% (1) |
+| Subqueries | 97% (78) | 85% (39) | 93% (46) | 74% (61) | 37% (27) | 100% (3) | 100% (8) | | | 14% (28) | | | | 50% (2) | 38% (97) |
+| `UNION` | 100% (95) | 2% (65) | 41% (17) | | 0% (1) | 100% (2) | | | 50% (2) | 100% (2) | 100% (3) | | | | 25% (8) |
+| `MERGE` | | 94% (63) | 92% (103) | 100% (1) | 88% (8) | 100% (4) | | | 100% (4) | 100% (1) | | | | | 54% (35) |
+| `DELETE` and `REMOVE` | | 93% (107) | 100% (86) | 75% (4) | | 100% (4) | | 100% (1) | 0% (4) | 20% (5) | 50% (4) | | 100% (8) | | 50% (16) |
+| `SET` and `FOREACH` | | 84% (179) | 95% (106) | 67% (3) | 67% (3) | 100% (4) | | | 0% (6) | 45% (11) | 80% (5) | | | | 57% (58) |
+| `CREATE` | | 94% (1419) | 97% (410) | 40% (5) | 86% (7) | 80% (5) | | | 100% (1) | 100% (2) | 80% (5) | 100% (8) | 100% (8) | | 69% (45) |
+| Paths and variable length | 100% (342) | 49% (362) | 99% (200) | 40% (15) | 36% (14) | 100% (7) | 100% (4) | | 86% (7) | 0% (2) | 100% (3) | 100% (12) | 100% (11) | 100% (4) | 30% (78) |
+| List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 60% (35) |
+| `UNWIND` | 86% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 47% (51) |
+| Aggregation | 99.6% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 43% (86) |
+| `WITH` | 99.6% (250) | 84% (86) | 57% (103) | 75% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 44% (154) |
+| `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 29% (17) |
+| Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 15% (98) |
+| `CASE` | | 88% (26) | 100% (23) | 100% (3) | 57% (7) | 100% (2) | 100% (3) | | 0% (4) | | | | | | 56% (9) |
+| `ORDER BY`, `SKIP`, `LIMIT` | 100% (844) | 91% (124) | 76% (85) | | 50% (10) | 100% (5) | 100% (2) | 100% (7) | 67% (3) | | 100% (2) | 100% (3) | 100% (3) | | 36% (50) |
+| Filtering (`WHERE`) | 100% (1004) | 69% (434) | 85% (121) | 98% (58) | 42% (33) | 100% (15) | 95% (20) | 100% (7) | 50% (2) | 0% (12) | 75% (4) | | | | 49% (109) |
+| Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 68% (50) | 77% (22) | 88% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 36% (143) |
+| Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 45% (11) | 23% (35) | 85% (13) | | | 35% (26) | 67% (6) | 91% (11) | | | | 50% (177) |
+| Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 0% (1) |
+| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
+| **All** | **99.8%** | **57.1%** | **83.3%** | **79.1%** | **43.9%** | **89.0%** | **90.6%** | **89.9%** | **45.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **41.5%** |
+
+What the categories show:
+
+- Procedure calls and data import fail almost everywhere: Cypherlite has
+  no procedures and no `LOAD CSV`.
+- Kuzu's low numbers are its own dialect: most of its "RETURN only" queries
+  test its functions (`CAST(x AS type)`, `list_sort`, `array_slice`), its
+  temporal queries use `timestamp` and `interval`, and its `UNION` queries
+  use `CAST` or give the two sides different column names, which openCypher
+  rejects. Text2Cypher, which is the
+  closest to what people ask a Neo4j database, compiles 99.8% across every
+  category.
+- The weakest categories in standard Cypher are temporal and spatial values
+  (points, named time zones) and the manual's path examples (quantified path
+  patterns, `SHORTEST`).
+
+The same tables, generated, are in
+[`cypherlite/test/corpus/METRICS.md`](cypherlite/test/corpus/METRICS.md),
+and every run's report (`test-report.md`, and the GitHub Actions summary)
+includes them along with each query's category.
+
 [`cypherlite/test/corpus/README.md`](cypherlite/test/corpus/README.md)
 lists the projects and what was left out (schema and admin commands,
 procedure calls, projects without a suitable license, such as Neo4j itself

@@ -139,10 +139,11 @@ proc corpus::run_queries {shell dir workdir} {
     }
     incr k [llength $stmts]
     set title [corpus::title $stmts]
+    set cat [category::of $stmts [expr {$expect eq "error"}]]
     lassign [corpus::outcome $expect $cerrs] status reason
-    report::add corpus/$name $id $name $title $status $reason
+    report::add corpus/$name $id $cat $title $status $reason $cat
     lassign [corpus::outcome $expect $perrs] status reason
-    report::add parse/$name $id $name $title $status $reason
+    report::add parse/$name $id $cat $title $status $reason $cat
   }
 }
 

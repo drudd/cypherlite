@@ -661,7 +661,18 @@ proc tck::run {shell dir workdir {filter *} {suite tck}} {
         lassign $pair suffix steps
         set id [format "%s-%02d%s" $short [expr {$num eq "" ? 0 : [scan $num %d]}] $suffix]
         lassign [tck::evaluate $shell $steps] status reason
-        report::add $suite $id "$rel: $feature" $title $status $reason
+        set cat ""
+        if {[llength [info commands ::category::of]]} {
+          set queries {}
+          set expectError 0
+          foreach st $steps {
+            lassign $st kw text doc
+            if {[regexp {^executing (control )?query} $text]} { lappend queries $doc }
+            if {[regexp {should be raised} $text]} { set expectError 1 }
+          }
+          set cat [::category::of $queries $expectError]
+        }
+        report::add $suite $id "$rel: $feature" $title $status $reason $cat
       }
     }
   }
