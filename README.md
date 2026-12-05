@@ -9,8 +9,7 @@
 > [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
 > 3,520 of 3,897 scenarios pass (90.3%). See [Tests](#tests) for every suite.
 
-Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using Cypher graph language in addition to SQL langauge to extract records and update them (https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-
+Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using [Cypher graph language](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) in addition to SQL langauge to extract records and update them
 The same database file holds your SQL tables and your graph, so SQL and
 Cypher work on one source of truth and share SQLite's transactions,
 durability and tooling.
