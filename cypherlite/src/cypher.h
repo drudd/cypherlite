@@ -18,6 +18,12 @@ extern "C" {
 #endif
 
 /*
+** Cypherlite's version, as in the VERSION file at the top of the repository
+** (Semantic Versioning). SQL can read it with cypherlite_version().
+*/
+#define CYPHERLITE_VERSION "0.1.0"
+
+/*
 ** Module entry point. Registers helper SQL functions used by translated
 ** Cypher queries. Called for every new connection through an
 ** auto-extension that cypher_hook.c registers at sqlite3_initialize().

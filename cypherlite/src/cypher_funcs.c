@@ -16,6 +16,8 @@
 **   cypher_nonneg(x, what)    x, or an error unless x is an integer >= 0
 **   cypher_raise(msg)         raises msg as an error
 **
+** cypherlite_version()       the version of Cypherlite, e.g. "0.1.0"
+**
 ** Internal:
 **   cypher_exec(token, script, final, names, params...)  see fnExec
 **
@@ -1099,6 +1101,12 @@ static sqlite3_module procModule = {
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
 
+/* cypherlite_version(): the version of Cypherlite, e.g. "0.1.0". */
+static void fnVersion(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc; (void)argv;
+  sqlite3_result_text(ctx, CYPHERLITE_VERSION, -1, SQLITE_STATIC);
+}
+
 /* cypher_sql(TEXT): the SQL that Cypherlite compiles the Cypher TEXT to. */
 static void fnSql(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *z = (const char*)sqlite3_value_text(argv[0]);
@@ -1330,6 +1338,7 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_range",         3, DET|SQLITE_RESULT_SUBTYPE, fnRange },
     { "cypher_nonneg",        2, DET, fnNonNeg },
     { "cypher_raise",         1, SQLITE_UTF8|SQLITE_INNOCUOUS, fnRaise },
+    { "cypherlite_version",   0, DET, fnVersion },
     { "cypher_sql",           1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnSql },
     { "cypher_check",         1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnCheck },
     { "cypher_check",         2, SQLITE_UTF8|SQLITE_DIRECTONLY, fnCheck },

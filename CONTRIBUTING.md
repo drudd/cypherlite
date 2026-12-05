@@ -1,0 +1,91 @@
+# Contributing to Cypherlite
+
+Thank you for helping. This guide covers building, testing, the rules the
+code follows, and how changes and releases are made.
+
+## Building and testing
+
+You need a C compiler and Tcl (`tclsh`). See [Building](README.md#building)
+in the README for the details on each platform.
+
+```sh
+make            # Windows: nmake /f Makefile.msc
+make test       # all test suites
+```
+
+`make test` runs five suites and writes a report to
+`build/cypherlite/test-report.md`; see [Tests](README.md#tests). A change
+must keep every **core** and **tutorial** test passing. The **opencypher9**,
+**tck** and **corpus** suites are a ratchet: `cypherlite/test/baseline.txt`
+records how many of their tests pass, and a run that passes fewer fails. If
+your change makes more pass, record the new counts:
+
+```sh
+tclsh cypherlite/test/all.tcl -update-baseline build/cypherlite/cypherlite
+```
+
+and commit `baseline.txt` with the change. If a count goes down for a good
+reason (a test passed by accident before), say why in the pull request.
+
+## Rules of the code
+
+- **`sqlite/` is upstream SQLite, byte for byte.** Never edit it. Cypherlite
+  plugs into SQLite at build time (`cypherlite/src/cypher_hook.c`); move to
+  a new SQLite release with `tclsh cypherlite/tool/update-sqlite.tcl`.
+- **The TCK in `cypherlite/test/tck/` is vendored unchanged**; refresh it
+  with `tclsh cypherlite/tool/update-tck.tcl`.
+- **Generated SQL must be injection-safe.** Every name from a query
+  (label, type, property key) goes into SQL quoted: `'%q'` in a string,
+  `"%w"` as an identifier. Values go in as literals the translator builds or
+  as bound parameters.
+- **Errors start with their openCypher type:** `SyntaxError: ...`,
+  `TypeError: ...`, `ProcedureError: ...`. The TCK checks the type.
+- **Style:** the code follows SQLite's C style (two-space indents, `if( x )`,
+  comments that say why). Keep functions small and comment what is not
+  obvious.
+- **Tests come with the change.** Add a test to a `cypherlite/test/*.test`
+  file (SQLite's Tcl test style) for every feature or fix. Examples in
+  `docs/tutorial.md` and `README.md` are run by the tutorial suite, so an
+  example's output must be the real output.
+- **Third-party test data** (in `cypherlite/test/corpus/`) must come from a
+  project whose license allows copying it (Apache 2.0, MIT, BSD); keep its
+  license and NOTICE files next to it.
+
+## Making a change
+
+1. Create a branch from `main`.
+2. Make the change, with its tests, and run `make test`.
+3. Add a line for it under **[Unreleased]** in [CHANGELOG.md](CHANGELOG.md),
+   in the section that fits (Added, Changed, Fixed, Removed).
+4. Open a pull request against `main`. GitHub Actions runs every suite on
+   Linux, the core and tutorial suites on Windows, and builds the release
+   binaries for both. A pull request is merged when its checks pass and it
+   has been reviewed.
+
+Contributions are accepted under the project's
+[Apache License 2.0](LICENSE).
+
+## Versions and releases
+
+Cypherlite uses [Semantic Versioning](https://semver.org). Until 1.0.0, a
+minor version (0.x.0) may change the storage format or behaviour; a patch
+version (0.x.y) only fixes bugs.
+
+To make a release:
+
+1. In a pull request, set the new version in `VERSION` and in
+   `CYPHERLITE_VERSION` in `cypherlite/src/cypher.h`, and in
+   `CHANGELOG.md` rename **[Unreleased]** to the version and date, add a new
+   empty **[Unreleased]**, and update the links at the bottom.
+2. Merge the pull request.
+3. Tag the merge commit and push the tag:
+
+   ```sh
+   git tag -a v0.2.0 -m "Cypherlite 0.2.0"
+   git push origin v0.2.0
+   ```
+
+The [release workflow](.github/workflows/release.yml) then checks that the
+tag, `VERSION`, `cypher.h` and `CHANGELOG.md` agree, builds the Windows and
+Linux binaries, and publishes them as a GitHub release with the changelog's
+notes for that version and a `SHA256SUMS.txt`.

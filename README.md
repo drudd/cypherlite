@@ -25,6 +25,17 @@ so the outputs you see are real.
 To learn more about how Cypherlite works and why it is built this way, read
 the design notes in [`plans/`](plans/).
 
+## Download
+
+Prebuilt binaries for Windows (x64) and Linux (x86_64) are on the
+[releases page](https://github.com/faridani/cypherlite/releases). Each
+archive holds the `cypherlite` shell, the library (`cypherlite.dll` and
+`libcypherlite.lib`, or `libcypherlite.so` and `libcypherlite.a`),
+`sqlite3.h`, and the Python and Node.js bindings, which find the library
+next to them. What changed in each version is in
+[`CHANGELOG.md`](CHANGELOG.md); `SELECT cypherlite_version();` tells you
+which one you have. To build from source, see [Building](#building).
+
 ## Repository layout
 
 | Path | What it is |
@@ -37,6 +48,8 @@ the design notes in [`plans/`](plans/).
 | `docs/` | The [tutorial](docs/tutorial.md). |
 | `plans/` | Design notes. |
 | `Makefile`, `Makefile.msc` | Build files for Linux/macOS (GNU make) and Windows (MSVC nmake). |
+| `VERSION`, [`CHANGELOG.md`](CHANGELOG.md) | The version (Semantic Versioning) and what changed in each release. |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to build, test and propose changes, and how releases are made. |
 
 ## Building
 
@@ -451,6 +464,12 @@ node's row, which `CREATE INDEX FOR` indexes; a label is found through the
 nodes it can start at (see the tutorial's
 [chapter 17](docs/tutorial.md#17-making-queries-fast)). A query that writes
 runs as one statement, so it is atomic; it can end with `RETURN`.
+
+## Contributing
+
+Issues and pull requests are welcome; [`CONTRIBUTING.md`](CONTRIBUTING.md)
+explains how to build and test, the rules the code follows, and how
+releases are made.
 
 ## License
 

@@ -61,4 +61,12 @@ do_test sql-4.1 {
   list [string match {*USING INDEX person_name*} $plan] [lindex $plan end]
 } {1 25}
 
+# cypherlite_version() is the version in the VERSION file
+do_test sql-5.0 {
+  set fd [open [file join $testdir .. .. VERSION]]
+  set v [string trim [read $fd]]
+  close $fd
+  expr {[execsql {SELECT cypherlite_version();}] eq $v}
+} {1}
+
 finish_test

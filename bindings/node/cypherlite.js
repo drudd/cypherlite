@@ -16,8 +16,9 @@
  * Values come back as JavaScript values: booleans, lists, maps, nodes,
  * relationships and paths (JSON text from Cypherlite) are decoded.
  *
- * The shell is found through the CYPHERLITE_SHELL environment variable, or
- * in build/cypherlite/ of the repository this file lives in.
+ * The shell is found through the CYPHERLITE_SHELL environment variable, next
+ * to this file (as in a release archive), or in build/cypherlite/ of the
+ * repository this file lives in.
  */
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -28,9 +29,11 @@ class CypherliteError extends Error {}
 function findShell() {
   if (process.env.CYPHERLITE_SHELL) return process.env.CYPHERLITE_SHELL;
   const build = path.join(__dirname, '..', '..', 'build', 'cypherlite');
-  for (const name of ['cypherlite', 'cypherlite.exe']) {
-    const candidate = path.join(build, name);
-    if (fs.existsSync(candidate)) return candidate;
+  for (const folder of [__dirname, build]) {
+    for (const name of ['cypherlite', 'cypherlite.exe']) {
+      const candidate = path.join(folder, name);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    }
   }
   throw new CypherliteError('cannot find the cypherlite shell; set CYPHERLITE_SHELL');
 }
