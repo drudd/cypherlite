@@ -91,7 +91,7 @@ int cypherEnsureSchema(sqlite3 *db){
   CypherConn *pConn = cypherConnGet(db);
   sqlite3_stmt *pStmt;
   int rc, i, n, ready = 0, outerWrite = 0;
-  if( pConn==0 ) return SQLITE_NOMEM;
+  if( pConn==0 ) return SQLITE_ERROR;   /* not initialized: see sqlite3CypherTranslate() */
   if( pConn->bSchemaReady ) return SQLITE_OK;
   /* cypher_check() and cypher_sql() may be called by an INSERT or UPDATE.
   ** SQLite forbids opening a savepoint inside an active write statement.

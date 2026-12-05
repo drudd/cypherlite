@@ -616,6 +616,14 @@ static int mapHasAny(MapArg *m, const char *const *az){
   }
   return 0;
 }
+/* Does m have a value of any type (number, string, temporal) for a key of az? */
+static int mapHasAnyKey(MapArg *m, const char *const *az){
+  int i;
+  for(i=0; az[i]; i++){
+    if( mapGet(m, az[i], 0, 0, 0) ) return 1;
+  }
+  return 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* Construction                                                         */
@@ -794,23 +802,58 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
   return 0;
 }
 
-/* cypher_temporal(type [, x]) */
+/*
+** The current time in Unix milliseconds, or 0 if the clock cannot be read.
+** Every call in one Cypher statement sees the same time: SQLite's time for
+** the statement, or while cypher_exec() runs a write's script, the time of
+** the statement that runs it. With bRealtime, the clock is read each call.
+*/
+static sqlite3_int64 nowMillis(sqlite3_context *ctx, int bRealtime){
+  CypherConn *pConn = cypherConnGet(sqlite3_context_db_handle(ctx));
+  sqlite3_int64 ms = 0;
+  if( !bRealtime && pConn && pConn->iExecTime ) ms = pConn->iExecTime;
+  if( ms==0 ) ms = cypherClockMillis(ctx, bRealtime);
+  return ms ? ms - 210866760000000LL : 0;   /* Julian to Unix milliseconds */
+}
+
+/* Set *t to the current instant as a T_DT at UTC offset off, and convert it
+** to eType (keeping the wall-clock time for local types). */
+static const char *nowTv(sqlite3_context *ctx, int bRealtime, int off, int eType, TV *t){
+  sqlite3_int64 ms = nowMillis(ctx, bRealtime);
+  i64 total;
+  if( ms==0 ) return "cannot read the current time";
+  total = ms*1000000LL + (i64)off*1000000000LL;
+  memset(t, 0, sizeof(*t));
+  t->days = floorDiv(total, NANOS_PER_DAY);
+  t->nanos = floorMod(total, NANOS_PER_DAY);
+  t->offset = off;
+  t->eType = T_DT;
+  convertTo(t, eType);
+  return 0;
+}
+
+/* timestamp(): milliseconds since the Unix epoch, the statement's time. */
+static void fnTimestamp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_int64 ms = nowMillis(ctx, 0);
+  (void)argc; (void)argv;
+  if( ms==0 ){ sqlite3_result_error(ctx, "cannot read the current time", -1); return; }
+  sqlite3_result_int64(ctx, ms);
+}
+
+/* cypher_temporal(type [, x]); cypher_temporal_realtime() reads the clock */
+static const char *const azNotOnlyZone[] = {"year","month","day","week","dayOfWeek",
+  "quarter","dayOfQuarter","ordinalDay","hour","minute","second","millisecond",
+  "microsecond","nanosecond","epochSeconds","epochMillis","date","time","datetime",
+  "localdatetime","localtime",0};
 static void fnTemporal(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int eType = typeFromName((const char*)sqlite3_value_text(argv[0]));
   TV t;
   const char *zErr = 0;
   if( eType==0 ){ sqlite3_result_error(ctx, "unknown temporal type", -1); return; }
   if( argc<2 ){
-    sqlite3_int64 ms;
     if( eType==T_DUR ){ sqlite3_result_error(ctx, "SyntaxError: duration() needs an argument", -1); return; }
-    ms = cypherClockMillis(ctx, sqlite3_user_data(ctx)!=0);
-    if( ms==0 ){ sqlite3_result_error(ctx, "cannot read the current time", -1); return; }
-    ms -= 210866760000000LL;  /* Julian milliseconds to Unix milliseconds */
-    memset(&t, 0, sizeof(t));
-    t.days = floorDiv(ms, 86400000LL);
-    t.nanos = floorMod(ms, 86400000LL) * 1000000LL;
-    t.eType = T_DT;
-    convertTo(&t, eType);
+    zErr = nowTv(ctx, sqlite3_user_data(ctx)!=0, 0, eType, &t);
+    if( zErr ){ sqlite3_result_error(ctx, zErr, -1); return; }
     resultTv(ctx, &t);
     return;
   }
@@ -825,6 +868,26 @@ static void fnTemporal(sqlite3_context *ctx, int argc, sqlite3_value **argv){
         int bBase = 0;
         m.z = z; m.n = sqlite3_value_bytes(argv[1]);
         memset(&t, 0, sizeof(t));
+        if( eType!=T_DUR && mapGet(&m, "timezone", 0, 0, 0) && !mapHasAnyKey(&m, azNotOnlyZone) ){
+          /* {timezone: tz} alone: the current time in that time zone */
+          char *zZone = 0;
+          double r;
+          int bNum, off = 0;
+          mapGet(&m, "timezone", &zZone, &r, &bNum);
+          if( zZone==0 || !zoneOffset(zZone, &off) ){
+            sqlite3_free(zZone);
+            sqlite3_result_error(ctx, "ArgumentError: named time zones are not supported; give the offset, e.g. +01:00", -1);
+            return;
+          }
+          zErr = nowTv(ctx, sqlite3_user_data(ctx)!=0, off, eType, &t);
+          if( zErr==0 && t.eType==T_DT && zZone[0]!='+' && zZone[0]!='-' && strcmp(zZone, "Z")!=0 ){
+            sqlite3_snprintf(sizeof(t.zZone), t.zZone, "%s", zZone);
+          }
+          sqlite3_free(zZone);
+          if( zErr ){ sqlite3_result_error(ctx, zErr, -1); return; }
+          resultTv(ctx, &t);
+          return;
+        }
         /* a base value: {date: d, time: t, datetime: dt, ...} */
         {
           static const char *const azBase[] = {"datetime","localdatetime","date","time","localtime",0};
@@ -1190,6 +1253,10 @@ int cypherTemporalRegister(sqlite3 *db){
   rc = sqlite3_create_function(db, "cypher_temporal", 1, f, 0, fnTemporal, 0, 0);
   if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_temporal_realtime", 1,
                                                   f, (void*)1, fnTemporal, 0, 0);
+  if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_temporal_realtime", 2,
+                                                  f, (void*)1, fnTemporal, 0, 0);
+  if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_timestamp", 0,
+                                                  SQLITE_UTF8, 0, fnTimestamp, 0, 0);
   if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_temporal", 2,
                                                   f|SQLITE_DETERMINISTIC, 0, fnTemporal, 0, 0);
   if( rc==SQLITE_OK ) rc = sqlite3_create_function(db, "cypher_truncate", 3,
