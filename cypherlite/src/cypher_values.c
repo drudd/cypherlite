@@ -21,6 +21,9 @@
 **   cypher_value(json)        the value that a JSON text holds
 **   cypher_elem(type, value)  an element read with json_each(), as a value
 **   cypher_getv(x, key)       x.key for a map, node or relationship value
+**   cypher_has_label(xs, s)   membership in a JSON array of node labels
+**   cypher_labels_of(x), cypher_type_of(x)   typed graph accessors
+**   cypher_match_labels(x)    labels or relationship type for a label predicate
 **   cypher_index(x, i)        x[i] for a list (integer i) or map (string i)
 **   cypher_bool(x)            SQL truth value -> Cypher boolean
 **   cypher_truthy(x)          Cypher value -> SQL truth value (for WHERE)
@@ -88,9 +91,14 @@ static const char *jSkip(const char *z, const char *zEnd){
   }
 }
 
-/* Append the decoded JSON string literal z[0..n) (with quotes) to s. */
-static void jDecodeString(sqlite3_str *s, const char *z, int n){
+/* Append a JSON string's decoded bytes. In a sort key, encode an embedded
+** NUL as 00 ff to distinguish it from the 00 00 end marker. */
+static void jAppendString(sqlite3_str *s, const char *z, int n, int sortKey){
   int i;
+  if( n>=2 && memchr(z+1, '\\', n-2)==0 ){
+    sqlite3_str_append(s, z+1, n-2);
+    return;
+  }
   for(i=1; i<n-1; i++){
     char c = z[i];
     if( c!='\\' ){ sqlite3_str_appendchar(s, 1, c); continue; }
@@ -119,6 +127,7 @@ static void jDecodeString(sqlite3_str *s, const char *z, int n){
         }
         if( v<0x80 ){
           sqlite3_str_appendchar(s, 1, (char)v);
+          if( sortKey && v==0 ) sqlite3_str_append(s, "\xff", 1);
         }else if( v<0x800 ){
           sqlite3_str_appendchar(s, 1, (char)(0xc0|(v>>6)));
           sqlite3_str_appendchar(s, 1, (char)(0x80|(v&0x3f)));
@@ -137,6 +146,10 @@ static void jDecodeString(sqlite3_str *s, const char *z, int n){
       default: sqlite3_str_appendchar(s, 1, c); break;
     }
   }
+}
+
+static void jDecodeString(sqlite3_str *s, const char *z, int n){
+  jAppendString(s, z, n, 0);
 }
 
 /* Does the JSON string literal z[0..n) equal the plain string zKey? */
@@ -186,25 +199,38 @@ static int jObjectGet(const char *z, const char *zEnd, const char *zKey, int nKe
   return 0;
 }
 
+/* Advance from the first byte of an element to the next one or the closing ].
+** Return 1 for an element, 0 at the end, or -1 for an invalid delimiter. */
+static int jArrayNext(const char **pz, const char *zEnd, const char **pzElem, int *pn){
+  const char *z = *pz, *zNext;
+  if( z>=zEnd ) return -1;
+  if( *z==']' ) return 0;
+  zNext = jSkip(z, zEnd);
+  if( zNext==0 || zNext==z ) return -1;
+  *pzElem = z;
+  *pn = (int)(zNext-z);
+  zNext = jWs(zNext, zEnd);
+  if( zNext>=zEnd ) return -1;
+  if( *zNext==',' ) zNext = jWs(zNext+1, zEnd);
+  else if( *zNext!=']' ) return -1;
+  *pz = zNext;
+  return 1;
+}
+
 /* Call x(pArg, zElem, nElem) for each element of the JSON array z. Returns
 ** the number of elements, or -1 if z is not an array. */
 static int jArrayEach(const char *z, const char *zEnd,
                       int (*x)(void*, const char*, int), void *pArg){
-  int n = 0;
+  int n = 0, rc, nElem;
+  const char *zElem;
   z = jWs(z, zEnd);
   if( z>=zEnd || *z!='[' ) return -1;
   z = jWs(z+1, zEnd);
-  if( z<zEnd && *z==']' ) return 0;
-  while( z<zEnd ){
-    const char *zE = jSkip(z, zEnd);
-    if( zE==0 ) return -1;
-    if( x && x(pArg, z, (int)(zE - z)) ) return n;
+  while( (rc=jArrayNext(&z, zEnd, &zElem, &nElem))>0 ){
+    if( x && x(pArg, zElem, nElem) ) return n;
     n++;
-    z = jWs(zE, zEnd);
-    if( z<zEnd && *z==',' ){ z = jWs(z+1, zEnd); continue; }
-    break;
   }
-  return n;
+  return rc<0 ? -1 : n;
 }
 
 /* ------------------------------------------------------------------ */
@@ -294,18 +320,47 @@ static void cvFromValue(CVal *p, sqlite3_value *v){
 
 static int cvEq(CVal *a, CVal *b);
 
-typedef struct ListIter ListIter;
-struct ListIter { CVal *aVal; int n; int nAlloc; };
-static int listCollect(void *pArg, const char *z, int n){
-  ListIter *p = (ListIter*)pArg;
-  if( p->n>=p->nAlloc ){
-    int nNew = p->nAlloc ? p->nAlloc*2 : 8;
-    CVal *a = (CVal*)sqlite3_realloc(p->aVal, (int)sizeof(CVal)*nNew);
-    if( a==0 ) return 1;
-    p->aVal = a; p->nAlloc = nNew;
+/* A single pass over two lists. A definite mismatch decides equality even
+** after an unknown element. For ordering, the first nonzero comparison
+** (including an incomparable pair) decides the result. */
+static int listCompare(CVal *a, CVal *b, int (*xCmp)(CVal*, CVal*)){
+  const char *endA = a->z+a->n, *endB = b->z+b->n;
+  const char *pa = jWs(a->z+1, endA), *pb = jWs(b->z+1, endB);
+  int equality = xCmp==cvEq, equal = 1;
+  for(;;){
+    const char *za, *zb;
+    int na, nb, c;
+    int hasA = jArrayNext(&pa, endA, &za, &na);
+    int hasB = jArrayNext(&pb, endB, &zb, &nb);
+    CVal va, vb;
+    if( hasA<0 || hasB<0 ) return equality ? 0 : -2;
+    if( hasA!=hasB ) return equality ? 0 : hasA-hasB;
+    if( !hasA ) return equality ? equal : 0;
+    /* Identical JSON scalars compare equal without converting them.
+    ** Lists and maps can contain null, so they still need a deep comparison. */
+    if( na==nb && (*za=='"' || *za=='-' || (*za>='0' && *za<='9')
+                    || *za=='t' || *za=='f') && memcmp(za, zb, na)==0 ) continue;
+    cvFromJson(&va, za, na);
+    cvFromJson(&vb, zb, nb);
+    c = xCmp(&va, &vb);
+    if( equality ){
+      if( c==0 ) return 0;
+      if( c<0 ) equal = -1;
+    }else if( c!=0 ){
+      return c;
+    }
   }
-  cvFromJson(&p->aVal[p->n++], z, n);
-  return 0;
+}
+
+static int pathPartEq(CVal *a, CVal *b, const char *key, int nKey){
+  CVal va, vb;
+  const char *za, *zb;
+  int na, nb;
+  if( !jObjectGet(a->z, a->z+a->n, key, nKey, &za, &na)
+   || !jObjectGet(b->z, b->z+b->n, key, nKey, &zb, &nb) ) return 0;
+  cvFromJson(&va, za, na);
+  cvFromJson(&vb, zb, nb);
+  return va.k==K_LIST && vb.k==K_LIST ? listCompare(&va, &vb, cvEq) : 0;
 }
 
 /* Compare two string CVals by their decoded text. */
@@ -356,32 +411,13 @@ static int cvEq(CVal *a, CVal *b){
       }
       return 0;
     }
-    case K_LIST: case K_PATH: {
-      ListIter la, lb;
-      int i, r = 1;
-      const char *za = a->z, *zb = b->z;
-      int na = a->n, nb = b->n;
-      if( a->k==K_PATH ){
-        /* paths are equal when their relationships and nodes are */
-        if( !jObjectGet(a->z, a->z+a->n, "_nodes", 6, &za, &na)
-         || !jObjectGet(b->z, b->z+b->n, "_nodes", 6, &zb, &nb) ) return 0;
-      }
-      memset(&la, 0, sizeof(la));
-      memset(&lb, 0, sizeof(lb));
-      jArrayEach(za, za+na, listCollect, &la);
-      jArrayEach(zb, zb+nb, listCollect, &lb);
-      if( la.n!=lb.n ){
-        r = 0;
-      }else{
-        for(i=0; i<la.n; i++){
-          int e = cvEq(&la.aVal[i], &lb.aVal[i]);
-          if( e==0 ){ r = 0; break; }
-          if( e<0 ) r = -1;
-        }
-      }
-      sqlite3_free(la.aVal);
-      sqlite3_free(lb.aVal);
-      return r;
+    case K_LIST: return listCompare(a, b, cvEq);
+    case K_PATH: {
+      int nodes = pathPartEq(a, b, "_nodes", 6);
+      int rels;
+      if( nodes==0 ) return 0;
+      rels = pathPartEq(a, b, "_rels", 5);
+      return rels==1 ? nodes : rels;
     }
     case K_MAP: {
       /* same keys, equal values */
@@ -448,22 +484,7 @@ static int cvCmp(CVal *a, CVal *b){
       return cvNumCmp(a, b);
     case K_STRING: return cvStrCmp(a, b);
     case K_BOOL: return a->z[0]==b->z[0] ? 0 : a->z[0]=='f' ? -1 : 1;
-    case K_LIST: {
-      ListIter la, lb;
-      int i, r = 0;
-      memset(&la, 0, sizeof(la));
-      memset(&lb, 0, sizeof(lb));
-      jArrayEach(a->z, a->z+a->n, listCollect, &la);
-      jArrayEach(b->z, b->z+b->n, listCollect, &lb);
-      for(i=0; i<la.n && i<lb.n; i++){
-        int c = cvCmp(&la.aVal[i], &lb.aVal[i]);
-        if( c!=0 ){ r = c; break; }
-      }
-      if( r==0 ) r = la.n<lb.n ? -1 : la.n>lb.n ? 1 : 0;
-      sqlite3_free(la.aVal);
-      sqlite3_free(lb.aVal);
-      return r;
-    }
+    case K_LIST: return listCompare(a, b, cvCmp);
   }
   return -2;
 }
@@ -518,6 +539,73 @@ static const char *kindName(int k){
 /* ------------------------------------------------------------------ */
 /* SQL functions                                                        */
 /* ------------------------------------------------------------------ */
+
+enum EntityField { NODE_LABELS, REL_TYPE, MATCH_LABELS };
+
+static void entityField(sqlite3_context *ctx, sqlite3_value *value, enum EntityField field){
+  CVal v;
+  const char *z;
+  int n;
+  cvFromValue(&v, value);
+  if( v.k==K_NULL ) return;
+  if( v.k==K_NODE && field!=REL_TYPE ){
+    if( jObjectGet(v.z, v.z+v.n, "_labels", 7, &z, &n) ) resultFromJson(ctx, z, n);
+    return;
+  }
+  if( v.k==K_REL && field!=NODE_LABELS ){
+    if( jObjectGet(v.z, v.z+v.n, "_type", 5, &z, &n) ){
+      if( field==MATCH_LABELS ){
+        /* The relationship type is already a quoted JSON string. */
+        char *list = sqlite3_mprintf("[%.*s]", n, z);
+        if( !list ){ sqlite3_result_error_nomem(ctx); return; }
+        sqlite3_result_text(ctx, list, -1, sqlite3_free);
+        sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+      }else{
+        resultFromJson(ctx, z, n);
+      }
+    }
+    return;
+  }
+  typeError(ctx, field==NODE_LABELS ? "labels() expects a node" :
+                 field==REL_TYPE ? "type() expects a relationship" :
+                 "a label predicate expects a node or relationship");
+}
+
+static void fnNodeLabels(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  entityField(ctx, argv[0], NODE_LABELS);
+}
+
+static void fnRelType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  entityField(ctx, argv[0], REL_TYPE);
+}
+
+static void fnMatchLabels(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  entityField(ctx, argv[0], MATCH_LABELS);
+}
+
+static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *p = (const char*)sqlite3_value_text(argv[0]);
+  const char *label = (const char*)sqlite3_value_text(argv[1]);
+  const char *end, *z;
+  int n, nLabel = sqlite3_value_bytes(argv[1]);
+  (void)argc;
+  if( !p || !label ) return;
+  end = p+sqlite3_value_bytes(argv[0]);
+  p = jWs(p, end);
+  if( p<end && *p=='[' ){
+    p = jWs(p+1, end);
+    while( jArrayNext(&p, end, &z, &n)>0 ){
+      if( *z=='"' && jKeyIs(z, n, label, nLabel) ){
+        sqlite3_result_int(ctx, 1);
+        return;
+      }
+    }
+  }
+  sqlite3_result_int(ctx, 0);
+}
 
 static void fnGet(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *z = (const char*)sqlite3_value_text(argv[0]);
@@ -835,44 +923,50 @@ static void fnTypeRank(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 ** An order-preserving byte key for x, for sorting lists element by element
 ** (other values sort correctly by type rank and their SQL value).
 ** Element keys are self-delimiting: a rank byte, then a big-endian number,
-** a zero-terminated string, a boolean byte, or a nested list.
+** a NUL-escaped string, a boolean byte, or a nested list.
 */
 static void sortKey(sqlite3_str *s, CVal *v){
   sqlite3_str_appendchar(s, 1, (char)(v->k==K_NULL ? 0x7f : 0x10+v->k));
   switch( v->k ){
     case K_NUM: {
       double r = v->bInt ? (double)v->i : v->r;
-      unsigned char a[8];
+      unsigned char a[10];
       sqlite3_uint64 u;
-      int i;
+      int i, delta = 0;
+      /* Integers that round to one double still have a defined order.
+      ** Store their exact distance from that double after the primary key.
+      ** At +2^63 the double itself is outside the signed integer range. */
+      if( v->bInt ){
+        if( r>=9223372036854775808.0 ) delta = (int)(v->i-LLONG_MAX)-1;
+        else delta = (int)(v->i-(sqlite3_int64)r);
+      }
+      if( r==0.0 ) r = 0.0;  /* -0.0 and +0.0 compare equal */
       memcpy(&u, &r, 8);
       u = (u>>63) ? ~u : (u | ((sqlite3_uint64)1<<63));
       for(i=0; i<8; i++) a[i] = (unsigned char)(u>>(56-8*i));
-      sqlite3_str_append(s, (const char*)a, 8);
+      a[8] = (unsigned char)((32768+delta)>>8);
+      a[9] = (unsigned char)(32768+delta);
+      sqlite3_str_append(s, (const char*)a, sizeof(a));
       break;
     }
     case K_STRING:
-      if( v->bJsonStr ){
-        jDecodeString(s, v->z, v->n);
-      }else{
-        sqlite3_str_append(s, v->z, v->n);
-      }
-      sqlite3_str_appendchar(s, 1, 0);
+      /* sortKey is called on lists and their JSON elements. */
+      jAppendString(s, v->z, v->n, 1);
+      sqlite3_str_appendchar(s, 2, 0);
       break;
     case K_BOOL:
       sqlite3_str_appendchar(s, 1, v->z[0]=='t' ? 1 : 0);
       break;
     case K_LIST: {
-      ListIter l;
-      int i;
-      memset(&l, 0, sizeof(l));
-      jArrayEach(v->z, v->z+v->n, listCollect, &l);
-      for(i=0; i<l.n; i++){
+      const char *end = v->z+v->n, *p = jWs(v->z+1, end), *z;
+      int n;
+      while( jArrayNext(&p, end, &z, &n)>0 ){
+        CVal item;
+        cvFromJson(&item, z, n);
         sqlite3_str_appendchar(s, 1, 1);
-        sortKey(s, &l.aVal[i]);
+        sortKey(s, &item);
       }
       sqlite3_str_appendchar(s, 1, 0);
-      sqlite3_free(l.aVal);
       break;
     }
     default:
@@ -993,21 +1087,7 @@ static int orderCmp(CVal *a, CVal *b){
   int c;
   if( a->k==K_NULL || b->k==K_NULL ) return a->k==b->k ? 0 : a->k==K_NULL ? 1 : -1;
   if( a->k!=b->k ) return a->k<b->k ? -1 : 1;
-  if( a->k==K_LIST ){
-    /* element by element, in orderability (lists of mixed types) */
-    ListIter la, lb;
-    int i;
-    memset(&la, 0, sizeof(la));
-    memset(&lb, 0, sizeof(lb));
-    jArrayEach(a->z, a->z+a->n, listCollect, &la);
-    jArrayEach(b->z, b->z+b->n, listCollect, &lb);
-    c = 0;
-    for(i=0; i<la.n && i<lb.n && c==0; i++) c = orderCmp(&la.aVal[i], &lb.aVal[i]);
-    if( c==0 ) c = la.n<lb.n ? -1 : la.n>lb.n ? 1 : 0;
-    sqlite3_free(la.aVal);
-    sqlite3_free(lb.aVal);
-    return c;
-  }
+  if( a->k==K_LIST ) return listCompare(a, b, orderCmp);
   if( a->k==K_NUM ){
     int na = !a->bInt && a->r!=a->r, nb = !b->bInt && b->r!=b->r;
     if( na || nb ) return na==nb ? 0 : na ? 1 : -1;
@@ -1432,6 +1512,10 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_unpack",   1, DET|SQLITE_RESULT_SUBTYPE, fnUnpack },
     { "cypher_elem",     2, DET|SUB, fnElem },
     { "cypher_getv",     2, DET|SUB, fnGetv },
+    { "cypher_labels_of", 1, DET|SUB, fnNodeLabels },
+    { "cypher_type_of",   1, DET|SUB, fnRelType },
+    { "cypher_match_labels", 1, DET|SUB, fnMatchLabels },
+    { "cypher_has_label", 2, DET, fnHasLabel },
     { "cypher_index",    2, DET|SUB, fnIndex },
     { "cypher_slice",    2, DET|SUB, fnSlice },
     { "cypher_slice",    3, DET|SUB, fnSlice },

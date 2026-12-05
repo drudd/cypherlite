@@ -27,9 +27,11 @@ tclsh cypherlite/test/all.tcl -update-baseline build/cypherlite/cypherlite
 and commit `baseline.txt` with the change. If a count goes down for a good
 reason (a test passed by accident before), say why in the pull request.
 
-Run `python cypherlite/tool/bench-query.py` to measure list reads, `WITH DISTINCT`,
-shortest paths and the first graph write on an in-memory database. The path
-benchmarks use a grid with an express edge and three cycles sharing a hub.
+Run `python cypherlite/tool/bench-query.py` to measure list reads and comparisons,
+`WITH DISTINCT`, path lengths, shortest paths and the first graph write on an
+in-memory database. The list comparisons use 32 pairs of 2,048-element lists
+that differ at the first or last element. The path benchmarks use a grid with
+an express edge and three cycles sharing a hub.
 To compare builds on the same machine, set `CYPHERLITE_LIB` to each shared
 library's absolute path in turn. The script checks results and reports median
 query times after warm-up.

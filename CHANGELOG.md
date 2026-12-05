@@ -13,6 +13,17 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- Two paths through the same nodes compare equal only when they traverse the
+  same relationships in the same order. Nodes and relationships with matching
+  numeric IDs compare unequal.
+- Sorting lists preserves 64-bit integer precision and handles strings with
+  embedded NULs. Equal lists defer to the next `ORDER BY` expression.
+  If you created an expression index on `cypher_sortkey()`, rebuild it with
+  `REINDEX index_name` after upgrading.
+- `labels()`, `type()`, `length()` and `size()` report type errors for
+  incompatible graph entities, including in queries that match no rows.
+- Label predicates such as `r:TRACK` match relationship types, recognize
+  quoted label names and return null for missing entities in an optional match.
 - Dates, times and durations keep their types across `WITH`, `CALL` subqueries
   and `reduce()`. A date and an identical-looking string remain distinct.
 - Comparisons and sorting preserve nanosecond precision. Changing a datetime's
@@ -48,6 +59,10 @@ Each release's binaries for Windows and Linux are on the
 
 ### Changed
 
+- List comparisons stop when the result is known. Reading `length(p)` directly
+  after matching or creating `p` uses its known hop count.
+- Windows and Linux release archives include the illustrated tutorial alongside
+  the README.
 - `shortestPath()` and `allShortestPaths()` rank one set of candidate paths
   per endpoint pair. Searches skip repeated-node detours when the minimum
   length permits and retain tied paths through parallel relationships.

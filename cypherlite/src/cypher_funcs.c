@@ -4,7 +4,6 @@
 ** Graph values:
 **   cypher_node(id, labels, properties)        node as a JSON object
 **   cypher_rel(id, type, src, dst, properties) relationship as a JSON object
-**   cypher_has_label(labels, 'Label')          1 if Label is in the array
 **
 ** Cypher semantics that SQL does not have:
 **   cypher_add(a, b)          Cypher '+': numbers, strings, lists
@@ -196,28 +195,6 @@ static void fnRel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   resultJson(ctx, s);
 }
 
-/* Labels are a JSON array of strings; a label is a plain identifier, so
-** it appears in the array text exactly as "Label". */
-static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  const char *zLabels = (const char*)sqlite3_value_text(argv[0]);
-  const char *zName = (const char*)sqlite3_value_text(argv[1]);
-  int nName, found = 0;
-  const char *z;
-  (void)argc;
-  if( zLabels==0 || zName==0 ){
-    sqlite3_result_int(ctx, 0);
-    return;
-  }
-  nName = (int)strlen(zName);
-  for(z=strchr(zLabels,'"'); z; z=strchr(z+1,'"')){
-    if( strncmp(z+1, zName, nName)==0 && z[1+nName]=='"' ){ found = 1; break; }
-    /* skip to the closing quote of this string */
-    z = strchr(z+1, '"');
-    if( z==0 ) break;
-  }
-  sqlite3_result_int(ctx, found);
-}
-
 /* ------------------------------------------------------------------ */
 /* Operators                                                            */
 /* ------------------------------------------------------------------ */
@@ -373,11 +350,12 @@ static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
         int n = jsonEach((const char*)sqlite3_value_text(argv[0]), 0, 0);
         if( n>=0 ){ sqlite3_result_int(ctx, n); return; }
       }
+      if( isJson(argv[0]) ) break;
       sqlite3_result_int(ctx, utf8Len(sqlite3_value_text(argv[0]), sqlite3_value_bytes(argv[0])));
       return;
-    default:
-      sqlite3_result_error(ctx, "TypeError: size() expects a string or a list", -1);
+    default: break;
   }
+  sqlite3_result_error(ctx, "TypeError: size() expects a string or a list", -1);
 }
 
 static void fnSplit(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -1361,7 +1339,6 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_exec",         -1, SQLITE_UTF8|SQLITE_DIRECTONLY|SUB, fnExec },
     { "cypher_node",          3, DET|SQLITE_RESULT_SUBTYPE, fnNode },
     { "cypher_rel",           5, DET|SUB, fnRel },
-    { "cypher_has_label",     2, DET, fnHasLabel },
     { "cypher_add",           2, DET|SUB, fnAdd },
     { "cypher_starts_with",   2, DET|SQLITE_SUBTYPE, fnStartsWith },
     { "cypher_ends_with",     2, DET|SQLITE_SUBTYPE, fnEndsWith },

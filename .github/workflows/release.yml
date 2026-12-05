@@ -64,6 +64,8 @@ jobs:
         run: |
           d=cypherlite-$V-linux-x86_64
           mkdir "$d"
+          mkdir "$d/docs"
+          cp docs/tutorial.md "$d/docs/"
           cp build/cypherlite/cypherlite build/cypherlite/libcypherlite.so \
              build/cypherlite/libcypherlite.a build/cypherlite/sqlite3.h \
              bindings/python/cypherlite.py bindings/node/cypherlite.js \
@@ -116,6 +118,8 @@ jobs:
         run: |
           $d = "cypherlite-$env:V-windows-x64"
           New-Item -ItemType Directory $d | Out-Null
+          New-Item -ItemType Directory "$d/docs" | Out-Null
+          Copy-Item docs/tutorial.md "$d/docs/"
           Copy-Item build\cypherlite\cypherlite.exe, build\cypherlite\cypherlite.dll, `
                     build\cypherlite\libcypherlite.lib, build\cypherlite\cypherlite.lib, `
                     build\cypherlite\sqlite3.h, `

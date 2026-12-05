@@ -7,12 +7,11 @@
 > [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
 > run in Cypherlite and give the reference's results. On the
 > [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
-> 3,643 of 3,897 scenarios pass (93.5%). See [Tests](#tests) for every suite.
+> 3,656 of 3,897 scenarios pass (93.8%). See [Tests](#tests) for every suite.
 
-Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using [Cypher graph language](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) in addition to SQL langauge to extract records and update them
-The same database file holds your SQL tables and your graph, so SQL and
-Cypher work on one source of truth and share SQLite's transactions,
-durability and tooling.
+Cypherlite adds the Cypher graph query language to SQLite. Store your graph
+and SQL tables in one database file, traverse relationships with Cypher, and
+join graph data to tables with SQL. Both languages share SQLite's transactions.
 
 **[Read the full tutorial](docs/tutorial.md)**. It builds a book-club graph
 step by step: patterns, filtering, sorting, paths of any length and shortest
@@ -32,8 +31,8 @@ Prebuilt binaries for Windows (x64) and Linux (x86_64) are on the
 archive holds the `cypherlite` shell, the library (`cypherlite.dll` with its
 import library `cypherlite.lib` and the static `libcypherlite.lib`, or
 `libcypherlite.so` and `libcypherlite.a`),
-`sqlite3.h`, and the Python and Node.js bindings, which find the library
-next to them. What changed in each version is in
+`sqlite3.h`, the tutorial, and the Python and Node.js bindings, which find the
+library next to them. What changed in each version is in
 [`CHANGELOG.md`](CHANGELOG.md); `SELECT cypherlite_version();` tells you
 which one you have. To build from source, see [Building](#building).
 
@@ -215,6 +214,25 @@ dependencies); the Node binding runs the `cypherlite` shell, so it needs only
 Node itself. Heavy users of Node can load `libcypherlite` through an FFI
 package instead, as the Python binding does.
 
+## Query performance
+
+List comparisons read elements until they can determine the result. When a
+query reads `length(p)` directly after matching a path, Cypherlite uses the
+traversal's hop count and skips loading the nodes and relationships into a
+path value.
+
+| In-memory Cypher query | Before (`52faa28`) | Current | Speedup |
+|---|---:|---:|---:|
+| Sum path lengths on a directed 5×5 grid with an express edge | 9.586 ms | 1.905 ms | 5.03× |
+| Test 32 list pairs for inequality, first element differs | 2.679 ms | 0.854 ms | 3.14× |
+| Compare the same pairs with `<`, first element differs | 2.655 ms | 0.840 ms | 3.16× |
+| Test 32 list pairs for inequality, last element differs | 3.084 ms | 1.964 ms | 1.57× |
+
+Both Windows x64 builds used MSVC `/O2` on the same machine. The lists had
+2,048 integers each. Times are medians from five paired runs with alternating
+build order. Each run checked the query results and measured nine executions
+after one warm-up. [Benchmark script](cypherlite/tool/bench-query.py)
+
 ## Tests
 
 ```sh
@@ -226,9 +244,10 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **414/414 tests (100%)**. The multigraph tests compare
-complete Cypher results with SQL joins on the same transit graph, including
-parallel tracks, self-loops and an isolated stop. [Multigraph tests](cypherlite/test/cypher_multigraph.test)
+The core suite passes **436/436 tests**. Its multigraph cases cross-check Cypher
+against SQL joins over parallel tracks, self-loops and an isolated stop. They
+also check path identity, traversal depth and nullable label predicates.
+[Multigraph tests](cypherlite/test/cypher_multigraph.test)
 
 The Python binding passes **11/11 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
@@ -304,6 +323,10 @@ results the manual shows. Results as of this commit:
 |---|---:|---:|
 | [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.6% |
 
+Cypherlite compiles 3,536 of the 6,182 Kuzu queries. One dialect difference
+is `labels(r)` for a relationship. Cypher uses `type(r)` to return its type
+and `r:TRACK` to test a particular type.
+
 Most failures are features of one product rather than of Cypher itself:
 Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
 `::agtype`, `LOAD FROM`), procedures and APOC, `LOAD CSV` (most of the LDBC
@@ -344,7 +367,7 @@ the Neo4j Cypher Manual's examples, run for their results.
 | `CASE` expressions | 68 | 97.1% | 85.3% | 9 | 55.6% |
 | `ORDER BY`, `SKIP` and `LIMIT` | 1,088 | 99.0% | 96.8% | 50 | 48.0% |
 | Filtering (`WHERE`) | 1,710 | 94.2% | 89.1% | 109 | 88.1% |
-| Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 67.8% |
+| Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.8% | 143 | 67.8% |
 | Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 0% |
 | Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |

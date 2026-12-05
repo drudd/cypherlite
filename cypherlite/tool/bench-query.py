@@ -1,4 +1,4 @@
-"""Time list reads, projections, shortest paths and the first graph write.
+"""Time list reads and comparisons, projections, paths and the first graph write.
 
 Run with Python 3. Set CYPHERLITE_LIB to select a different shared library.
 """
@@ -34,6 +34,11 @@ def benchmark_paths(db):
                       OR b.i = a.i + {side} OR (a.i = 0 AND b.i = {last})
                    CREATE (a)-[:ROUTE]->(b)""")
     total = sum(comb(x + y, x) for x in range(side) for y in range(side))
+    hops = 1 + sum((x + y) * comb(x + y, x) for x in range(side) for y in range(side))
+    query = (f"MATCH p=(:Stop {{i:0}})-[:ROUTE*1..{2 * side - 2}]->(:Stop) "
+             "RETURN sum(length(p))")
+    samples = [sample(db, query, None, hops) for _ in range(10)]
+    print(f"Path lengths on {side}x{side} grid: {median(samples[1:]):.3f} ms", flush=True)
     for fn, expected in (("shortestPath", last),
                          ("allShortestPaths", total - comb(2 * side - 2, side - 1))):
         query = (f"MATCH p={fn}((:Stop {{i:0}})-[:ROUTE*1..{2 * side - 2}]->(:Stop)) "
@@ -51,6 +56,22 @@ def benchmark_paths(db):
     print(f"allShortestPaths on three cycles: {median(samples[1:]):.3f} ms", flush=True)
 
 
+def benchmark_comparisons(db):
+    # Each pair contains two 2,048-element lists. The first differing
+    # element determines how much of each list the comparator needs to read.
+    db.execute("""UNWIND range(1,32) AS i CREATE (:Pair {
+                  xs:range(i,i+2047), early:range(i+1,i+2048),
+                  late:range(i,i+2046)+[i+2048]})""")
+    for label, predicate in (
+        ("Equality, first element differs", "p.xs <> p.early"),
+        ("Ordering, first element differs", "p.xs < p.early"),
+        ("Equality, last element differs", "p.xs <> p.late"),
+    ):
+        query = f"MATCH (p:Pair) WHERE {predicate} RETURN count(*)"
+        samples = [sample(db, query, None, 32) for _ in range(10)]
+        print(f"{label} (32 pairs): {median(samples[1:]):.3f} ms", flush=True)
+
+
 def main():
     # Encode once so changes in Python's JSON encoder do not affect the timing.
     params = {"items": json.dumps(list(range(10_000)), separators=(",", ":"))}
@@ -66,6 +87,7 @@ def main():
         query = "UNWIND range(1,10000) AS i WITH DISTINCT i RETURN sum(i)"
         samples = [sample(db, query, None, 50_005_000) for _ in range(10)]
         print(f"10,000 distinct integers through WITH: {median(samples[1:]):.3f} ms", flush=True)
+        benchmark_comparisons(db)
         benchmark_paths(db)
 
     samples = []

@@ -283,4 +283,71 @@ do_execsql_test types-9.1 {
          cypher_unpack(cypher_pack(1.0000000000000002)) > 1.0;
 } {530054 real 1}
 
+# Unknown list equality survives only until a length or element mismatch.
+do_execsql_test types-10.0 {
+  RETURN [null,1]=[null,2], [[null]]=[[1]], [null]=[null,2],
+         []=[], [1,[2]]=[1,[2]], [null,2] IN [[null,1],[null,2]];
+} {false {} false true true {}}
+
+do_execsql_test types-10.1 {
+  RETURN [null,0]<[null,1], [1,null]<[2,0], []<[null],
+         [[1],0]<[[1,2],0], ['a',1]=['a',1.0];
+} {{} true true true true}
+
+do_execsql_test types-10.2 {
+  UNWIND [[1,2],[1],[null],['a'],[]] AS xs RETURN min(xs),max(xs);
+} {{[]} {[null]}}
+
+do_catchsql_test types-10.3 {
+  UNWIND [1] AS x RETURN labels(x);
+} {1 {TypeError: labels() expects a node}}
+
+do_catchsql_test types-10.4 {
+  UNWIND ['a string'] AS x RETURN type(x);
+} {1 {TypeError: type() expects a relationship}}
+
+do_execsql_test types-10.5 {
+  SELECT cypher_check('MATCH (n:Missing) RETURN type(n)') LIKE '%Type mismatch%',
+         cypher_check('MATCH ()-[r:MISSING]->() RETURN length(r)') LIKE '%Type mismatch%',
+         cypher_check('MATCH ()-[r:MISSING]->() RETURN labels(r)') LIKE '%Type mismatch%',
+         cypher_check('MATCH p=() WITH p AS x RETURN labels(x)') LIKE '%Type mismatch%',
+         cypher_check('MATCH p=() WITH * RETURN size(p)') LIKE '%Type mismatch%';
+} {1 1 1 1 1}
+
+do_catchsql_test types-10.6 {
+  MATCH p=(:Item) UNWIND [p] AS x RETURN size(x);
+} {1 {TypeError: size() expects a string or a list}}
+
+# Check every pair against the comparison operator, including adjacent
+# integers that round to the same double at either end of the int64 range.
+do_execsql_test types-11.0 {
+  WITH cases(x) AS (VALUES
+    ('[-9223372036854775808]'),('[-9223372036854775807]'),('[-9223372036854775806]'),
+    ('[-9007199254740993]'),('[-9007199254740992.0]'),('[-0.0]'),('[0]'),
+    ('[9007199254740992.0]'),('[9007199254740993]'),('[9223372036854775806]'),
+    ('[9223372036854775807]'),('[9223372036854775808.0]')),
+  pairs(c,a,b) AS (SELECT cypher_cmp(json(l.x),json(r.x)),
+    cypher_sortkey(json(l.x)),cypher_sortkey(json(r.x)) FROM cases l,cases r)
+  SELECT count(*) FROM pairs WHERE c <> (a>b)-(a<b);
+} {0}
+
+do_execsql_test types-11.1 {
+  UNWIND [[9007199254740993,0],[9007199254740992,9],[9007199254740994,1]] AS xs
+  RETURN xs[1] ORDER BY xs;
+} {9 0 1}
+
+do_execsql_test types-11.2 {
+  WITH cases(x) AS (VALUES ('["a",1]'),('["a\u0000",0]'),('["a\u0000\u0000"]'),
+                           ('[""]'),('["\u0000"]'),('["\u00e9"]'),('["é"]')),
+  pairs(c,a,b) AS (SELECT cypher_cmp(json(l.x),json(r.x)),
+    cypher_sortkey(json(l.x)),cypher_sortkey(json(r.x)) FROM cases l,cases r)
+  SELECT count(*) FROM pairs WHERE c <> (a>b)-(a<b);
+} {0}
+
+# Equal primary keys leave the ordering to the next requested column.
+do_execsql_test types-11.3 {
+  UNWIND [{xs:[1],i:1},{xs:[1.0],i:2}] AS row
+  RETURN row.i ORDER BY row.xs,row.i;
+} {1 2}
+
 finish_test

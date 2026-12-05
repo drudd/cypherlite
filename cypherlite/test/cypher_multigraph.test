@@ -146,4 +146,70 @@ do_execsql_test multigraph-4.0 {
   FROM stops s LEFT JOIN tracks r ON r.src=s.id GROUP BY s.id,s.code ORDER BY s.code;
 }]
 
+# Parallel tracks share their endpoints, but each is a different path.
+do_execsql_test multigraph-5.0 {
+  MATCH p=(:Stop {code:'A'})-[r:TRACK]->(:Stop {code:'B'})
+  MATCH q=(:Stop {code:'A'})-[s:TRACK]->(:Stop {code:'B'})
+  RETURN r.code AS a,s.code AS b,p=q,p<>q,p IN [q] ORDER BY a,b;
+} {ab1 ab1 true false true ab1 ab2 false true false
+   ab2 ab1 false true false ab2 ab2 true false true}
+
+do_execsql_test multigraph-5.1 {
+  MATCH p=(a:Stop {code:'A'})-[r:TRACK {code:'ab1'}]->(b)
+  MATCH q=(b)<-[r]-(a) MATCH x=(a) MATCH y=(b)
+  RETURN p=q,x=y,x=x,a=r,r<>a;
+} {false false true false true}
+
+do_execsql_test multigraph-5.2 {
+  MATCH (a:Stop {code:'D'}) OPTIONAL MATCH (a)-[r:TRACK]->()
+  RETURN a=r,r<>a,length(null);
+} {{} {} {}}
+
+# Combine fixed and variable segments, including zero hops. Compare the
+# length computed during traversal with the materialized relationship list.
+do_execsql_test multigraph-5.3 {
+  MATCH p=(:Stop {code:'A'})-[:TRACK*0..1]->()-[:TRACK]->()-[:FERRY*0..1]->()
+  WITH length(p) AS hops, p AS path
+  RETURN hops, length(path), size(relationships(path)), count(*) ORDER BY hops;
+} {1 1 1 2 2 2 2 6 3 3 3 2}
+
+do_execsql_test multigraph-5.4 {
+  MATCH (d:Stop {code:'D'}) OPTIONAL MATCH p=(d)-[:TRACK*1..2]->()
+  RETURN length(p),size(relationships(p));
+} {{} {}}
+
+do_execsql_test multigraph-5.5 {
+  MATCH (a:Stop {code:'A'})-[r:TRACK {code:'ab1'}]->()
+  WITH [a,r,null] AS items
+  RETURN labels(items[0]),type(items[1]),labels(items[2]),type(items[2]);
+} {{["Stop"]} TRACK {} {}}
+
+do_execsql_test multigraph-5.6 {
+  CREATE p=(:Origin)-[:LEG]->()-[:LEG]->(), q=(:Origin)
+  RETURN length(p),size(relationships(p)),length(q);
+} {2 2 0}
+
+do_execsql_test multigraph-5.7 {
+  MATCH (a:Stop)-[r:TRACK {code:'ab1'}]->()
+  WITH a,r,[a,r,null] AS items
+  RETURN r:TRACK,r:track,r:TRACK|FERRY,items[0]:Stop,items[1]:TRACK,items[2]:Stop;
+} {true false true true true {}}
+
+do_execsql_test multigraph-5.8 {
+  MATCH (d:Stop {code:'D'}) OPTIONAL MATCH (d)-[r]->(m)
+  RETURN m:Stop, r:TRACK, NOT m:Stop, NOT r:TRACK;
+} {{} {} {} {}}
+
+do_execsql_test multigraph-5.9 {
+  CREATE (n:`label\one`)-[r:`type\one`]->()
+  WITH n,r,[n,r] AS items
+  RETURN n:`label\one`, r:`type\one`, items[0]:`label\one`, items[1]:`type\one`;
+} {true true true true}
+
+do_execsql_test multigraph-5.10 {
+  SELECT cypher_has_label(json_array('a"b','c'), 'a"b'),
+         cypher_has_label(json_array('a"b','c'), 'c'),
+         cypher_has_label(json_array('a"b','c'), 'a');
+} {1 1 0}
+
 finish_test

@@ -1,4 +1,4 @@
-# Cypherlite tutorial: graphs inside SQLite
+# <img src="../cypherlite-icon.png" alt="A SQL table joined to three graph nodes" width="80" align="middle"> Cypherlite tutorial: graphs inside SQLite
 
 This tutorial teaches Cypher, the graph query language, using Cypherlite:
 SQLite with Cypher built in. By the end you will have built a small book-club
