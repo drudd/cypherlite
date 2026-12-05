@@ -271,4 +271,16 @@ do_execsql_test types-8.12 {
          cypher_eq(-9223372036854775808, -9223372036854775808.0);
 } {0 -1 1 1}
 
+do_execsql_test types-9.0 {
+  WITH 'T2024-02-29' AS stamp, 'S' AS letter, '' AS empty, '[1]' AS text,
+       [1] AS items, true AS flag, null AS missing
+  RETURN stamp,letter,size(empty),text IS :: STRING,items[0],flag IS :: BOOLEAN,missing;
+} {T2024-02-29 S 0 true 1 true {}}
+
+do_execsql_test types-9.1 {
+  SELECT hex(cypher_unpack(cypher_pack('S'||char(0)||'T'))),
+         typeof(cypher_unpack(cypher_pack(1.0))),
+         cypher_unpack(cypher_pack(1.0000000000000002)) > 1.0;
+} {530054 real 1}
+
 finish_test

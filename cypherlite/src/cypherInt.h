@@ -429,6 +429,7 @@ int cypherCountStatements(const char *zSql);
 CypherConn *cypherConnGet(sqlite3 *db);
 
 /* Temporal values (cypher_temporal.c). */
+#define CYPHER_TEMPORAL_SUBTYPE 84  /* 'T' */
 int cypherTemporalRegister(sqlite3 *db);
 sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);

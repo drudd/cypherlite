@@ -12,10 +12,9 @@
 **   list, map, node, relationship, path
 **             SQL TEXT holding JSON, with the JSON subtype
 **
-** The subtype does not survive a table or a subquery column, so values
-** that pass through one are stored as JSON (json_quote) and read back with
-** cypher_value(), and properties are read with cypher_get() rather than
-** json_extract(), which would turn true into 1.
+** SQLite drops subtypes at a table or subquery boundary. cypher_pack() and
+** cypher_unpack() carry typed values between clauses. Graph properties
+** remain JSON and are read with cypher_get() to preserve booleans.
 **
 ** Functions (all deterministic):
 **   cypher_get(json, key)     property `key` of a JSON object
@@ -532,13 +531,51 @@ static void fnGet(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 }
 
 static void fnValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  const char *z = (const char*)sqlite3_value_text(argv[0]);
   (void)argc;
   if( sqlite3_value_type(argv[0])!=SQLITE_TEXT ){
     sqlite3_result_value(ctx, argv[0]);
+  }else{
+    const char *z = (const char*)sqlite3_value_text(argv[0]);
+    if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    resultFromJson(ctx, z, sqlite3_value_bytes(argv[0]));
+  }
+}
+
+/* Scratch columns carry native numbers and nulls, or JSON for compound
+** values and booleans. Prefix strings and temporals with distinct bytes
+** that cannot start a JSON value. This also preserves embedded NULs. */
+static void fnPack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_value *v = argv[0];
+  const char *z;
+  char *out;
+  int n;
+  (void)argc;
+  if( sqlite3_value_type(v)!=SQLITE_TEXT || sqlite3_value_subtype(v)==JSON_SUBTYPE ){
+    sqlite3_result_value(ctx, v);
     return;
   }
-  resultFromJson(ctx, z, sqlite3_value_bytes(argv[0]));
+  z = (const char*)sqlite3_value_text(v);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  n = sqlite3_value_bytes(v);
+  out = (char*)sqlite3_malloc64((sqlite3_uint64)n+2);
+  if( out==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  out[0] = cypherIsTemporal(v) ? 'T' : 'S';
+  memcpy(out+1, z, n);
+  out[n+1] = 0;
+  sqlite3_result_text64(ctx, out, (sqlite3_uint64)n+1, sqlite3_free, SQLITE_UTF8);
+}
+
+static void fnUnpack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( sqlite3_value_type(argv[0])==SQLITE_TEXT ){
+    const char *z = (const char*)sqlite3_value_text(argv[0]);
+    if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    if( z[0]=='S' || z[0]=='T' ){
+      sqlite3_result_text(ctx, z+1, sqlite3_value_bytes(argv[0])-1, SQLITE_TRANSIENT);
+      if( z[0]=='T' ) sqlite3_result_subtype(ctx, CYPHER_TEMPORAL_SUBTYPE);
+      return;
+    }
+  }
+  fnValue(ctx, argc, argv);
 }
 
 static void fnElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -853,7 +890,6 @@ static void fnSortKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   cvFromValue(&v, argv[0]);
   if( v.k==K_TEMPORAL ){
     s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
-    sqlite3_str_appendchar(s, 1, (char)('0' + cypherTemporalRank(argv[0])));
     cypherTemporalSortKey(argv[0], s);
     n = sqlite3_str_length(s);
     z = sqlite3_str_finish(s);
@@ -1392,6 +1428,8 @@ int cypherValuesRegister(sqlite3 *db){
 #define SUB (SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE)
     { "cypher_get",      2, DET|SQLITE_RESULT_SUBTYPE, fnGet },
     { "cypher_value",    1, DET|SQLITE_RESULT_SUBTYPE, fnValue },
+    { "cypher_pack",     1, DET|SQLITE_SUBTYPE, fnPack },
+    { "cypher_unpack",   1, DET|SQLITE_RESULT_SUBTYPE, fnUnpack },
     { "cypher_elem",     2, DET|SUB, fnElem },
     { "cypher_getv",     2, DET|SUB, fnGetv },
     { "cypher_index",    2, DET|SUB, fnIndex },

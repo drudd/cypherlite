@@ -72,6 +72,70 @@ do_execsql_test multigraph-3.1 {
   ORDER BY firstLeg;
 } {ab1 bc 2 ab2 bc 2}
 
+# Zero hops wins over a self-loop. Between different stations, every parallel
+# track is a shortest one-hop path in both directions.
+do_execsql_test multigraph-3.2 {
+  MATCH p=allShortestPaths((s:Stop)-[:TRACK*0..1]-(t:Stop))
+  RETURN s.code AS src,t.code AS dst,count(*) ORDER BY src,dst;
+} [execsql {
+  SELECT s.code,t.code,count(*) FROM (
+    SELECT id AS src,id AS dst FROM stops UNION ALL
+    SELECT src,dst FROM both_ways WHERE src<>dst
+  ) w JOIN stops s ON s.id=w.src JOIN stops t ON t.id=w.dst
+  GROUP BY s.code,t.code ORDER BY 1,2;
+}]
+
+# Rank only paths that satisfy the lower bound. Both three-hop routes
+# through the loop qualify even though C is reachable from A in two hops.
+do_execsql_test multigraph-3.3 {
+  MATCH p=allShortestPaths((:Stop {code:'A'})-[*3..4]->(dest))
+  WHERE dest.code='C'
+  RETURN [r IN relationships(p) | r.code] AS legs ORDER BY legs;
+} {{["ab1","loop","bc"]} {["ab2","loop","bc"]}}
+
+do_execsql_test multigraph-3.4 {
+  MATCH (s:Stop {code:'C'}), (t:Stop {code:'A'})
+  MATCH p=shortestPath((s)<-[*1..4]-(t))
+  RETURN length(p), relationships(p)[0].code, relationships(p)[1].code IN ['ab1','ab2'];
+} {2 bc true}
+
+do_execsql_test multigraph-3.5 {
+  MATCH (s:Stop {code:'D'})
+  OPTIONAL MATCH p=shortestPath((s)-[:TRACK*1..2]->(:Stop))
+  RETURN s.code, p;
+} {D {}}
+
+# A positive minimum still permits the shortest cycle back to its start.
+# From A there are three pairs of distinct tracks to use, in either order.
+do_execsql_test multigraph-3.6 {
+  MATCH p=allShortestPaths((s:Stop {code:'A'})-[:TRACK*]-(s))
+  RETURN length(p) AS hops,count(*) AS ways;
+} {2 6}
+
+do_execsql_test multigraph-3.7 {
+  MATCH p=allShortestPaths((s:Stop {code:'B'})-[:TRACK*]-(s))
+  RETURN length(p),relationships(p)[0].code;
+} {1 loop}
+
+# An independent reference enumerates every edge-unique walk before taking
+# the minimum for each pair. Compare the tracks in every surviving route.
+do_execsql_test multigraph-3.8 {
+  MATCH p=allShortestPaths((s:Stop)-[:TRACK*]-(t:Stop))
+  RETURN s.code AS src,t.code AS dst,[r IN relationships(p) | r.code] AS legs
+  ORDER BY src,dst,legs;
+} [execsql {
+  WITH RECURSIVE walk(src,dst,hops,used,legs) AS (
+    SELECT src,dst,1,','||id||',',json_array(code) FROM both_ways
+    UNION ALL
+    SELECT w.src,e.dst,w.hops+1,w.used||e.id||',',json_insert(w.legs,'$[#]',e.code)
+    FROM walk w JOIN both_ways e ON w.dst=e.src WHERE instr(w.used,','||e.id||',')=0
+  )
+  SELECT s.code,t.code,w.legs FROM walk w
+  JOIN stops s ON s.id=w.src JOIN stops t ON t.id=w.dst
+  WHERE w.hops=(SELECT min(x.hops) FROM walk x WHERE x.src=w.src AND x.dst=w.dst)
+  ORDER BY 1,2,3;
+}]
+
 # Count rows, physical tracks and distinct destinations separately, including
 # the null-extended row for isolated stop D.
 do_execsql_test multigraph-4.0 {

@@ -1,4 +1,4 @@
-# <img src="cypherlite-logo.png" alt="A table branching into graph nodes" width="80" align="middle"> Cypherlite
+# <img src="cypherlite-logo.png" alt="A SQL table joined to three graph nodes" width="80" align="middle"> Cypherlite
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
 

@@ -1,10 +1,11 @@
-"""Time list reads and the first graph write using a local Cypherlite build.
+"""Time list reads, projections, shortest paths and the first graph write.
 
 Run with Python 3. Set CYPHERLITE_LIB to select a different shared library.
 """
 
 import json
 import sys
+from math import comb
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
@@ -22,6 +23,34 @@ def sample(db, query, params, expected):
     return elapsed
 
 
+def benchmark_paths(db):
+    # Every grid route moves east or south. An express edge replaces the
+    # longer routes to the opposite corner, leaving all other ties intact.
+    side = 5
+    last = side * side - 1
+    db.execute(f"UNWIND range(0,{last}) AS i CREATE (:Stop {{i:i}})")
+    db.execute(f"""MATCH (a:Stop), (b:Stop)
+                   WHERE (a.i % {side} < {side-1} AND b.i = a.i + 1)
+                      OR b.i = a.i + {side} OR (a.i = 0 AND b.i = {last})
+                   CREATE (a)-[:ROUTE]->(b)""")
+    total = sum(comb(x + y, x) for x in range(side) for y in range(side))
+    for fn, expected in (("shortestPath", last),
+                         ("allShortestPaths", total - comb(2 * side - 2, side - 1))):
+        query = (f"MATCH p={fn}((:Stop {{i:0}})-[:ROUTE*1..{2 * side - 2}]->(:Stop)) "
+                 "RETURN count(*)")
+        samples = [sample(db, query, None, expected) for _ in range(10)]
+        print(f"{fn} on {side}x{side} grid: {median(samples[1:]):.3f} ms", flush=True)
+
+    # Three triangles meet at a hub. Each of six neighbors is one hop away,
+    # and each triangle gives two shortest positive-length cycles to the hub.
+    db.execute("CREATE (:Hub)")
+    for _ in range(3):
+        db.execute("MATCH (h:Hub) CREATE (h)-[:LINK]->()-[:LINK]->()-[:LINK]->(h)")
+    query = "MATCH p=allShortestPaths((:Hub)-[:LINK*]-()) RETURN count(*)"
+    samples = [sample(db, query, None, 12) for _ in range(10)]
+    print(f"allShortestPaths on three cycles: {median(samples[1:]):.3f} ms", flush=True)
+
+
 def main():
     # Encode once so changes in Python's JSON encoder do not affect the timing.
     params = {"items": json.dumps(list(range(10_000)), separators=(",", ":"))}
@@ -33,6 +62,11 @@ def main():
             query = f"WITH $items AS xs UNWIND range(0,199) AS i RETURN sum({expr})"
             samples = [sample(db, query, params, expected) for _ in range(10)]
             print(f"{label}: {median(samples[1:]):.3f} ms", flush=True)
+
+        query = "UNWIND range(1,10000) AS i WITH DISTINCT i RETURN sum(i)"
+        samples = [sample(db, query, None, 50_005_000) for _ in range(10)]
+        print(f"10,000 distinct integers through WITH: {median(samples[1:]):.3f} ms", flush=True)
+        benchmark_paths(db)
 
     samples = []
     for _ in range(55):
