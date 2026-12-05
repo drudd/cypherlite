@@ -87,8 +87,8 @@ do_execsql_test lang-3.4 {
 } {1}
 
 do_catchsql_test lang-3.5 {
-  CALL db.labels() YIELD label RETURN label;
-} {1 {ProcedureError: There is no procedure with the name `db.labels`}}
+  CALL db.nosuch() YIELD label RETURN label;
+} {1 {ProcedureError: There is no procedure with the name `db.nosuch`}}
 
 # --- FOREACH --------------------------------------------------------------------------
 do_execsql_test lang-4.0 {

@@ -19,6 +19,10 @@
 ** Internal:
 **   cypher_exec(token, script, final, names, params...)  see fnExec
 **
+** The openCypher 9 reference's example user-defined functions:
+**   org.opencypher.function.example.join(list [, delimiter])
+**   org.opencypher.function.example.longestString(string)   an aggregate
+**
 ** Older names kept for compatibility: cypher_prop, cypher_labels,
 ** cypher_type, cypher_id.
 */
@@ -667,6 +671,55 @@ static void fnProp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_finalize(pStmt);
 }
 
+/* ------------------------------------------------------------------ */
+/* The openCypher 9 reference's example user-defined functions. Any SQL */
+/* function with a dotted name can be called from Cypher this way.      */
+/* ------------------------------------------------------------------ */
+
+/* org.opencypher.function.example.join(list [, delimiter = ',']) */
+static void fnExampleJoin(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3 *db = sqlite3_context_db_handle(ctx);
+  sqlite3_stmt *pStmt = 0;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( sqlite3_prepare_v2(db,
+        "SELECT group_concat(CAST(value AS TEXT), ?2) FROM json_each(?1)", -1, &pStmt, 0)!=SQLITE_OK ){
+    sqlite3_result_error(ctx, sqlite3_errmsg(db), -1);
+    return;
+  }
+  sqlite3_bind_value(pStmt, 1, argv[0]);
+  if( argc>1 ) sqlite3_bind_value(pStmt, 2, argv[1]);
+  else sqlite3_bind_text(pStmt, 2, ",", 1, SQLITE_STATIC);
+  if( sqlite3_step(pStmt)==SQLITE_ROW ){
+    sqlite3_result_value(ctx, sqlite3_column_value(pStmt, 0));
+  }else{
+    sqlite3_result_error(ctx, "TypeError: join() expects a list", -1);
+  }
+  sqlite3_finalize(pStmt);
+}
+
+/* org.opencypher.function.example.longestString(string): an aggregate */
+typedef struct LongestCtx LongestCtx;
+struct LongestCtx { char *z; int n; };
+static void longestStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  LongestCtx *p = (LongestCtx*)sqlite3_aggregate_context(ctx, sizeof(LongestCtx));
+  const char *z;
+  int n;
+  (void)argc;
+  if( p==0 || sqlite3_value_type(argv[0])!=SQLITE_TEXT ) return;
+  z = (const char*)sqlite3_value_text(argv[0]);
+  n = sqlite3_value_bytes(argv[0]);
+  if( p->z && n<=p->n ) return;
+  sqlite3_free(p->z);
+  p->z = sqlite3_mprintf("%.*s", n, z);
+  p->n = p->z ? n : 0;
+}
+static void longestFinal(sqlite3_context *ctx){
+  LongestCtx *p = (LongestCtx*)sqlite3_aggregate_context(ctx, 0);
+  if( p==0 || p->z==0 ) return;
+  sqlite3_result_text(ctx, p->z, p->n, sqlite3_free);
+  p->z = 0;
+}
+
 /* cypher_sql(TEXT): the SQL that Cypherlite compiles the Cypher TEXT to. */
 static void fnSql(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *z = (const char*)sqlite3_value_text(argv[0]);
@@ -905,6 +958,8 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_labels",        1, DET, fnPassthrough },
     { "cypher_type",          1, DET, fnPassthrough },
     { "cypher_id",            1, DET, fnPassthrough },
+    { "org.opencypher.function.example.join", 1, DET, fnExampleJoin },
+    { "org.opencypher.function.example.join", 2, DET, fnExampleJoin },
 #undef DET
 #undef SUB
   };
@@ -914,6 +969,9 @@ int cypherFuncsRegister(sqlite3 *db){
                                  0, aFunc[i].x, 0, 0);
     if( rc!=SQLITE_OK ) return rc;
   }
+  rc = sqlite3_create_function(db, "org.opencypher.function.example.longestString", 1,
+                               SQLITE_UTF8|SQLITE_INNOCUOUS, 0, 0, longestStep, longestFinal);
+  if( rc!=SQLITE_OK ) return rc;
   rc = cypherValuesRegister(db);
   if( rc!=SQLITE_OK ) return rc;
   rc = cypherTemporalRegister(db);

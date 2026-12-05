@@ -897,6 +897,62 @@ static void fnFraction(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_result_double(ctx, r);
 }
 
+/* min() and max() in Cypher's orderability: values of different types
+** order by type (... string < boolean < number), NaN above every number. */
+static int orderCmp(CVal *a, CVal *b){
+  int c;
+  if( a->k==K_NULL || b->k==K_NULL ) return a->k==b->k ? 0 : a->k==K_NULL ? 1 : -1;
+  if( a->k!=b->k ) return a->k<b->k ? -1 : 1;
+  if( a->k==K_LIST ){
+    /* element by element, in orderability (lists of mixed types) */
+    ListIter la, lb;
+    int i;
+    memset(&la, 0, sizeof(la));
+    memset(&lb, 0, sizeof(lb));
+    jArrayEach(a->z, a->z+a->n, listCollect, &la);
+    jArrayEach(b->z, b->z+b->n, listCollect, &lb);
+    c = 0;
+    for(i=0; i<la.n && i<lb.n && c==0; i++) c = orderCmp(&la.aVal[i], &lb.aVal[i]);
+    if( c==0 ) c = la.n<lb.n ? -1 : la.n>lb.n ? 1 : 0;
+    sqlite3_free(la.aVal);
+    sqlite3_free(lb.aVal);
+    return c;
+  }
+  if( a->k==K_NUM ){
+    int na = !a->bInt && a->r!=a->r, nb = !b->bInt && b->r!=b->r;
+    if( na || nb ) return na==nb ? 0 : na ? 1 : -1;
+  }
+  c = cvCmp(a, b);
+  return c==-2 ? 0 : c;
+}
+typedef struct MinMaxCtx MinMaxCtx;
+struct MinMaxCtx { sqlite3_value *pBest; };
+static void minMaxStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  MinMaxCtx *p = (MinMaxCtx*)sqlite3_aggregate_context(ctx, sizeof(MinMaxCtx));
+  int bMax = sqlite3_user_data(ctx)!=0;
+  CVal a, b;
+  (void)argc;
+  if( p==0 ) return;
+  cvFromValue(&a, argv[0]);
+  if( a.k==K_NULL ) return;
+  if( p->pBest ){
+    int c;
+    cvFromValue(&b, p->pBest);
+    c = orderCmp(&a, &b);
+    if( bMax ? c<=0 : c>=0 ) return;
+    sqlite3_value_free(p->pBest);
+  }
+  p->pBest = sqlite3_value_dup(argv[0]);
+  if( p->pBest==0 ) sqlite3_result_error_nomem(ctx);
+}
+static void minMaxFinal(sqlite3_context *ctx){
+  MinMaxCtx *p = (MinMaxCtx*)sqlite3_aggregate_context(ctx, 0);
+  if( p==0 || p->pBest==0 ) return;
+  sqlite3_result_value(ctx, p->pBest);
+  sqlite3_value_free(p->pBest);
+  p->pBest = 0;
+}
+
 /* stDev (sample) and stDevP (population), with Welford's algorithm. */
 typedef struct StdevCtx StdevCtx;
 struct StdevCtx { sqlite3_int64 n; double mean; double m2; };
@@ -1314,6 +1370,13 @@ int cypherValuesRegister(sqlite3 *db){
                                  0, aFunc[i].x, 0, 0);
     if( rc!=SQLITE_OK ) return rc;
   }
+  rc = sqlite3_create_function(db, "cypher_min", 1,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, minMaxStep, minMaxFinal);
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "cypher_max", 1,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, (void*)1, 0, minMaxStep, minMaxFinal);
+  }
+  if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_function(db, "cypher_stdev", 1, SQLITE_UTF8|SQLITE_INNOCUOUS,
                                0, 0, stdevStep, stdevFinal);
   if( rc==SQLITE_OK ){

@@ -8,11 +8,15 @@ The reference is published by the openCypher project under the Apache License
 2.0; see [NOTICE](NOTICE). The queries and expected results below are copied
 from it, and the example graphs are transcribed from its figures.
 
-This suite measures how much of openCypher 9 Cypherlite supports. Many
-examples use features Cypherlite does not implement yet (for example `CALL`
-procedures, `shortestPath`, temporal and spatial functions), so failures here
-are expected and tracked over time. It does not decide whether the build
-passes; the core suite (`cypherlite/test/*.test`) does.
+This suite measures how much of openCypher 9 Cypherlite supports; all 245
+examples pass. It is ratcheted: a run in which fewer pass than
+`cypherlite/test/baseline.txt` records fails.
+
+Where the reference contradicts itself, the expectation follows the
+language rules it describes, and the example's `notes` say so: two column
+headers printed differently from the query text (`unwind-02`,
+`string-functions-10`), and `mandatory-match-02`, which the reference shows
+without data, so on the empty graph it runs on it must fail.
 
 ## Files
 

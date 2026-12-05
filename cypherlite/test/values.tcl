@@ -148,8 +148,14 @@ proc values::Map {text posVar {valueParser values::Disp}} {
       error "bad map key"
     }
     values::Ws $text pos
-    if {[string index $text $pos] ne ":"} { error "expected :" }
-    incr pos
+    # {key: value}, or {key -> value} as the openCypher 9 reference prints maps
+    if {[string index $text $pos] eq ":"} {
+      incr pos
+    } elseif {[string range $text $pos [expr {$pos + 1}]] eq "->"} {
+      incr pos 2
+    } else {
+      error "expected :"
+    }
     dict set d $key [$valueParser $text pos]
     values::Ws $text pos
     set c [string index $text $pos]

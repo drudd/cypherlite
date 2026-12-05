@@ -1814,14 +1814,14 @@
    "query": "MANDATORY MATCH (u:User {id: $user})\nMANDATORY MATCH (c:City {name: $city})\nMANDATORY MATCH (old:Product {id: $product})<-[:BOUGHT]-(u)\nMATCH (store)-[:IN]->(c),\n(store)-[:SELLS]->(new:Product),\n(new)-[:MADE_BY]->(brand)<-[:MADE_BY]-(old)\nWHERE new.availability > 0 AND new.category = old.category\nRETURN store, count(DISTINCT new) AS offers\nORDER BY offers",
    "params": {},
    "expect": {
-    "kind": "rows",
+    "kind": "error",
     "columns": [],
     "rows": [],
     "ordered": true,
     "stats": {}
    },
-   "check": "no-error",
-   "notes": "'Query 2', the MANDATORY MATCH rewrite of Query 1. The reference gives no graph, no parameter values ($user, $city, $product) and no result. By the described semantics it fails when any MANDATORY MATCH finds nothing, so on an empty graph it would raise an error; it only runs cleanly with matching data and parameters."
+   "check": "exact",
+   "notes": "'Query 2', the MANDATORY MATCH rewrite of Query 1. The reference gives no graph, no parameter values ($user, $city, $product) and no result. By the semantics it describes, a MANDATORY MATCH that finds nothing is an error, so on the empty graph this example runs on it must fail."
   },
   {
    "id": "return-01",
@@ -2174,7 +2174,7 @@
    "expect": {
     "kind": "rows",
     "columns": [
-     "set"
+     "SET"
     ],
     "rows": [
      [
@@ -2185,7 +2185,7 @@
     "stats": {}
    },
    "check": "exact",
-   "notes": "The reference prints the column header in lower case (\"set\") although the query aliases it AS SET."
+   "notes": "The reference prints the column header in lower case (\"set\"), but the query aliases it AS SET and a column is named by its alias, so the expected header is SET."
   },
   {
    "id": "unwind-03",
@@ -6279,7 +6279,7 @@
     "columns": [
      "toString(11.5)",
      "toString('already a string')",
-     "toString(true)"
+     "toString(TRUE )"
     ],
     "rows": [
      [
@@ -6292,7 +6292,7 @@
     "stats": {}
    },
    "check": "exact",
-   "notes": "The reference prints the third column header as toString(true) although the query text is toString(TRUE )."
+   "notes": "The reference prints the third column header as toString(true), but the query text is toString(TRUE ) and an unaliased column is named by the expression as written, so the expected header is toString(TRUE )."
   },
   {
    "id": "string-functions-11",

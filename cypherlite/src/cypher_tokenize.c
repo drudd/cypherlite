@@ -147,6 +147,7 @@ static int lexParam(CypherParse *p, CypherToken *pOut){
 }
 
 static int lexOne(CypherParse *p, CypherToken *pOut){
+  pOut->bQuoted = 0;
   skipTrivia(p);
   if( p->zCursor[0]==0 ){
     pOut->z = p->zCursor;
@@ -182,6 +183,7 @@ static int lexOne(CypherParse *p, CypherToken *pOut){
     pOut->z = zStart;
     pOut->n = (int)(p->zCursor - zStart);
     pOut->iLine = iLine;
+    pOut->bQuoted = 1;
     pOut->iCol = iCol;
     advance(p, 1);
     return CYPH_TK_ID;

@@ -31,6 +31,7 @@ struct CypherToken {
   int n;
   int iLine;
   int iCol;
+  int bQuoted;        /* a `quoted` name */
 };
 
 /*
@@ -69,6 +70,7 @@ void cypherStrFree(CypherStr*);
 #define CYPH_CLAUSE_UNION         13  /* separator: UNION [ALL] */
 #define CYPH_CLAUSE_CALL          14  /* CALL { pSub } */
 #define CYPH_CLAUSE_FOREACH       15  /* FOREACH (zUnwindAlias IN pUnwindExpr | pSub) */
+#define CYPH_CLAUSE_MANDATORY_MATCH 16 /* MANDATORY MATCH: MATCH that fails when a row has no match */
 
 /*
 ** Expression kinds.
@@ -241,7 +243,9 @@ struct CypherClause {
   int bAll;
   /* CALL { ... } and FOREACH: the clauses inside */
   CypherClause *pSub;
-  char *zProc;        /* CALL name(...): a procedure (not supported) */
+  char *zProc;        /* CALL name(...): the procedure (db.labels), see pProj for YIELD */
+  CypherExprList *pProcArgs;  /* its arguments, if given in ( ) */
+  int bProcArgs;      /* ( ) was given (else arguments come from parameters) */
   /* DELETE / DETACH DELETE */
   CypherExprList *pDelTargets;
   /* link */

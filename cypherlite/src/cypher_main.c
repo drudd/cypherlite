@@ -333,6 +333,8 @@ int sqlite3CypherSniffDialect(const char *zSql){
    || icmp(id,n,"CALL")
    || icmp(id,n,"FOREACH")
    || icmp(id,n,"OPTIONAL")
+   || icmp(id,n,"MANDATORY")
+   || icmp(id,n,"CYPHER")
    || icmp(id,n,"MERGE")
    || icmp(id,n,"UNWIND")
    || icmp(id,n,"RETURN")

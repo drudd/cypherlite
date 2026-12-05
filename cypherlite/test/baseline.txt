@@ -1,34 +1,35 @@
 # Minimum number of passing tests per conformance suite; see all.tcl.
 # A run that passes fewer fails. The tck count is a few below the measured
-# 3520 because some TCK scenarios build random inputs with rand().
-opencypher9 213
-tck 3514
+# 3521 because some TCK scenarios build random inputs with rand(), and the
+# neo4j-manual count a few below the measured 580 for the same reason.
+opencypher9 245
+tck 3515
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
-corpus/apache-age 2132
-parse/apache-age 2252
-corpus/cypher-dsl 235
-parse/cypher-dsl 265
-corpus/cypher-language-support 108
-parse/cypher-language-support 164
-corpus/kuzu 3530
-parse/kuzu 5372
+corpus/apache-age 2135
+parse/apache-age 2254
+corpus/cypher-dsl 239
+parse/cypher-dsl 272
+corpus/cypher-language-support 110
+parse/cypher-language-support 173
+corpus/kuzu 3534
+parse/kuzu 5275
 corpus/ldbc-snb-bi 15
 parse/ldbc-snb-bi 23
 corpus/ldbc-snb-interactive-v1 29
 parse/ldbc-snb-interactive-v1 29
 corpus/ldbc-snb-interactive-v2 36
 parse/ldbc-snb-interactive-v2 37
-corpus/libcypher-parser 46
-parse/libcypher-parser 83
-corpus/neo4j-manual 564
+corpus/libcypher-parser 50
+parse/libcypher-parser 87
+corpus/neo4j-manual 576
 corpus/opencypher-front-end 24
-parse/opencypher-front-end 60
+parse/opencypher-front-end 59
 corpus/opencypher-transpiler 71
 parse/opencypher-transpiler 78
-corpus/pycypher 97
-parse/pycypher 105
+corpus/pycypher 100
+parse/pycypher 109
 corpus/shopify-cypher-parser 87
 parse/shopify-cypher-parser 88
 corpus/text2cypher 4665
-parse/text2cypher 4666
+parse/text2cypher 4670

@@ -1,0 +1,217 @@
+# 2026 December 4
+#
+# Tests for the openCypher 9 features that the reference's examples
+# (cypherlite/test/opencypher9/) use: procedures (CALL ... YIELD),
+# user-defined functions, MANDATORY MATCH, UNION of queries that write,
+# pattern expressions as lists of paths, min()/max() over mixed types,
+# `quoted` names with any characters, parameter maps in CREATE, map
+# projection column names and the CYPHER version prefix.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test oc9-0.0 {
+  CREATE (a:Person:Swedish {name: 'Andres', age: 36}), (b:Person {name: 'Peter'}),
+         (c:City {name: 'Malmo'}),
+         (a)-[:KNOWS {since: 2012}]->(b), (a)-[:LIVES_IN]->(c), (b)-[:KNOWS]->(a);
+} {}
+
+# --- Procedures ------------------------------------------------------------------------
+do_execsql_test oc9-1.0 {
+  CALL db.labels() YIELD label RETURN label ORDER BY label;
+} {City Person Swedish}
+
+do_execsql_test oc9-1.1 {
+  CALL db.labels;
+} {/^(City|Person|Swedish)( (City|Person|Swedish)){2}$/}
+
+do_execsql_test oc9-1.2 {
+  CALL `db`.`relationshipTypes`() YIELD relationshipType AS t RETURN t ORDER BY t;
+} {KNOWS LIVES_IN}
+
+do_execsql_test oc9-1.3 {
+  CALL db.propertyKeys() YIELD propertyKey AS prop
+  MATCH (n) WHERE n[prop] IS NOT NULL
+  RETURN prop, count(n) AS c ORDER BY prop;
+} {age 1 name 3}
+
+do_execsql_test oc9-1.4 {
+  CALL db.labels() YIELD label WHERE label STARTS WITH 'P' RETURN count(label);
+} {1}
+
+do_execsql_test oc9-1.5 {
+  CALL dbms.procedures() YIELD name, signature WHERE name = 'db.labels' RETURN signature;
+} {{db.labels() :: (label :: STRING?)}}
+
+do_catchsql_test oc9-1.6 {
+  MATCH (n) CALL db.labels() RETURN n;
+} {1 {SyntaxError: Procedure call inside a query does not support naming results implicitly (name explicitly using `YIELD` instead)}}
+
+do_catchsql_test oc9-1.7 {
+  CALL db.labels() YIELD nosuch RETURN nosuch;
+} {1 {SyntaxError: Unknown procedure output: `nosuch`}}
+
+do_catchsql_test oc9-1.8 {
+  CALL db.labels(1);
+} {/^1 .SyntaxError: Procedure call does not provide the required number of arguments: got 1 expected 0/}
+
+# addNodeToIndex(indexName, node, propKey = 'name'), with a node or its id
+do_execsql_test oc9-1.9 {
+  MATCH (n:Person {name: 'Andres'})
+  CALL org.opencypher.procedure.example.addNodeToIndex('people', n);
+  MATCH (n:Person {name: 'Peter'})
+  CALL org.opencypher.procedure.example.addNodeToIndex('people', id(n), 'name');
+  SELECT index_name, value FROM cypher_node_index ORDER BY value;
+} {people Andres people Peter}
+
+do_execsql_test oc9-1.10 {
+  .parameter init
+  .parameter set $indexName 'ages'
+  .parameter set $node 1
+  .parameter set $propKey 'age'
+  CALL org.opencypher.procedure.example.addNodeToIndex;
+  SELECT count(*) FROM cypher_node_index WHERE index_name = 'ages';
+} {1}
+
+# --- User-defined functions --------------------------------------------------------------
+do_execsql_test oc9-2.0 {
+  MATCH (n:Person) WITH n ORDER BY n.name
+  RETURN org.opencypher.function.example.join(collect(n.name)) AS names,
+         org.opencypher.function.example.join(['a', 'b'], '-') AS ab;
+} {Andres,Peter a-b}
+
+do_execsql_test oc9-2.1 {
+  MATCH (n) RETURN org.opencypher.function.example.longestString(n.name) AS longest;
+} {Andres}
+
+do_execsql_test oc9-2.2 {
+  MATCH (n) RETURN labels(n)[0] AS l, org.opencypher.function.example.longestString(n.name) AS longest
+  ORDER BY l;
+} {City Malmo Person Andres}
+
+do_catchsql_test oc9-2.3 {
+  RETURN org.example.nosuch(1);
+} {1 {SyntaxError: Unknown function 'org.example.nosuch'}}
+
+# --- MANDATORY MATCH -----------------------------------------------------------------------
+do_execsql_test oc9-3.0 {
+  MANDATORY MATCH (a:Person {name: 'Andres'})-[:LIVES_IN]->(c) RETURN c.name;
+} {Malmo}
+
+do_catchsql_test oc9-3.1 {
+  MATCH (p:Person) MANDATORY MATCH (p)-[:LIVES_IN]->(c) RETURN p.name, c.name;
+} {1 {EntityNotFound: MANDATORY MATCH found no match}}
+
+do_catchsql_test oc9-3.2 {
+  MANDATORY MATCH (x:Nobody) MATCH (n) RETURN count(n);
+} {1 {EntityNotFound: MANDATORY MATCH found no match}}
+
+# --- UNION of queries that write ----------------------------------------------------------------
+do_execsql_test oc9-4.0 {
+  CREATE (a:X {v: 1}) RETURN a.v AS v
+  UNION
+  MATCH (x:X) CREATE (:Y) RETURN x.v AS v;
+} {1}
+
+do_execsql_test oc9-4.1 {
+  MATCH (x:X) CREATE (:X {v: 2}) RETURN count(*) AS c
+  UNION ALL
+  MATCH (x:X) RETURN count(*) AS c;
+} {1 2}
+
+do_catchsql_test oc9-4.2 {
+  CREATE (a:X) RETURN a AS one
+  UNION
+  CREATE (b:X) RETURN b AS two;
+} {1 {SyntaxError: All sub queries in a UNION must have the same column names}}
+
+# --- Pattern expressions are lists of paths ---------------------------------------------------
+do_execsql_test oc9-5.0 {
+  MATCH (a {name: 'Andres'}) RETURN size((a)-->()) AS out, size((a)-->()-->()) AS two;
+} {2 1}
+
+do_execsql_test oc9-5.1 {
+  MATCH (a {name: 'Andres'}) RETURN [p IN (a)-[:KNOWS]->() | last(nodes(p)).name] AS l;
+} {{["Peter"]}}
+
+do_execsql_test oc9-5.2 {
+  MATCH (a:Person) WHERE (a)-[:LIVES_IN]->() RETURN a.name;
+} {Andres}
+
+do_catchsql_test oc9-5.3 {
+  MATCH (a:Person) RETURN (a)-->(b);
+} {1 {SyntaxError: Variable `b` not defined (a pattern expression cannot introduce new variables)}}
+
+# --- min() and max() order mixed types -----------------------------------------------------------
+do_execsql_test oc9-6.0 {
+  UNWIND [1, 'a', NULL, 0.2, 'b', '1', '99'] AS v RETURN max(v), min(v);
+} {1 1}
+
+do_execsql_test oc9-6.1 {
+  UNWIND [[1, 'a', 89], [1, 2]] AS v RETURN max(v), min(v);
+} {{[1,2]} {[1,"a",89]}}
+
+do_execsql_test oc9-6.2 {
+  UNWIND ['c', 'a', 'b'] AS v RETURN min(v), max(v), min(DISTINCT v);
+} {a c a}
+
+# --- `quoted` names ----------------------------------------------------------------------------
+do_execsql_test oc9-7.0 {
+  CREATE (:`My Label` {`a key`: 1})-[:`TYPE WITH SPACE`]->(:`It's`);
+  MATCH (`the node`:`My Label`)-[r:`TYPE WITH SPACE`]->(m:`It's`)
+  RETURN `the node`.`a key`, type(r), labels(m);
+} {1 {TYPE WITH SPACE} {["It's"]}}
+
+do_execsql_test oc9-7.1 {
+  MATCH (n:`My Label`) SET n.`it's` = 'yes', n:`New Label` REMOVE n.`a key`
+  RETURN n.`it's`, keys(n), labels(n);
+} {yes {["it's"]} {["My Label","New Label"]}}
+
+do_execsql_test oc9-7.2 {
+  MATCH (n:`x') OR 1=1 --`) RETURN count(n);
+} {0}
+
+do_catchsql_test oc9-7.3 {
+  CREATE INDEX FOR (n:`My Label`) ON (n.name);
+} {1 {SyntaxError: an index or constraint needs a label or type without special characters}}
+
+# --- Parameter maps in CREATE -------------------------------------------------------------------
+do_execsql_test oc9-8.0 {
+  .parameter init
+  .parameter set $props '{"name": "Andres", "position": "Developer"}'
+  CREATE (n:Hire $props) RETURN n.name, n.position;
+} {Andres Developer}
+
+do_execsql_test oc9-8.1 {
+  .parameter init
+  .parameter set $props '{"name": "Andres", "position": "Boss"}'
+  MATCH (n:Hire) SET n = $props RETURN properties(n);
+} {{{"name":"Andres","position":"Boss"}}}
+
+do_catchsql_test oc9-8.2 {
+  .parameter init
+  .parameter set $props '{"name": "Andres"}'
+  MATCH (n:Hire $props) RETURN n;
+} {/^1 .SyntaxError: InvalidParameterUse: /}
+
+do_catchsql_test oc9-8.3 {
+  .parameter init
+  .parameter set $props '{"name": "Andres"}'
+  MERGE (n:Hire $props) RETURN n;
+} {/^1 .SyntaxError: Parameter maps cannot be used in MERGE patterns/}
+
+# --- Map projection column names, CYPHER prefix ------------------------------------------------
+do_execsql_test oc9-9.0 {
+  .headers on
+  MATCH (n:City) RETURN n {.name};
+} {n {{"name":"Malmo"}}}
+
+do_execsql_test oc9-9.1 {
+  CYPHER 9 MATCH (n:City) RETURN n.name;
+} {Malmo}
+
+do_execsql_test oc9-9.2 {
+  CYPHER runtime=slotted RETURN 1;
+} {1}
+
+finish_test

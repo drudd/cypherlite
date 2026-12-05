@@ -89,6 +89,9 @@ struct Translator {
   char *zLastStage;  /* read mode: the SELECT of the latest stage */
   int nSaveMax;
   int iBlock;        /* id of the current block */
+  char **azProcOut;   /* the variables a CALL procedure YIELDed */
+  int nProcOut;
+  char *zRawReturn;   /* the final RETURN's plain SELECT (see compileReturn) */
 };
 
 typedef struct Col Col;
@@ -313,7 +316,8 @@ static int containsAgg(CypherExpr *e){
   int i;
   if( e==0 ) return 0;
   if( e->eOp==CYPH_EXPR_PATTERN ) return 0;
-  if( e->eOp==CYPH_EXPR_FUNC && isAggName(e->zStr) ) return 1;
+  if( e->eOp==CYPH_EXPR_FUNC && (isAggName(e->zStr) || e->iVal==1) ) return 1;   /* iVal: user-defined aggregate */
+
   if( containsAgg(e->pLeft) || containsAgg(e->pRight) ) return 1;
   for(i=0; e->pList && i<e->pList->nExpr; i++){
     if( containsAgg(e->pList->apExpr[i]) ) return 1;
@@ -400,9 +404,9 @@ static void emitVarRef(Translator *t, CypherStr *o, const char *zName){
 static void emitPropAccess(Translator *t, CypherStr *o, CypherExpr *e){
   Var *v = exprVar(t, e->pLeft);
   if( isEntity(v) ){
-    cypherStrAppendf(o, "cypher_get(%s.properties,'%s')", v->zAlias, e->zStr);
+    cypherStrAppendf(o, "cypher_get(%s.properties,'%q')", v->zAlias, e->zStr);
   }else{
-    cypherStrAppendf(o, "cypher_getv(%s,'%s')", exprSql(t, e->pLeft), e->zStr);
+    cypherStrAppendf(o, "cypher_getv(%s,'%q')", exprSql(t, e->pLeft), e->zStr);
   }
 }
 
@@ -719,6 +723,15 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     return;
   }
 
+  if( (sqlite3_stricmp(zFn,"min")==0 || sqlite3_stricmp(zFn,"max")==0) && nArg(e)==1 ){
+    /* by Cypher's orderability, which orders mixed types */
+    cypherStrAppendf(o, "cypher_%s(%s", sqlite3_stricmp(zFn,"min")==0 ? "min" : "max",
+                     e->iOp==1 ? "DISTINCT " : "");
+    emitExpr(t, o, a0);
+    cypherStrAppend(o, ")", 1);
+    return;
+  }
+
   /* Renamed functions. */
   for(i=0; azFuncMap[i]; i+=2){
     if( sqlite3_stricmp(zFn, azFuncMap[i])==0 ){
@@ -749,7 +762,7 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     sqlite3_finalize(pStmt);
     cypherStrFree(&q);
   }
-  cypherStrAppendf(o, "%s(", zFn);
+  cypherStrAppendf(o, "\"%w\"(", zFn);
   if( e->iOp==1 ) cypherStrAppend(o, "DISTINCT ", -1);
   emitArgs(t, o, e, 0);
   cypherStrAppend(o, ")", 1);
@@ -838,6 +851,25 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e);
 static int hasPropColumn(Translator *t, int bRel, const char *zKey);
 static void matchPatterns(Translator *t, CypherPattern **ap, int n, CypherExpr *pWhere);
 
+/* A pattern in an expression cannot introduce variables: 1 if all of its
+** variables are bound, else 0 with an error. */
+static int patternVarsBound(Translator *t, CypherPattern *pat){
+  int i;
+  for(i=0; i<pat->nNode; i++){
+    if( pat->apNode[i]->zVar && !scopeLookup(t, pat->apNode[i]->zVar) ){
+      cypherParseError(t->p, "Variable `%s` not defined (a pattern expression cannot"
+                       " introduce new variables)", pat->apNode[i]->zVar);
+      return 0;
+    }
+    if( i<pat->nNode-1 && pat->apRel[i]->zVar && !scopeLookup(t, pat->apRel[i]->zVar) ){
+      cypherParseError(t->p, "Variable `%s` not defined (a pattern expression cannot"
+                       " introduce new variables)", pat->apRel[i]->zVar);
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static char *predSql(Translator *t, CypherExpr *e){
   CypherStr s;
   cypherStrInit(&s);
@@ -878,7 +910,7 @@ static int isBoolKind(CypherExpr *e){
     case CYPH_EXPR_AND: case CYPH_EXPR_OR: case CYPH_EXPR_XOR: case CYPH_EXPR_NOT:
     case CYPH_EXPR_IS_NULL: case CYPH_EXPR_IS_NOT_NULL: case CYPH_EXPR_IN:
     case CYPH_EXPR_STARTS: case CYPH_EXPR_ENDS: case CYPH_EXPR_CONTAINS:
-    case CYPH_EXPR_REGEX: case CYPH_EXPR_LABEL_TEST: case CYPH_EXPR_PATTERN:
+    case CYPH_EXPR_REGEX: case CYPH_EXPR_LABEL_TEST:
     case CYPH_EXPR_QUANT:
       return 1;
     case CYPH_EXPR_PATCOMP:
@@ -1054,7 +1086,7 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
         if( pBase->pRight ){
           labelExprSql(t, o, zLabels, pBase->pRight);
         }else{
-          cypherStrAppendf(o, "cypher_has_label(%s,'%s')", zLabels, pBase->zStr);
+          cypherStrAppendf(o, "cypher_has_label(%s,'%q')", zLabels, pBase->zStr);
         }
       }
       cypherStrAppend(o, ")", 1);
@@ -1062,17 +1094,7 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
     }
     case CYPH_EXPR_PATTERN: {
       char *zSub;
-      CypherPattern *pat = e->pPattern;
-      for(i=0; i<pat->nNode; i++){
-        if( pat->apNode[i]->zVar && !scopeLookup(t, pat->apNode[i]->zVar) ){
-          cypherParseError(t->p, "Variable `%s` not defined (a pattern predicate cannot"
-                           " introduce new variables)", pat->apNode[i]->zVar);
-        }
-        if( i<pat->nNode-1 && pat->apRel[i]->zVar && !scopeLookup(t, pat->apRel[i]->zVar) ){
-          cypherParseError(t->p, "Variable `%s` not defined (a pattern predicate cannot"
-                           " introduce new variables)", pat->apRel[i]->zVar);
-        }
-      }
+      patternVarsBound(t, e->pPattern);
       zSub = existsSubquery(t, &e->pPattern, 1, 0);
       cypherStrAppendf(o, "EXISTS (%s)", zSub ? zSub : "SELECT 1");
       return;
@@ -1324,10 +1346,34 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE json_set(%s", zNull, zBase);
       for(i=0; i<e->pList->nExpr; i++){
         if( strcmp(e->azKeys[i], ".*")==0 ) continue;
-        cypherStrAppendf(o, ",'$.%s',", e->azKeys[i]);
+        cypherStrAppendf(o, ",'$.\"%q\"',", e->azKeys[i]);
         emitExpr(t, o, e->pList->apExpr[i]);
       }
       cypherStrAppend(o, ") END)", -1);
+      break;
+    }
+    case CYPH_EXPR_PATTERN: {
+      /* A pattern used as a value is the list of the paths that match it
+      ** (openCypher 9), that is [p = pattern | p]. As a predicate (WHERE,
+      ** AND, NOT) it is compiled by emitPred() as EXISTS. */
+      CypherPattern *pc = (CypherPattern*)cypherAlloc(t->p, sizeof(CypherPattern));
+      CypherExpr *ec = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
+      CypherExpr *ev = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
+      CypherExprList *pl = (CypherExprList*)cypherAlloc(t->p, sizeof(CypherExprList));
+      CypherExpr **ap1 = (CypherExpr**)cypherAlloc(t->p, sizeof(CypherExpr*));
+      if( pc==0 || ec==0 || ev==0 || pl==0 || ap1==0 ) return;
+      if( !patternVarsBound(t, e->pPattern) ) return;
+      *pc = *e->pPattern;
+      pc->zPathVar = tPrintf(t, " path%d", ++t->iAlias);
+      ev->eOp = CYPH_EXPR_VAR;
+      ev->zStr = pc->zPathVar;
+      ap1[0] = ev;
+      pl->nExpr = pl->nAlloc = 1;
+      pl->apExpr = ap1;
+      ec->eOp = CYPH_EXPR_PATCOMP;
+      ec->pPattern = pc;
+      ec->pList = pl;
+      emitExpr(t, o, ec);
       break;
     }
     case CYPH_EXPR_PATCOMP: {
@@ -1450,9 +1496,18 @@ static char *propCond(Translator *t, int bRel, const char *zProps, const char *z
       int n = (int)strlen(zProps) - 10;   /* strip "properties" */
       return tPrintf(t, "%.*s\"prop_%w\" = %s", n, zProps, zKey, v);
     }
-    return tPrintf(t, "cypher_get(%s,'%s') = %s", zProps, zKey, v);
+    return tPrintf(t, "cypher_get(%s,'%q') = %s", zProps, zKey, v);
   }
-  return tPrintf(t, "cypher_eq(cypher_get(%s,'%s'),%s)", zProps, zKey, v);
+  return tPrintf(t, "cypher_eq(cypher_get(%s,'%q'),%s)", zProps, zKey, v);
+}
+
+/* A parameter as a pattern's properties, (n $props), is only allowed in
+** CREATE. Returns "1" after setting the error. */
+static char *paramPropsError(Translator *t, const char *zProps, CypherExpr *pMap){
+  (void)zProps; (void)pMap;
+  cypherParseError(t->p, "SyntaxError: InvalidParameterUse: Parameter maps cannot be used in"
+      " MATCH patterns (use a literal map instead, e.g. {id: $user.id})");
+  return "1";
 }
 
 static void emitTypeList(CypherStr *o, CypherRelPat *rel){
@@ -1498,10 +1553,10 @@ static void labelExprSql(Translator *t, CypherStr *o, const char *zLabels, Cyphe
 static char *labelCond(Translator *t, const char *zAlias, const char *zLabel){
   CypherConn *pConn = cypherConnGet(t->p->db);
   if( pConn && pConn->bLabelTable ){
-    return tPrintf(t, "%s.id IN (SELECT node_id FROM cypher_node_labels WHERE label='%s')",
+    return tPrintf(t, "%s.id IN (SELECT node_id FROM cypher_node_labels WHERE label='%q')",
                    zAlias, zLabel);
   }
-  return tPrintf(t, "cypher_has_label(%s.labels,'%s')", zAlias, zLabel);
+  return tPrintf(t, "cypher_has_label(%s.labels,'%q')", zAlias, zLabel);
 }
 
 /* Conditions on alias for the labels and property map of a node pattern. */
@@ -1521,6 +1576,8 @@ static void nodeConds(Translator *t, const char *zAlias, CypherNodePat *n){
       blkWhere(t, propCond(t, 0, tPrintf(t, "%s.properties", zAlias), n->pProps->azKeys[i],
                            n->pProps->pList->apExpr[i]));
     }
+  }else if( n->pProps ){
+    blkWhere(t, paramPropsError(t, tPrintf(t, "%s.properties", zAlias), n->pProps));
   }
 }
 
@@ -1605,10 +1662,10 @@ static char *seedCond(Translator *t, CypherNodePat *n, Var *vBound, const char *
     for(i=0; i<n->nLabel; i++){
       CypherConn *pConn = cypherConnGet(t->p->db);
       if( pConn && pConn->bLabelTable ){
-        cypherStrAppendf(&out, " AND %s IN (SELECT node_id FROM cypher_node_labels WHERE label='%s')",
+        cypherStrAppendf(&out, " AND %s IN (SELECT node_id FROM cypher_node_labels WHERE label='%q')",
                          zCol, n->azLabels[i]);
       }else{
-        cypherStrAppendf(&node, " AND cypher_has_label(labels,'%s')", n->azLabels[i]);
+        cypherStrAppendf(&node, " AND cypher_has_label(labels,'%q')", n->azLabels[i]);
       }
     }
     if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
@@ -1652,6 +1709,8 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
       cypherStrAppendf(&flt, " AND %s",
           propCond(t, 1, "e.properties", rel->pProps->azKeys[i], rel->pProps->pList->apExpr[i]));
     }
+  }else if( rel->pProps ){
+    cypherStrAppendf(&flt, " AND %s", paramPropsError(t, "e.properties", rel->pProps));
   }
   /* path: the relationship ids along the walk; npath: the node ids */
   cypherStrAppendf(&sub, "(WITH RECURSIVE %s_t(st,en,depth,path,npath) AS (", zW);
@@ -1820,6 +1879,8 @@ static void matchPattern(Translator *t, CypherPattern *pat,
           blkWhere(t, propCond(t, 1, tPrintf(t, "%s.properties", zR), rel->pProps->azKeys[k],
                                rel->pProps->pList->apExpr[k]));
         }
+      }else if( rel->pProps ){
+        blkWhere(t, paramPropsError(t, tPrintf(t, "%s.properties", zR), rel->pProps));
       }
       if( pat->zPathVar ){
         char *z = tPrintf(t, "cypher_add(%s,json_array(%s.id))", strZ(&nodeIds), zNext);
@@ -2085,15 +2146,13 @@ static int buildItems(Translator *t, CypherProjList *pj, int bWith, PItem **paIt
       cypherParseError(t->p,
         "Expression in WITH must be aliased (use AS): %s", it->zText ? it->zText : "?");
       return 0;
+    }else if( e->eOp==CYPH_EXPR_MAPPROJ && e->pLeft && e->pLeft->eOp==CYPH_EXPR_VAR ){
+      /* n {.name} is named after its variable, as in openCypher 9 */
+      a[n].zName = e->pLeft->zStr;
     }else{
       a[n].zName = it->zText ? it->zText : tPrintf(t, "col%d", i);
     }
     a[n].pExpr = e;
-    if( e->eOp==CYPH_EXPR_PATTERN ){
-      cypherParseError(t->p, "a pattern cannot be used as a value in %s",
-                       bWith ? "WITH" : "RETURN");
-      return 0;
-    }
     {
       int k;
       for(k=0; k<n; k++){
@@ -2334,6 +2393,19 @@ static void compileWith(Translator *t, CypherProjList *pj){
 static void compileMatch(Translator *t, CypherClause *c){
   matchPatterns(t, c->apPattern, c->nPattern, c->pWhere);
   if( t->bWrite ) t->bDirty = 1;
+}
+
+/* MANDATORY MATCH: like MATCH, but a row that finds no match is an error
+** instead of being dropped. The check runs as its own step of a script
+** (a query with MANDATORY MATCH is compiled like a write): in one SELECT,
+** SQLite could skip it when a table joined later is empty. */
+static void compileMandatory(Translator *t, CypherClause *c){
+  char *zSub = existsSubquery(t, c->apPattern, c->nPattern, c->pWhere);
+  blkWhere(t, tPrintf(t, "CASE WHEN EXISTS (%s) THEN 1 ELSE"
+      " cypher_raise('EntityNotFound: MANDATORY MATCH found no match') END", zSub));
+  if( t->bWrite ) t->bDirty = 1;
+  materialize(t);
+  compileMatch(t, c);
 }
 
 /*
@@ -2667,7 +2739,10 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
       if( si->eKind!=0 && isEntity(vv) ){
         cypherStrAppendf(&val, "json(%s.properties)", vv->zAlias);
       }else{
+        /* a map given as JSON text (a parameter) is read as a map */
+        if( si->eKind!=0 ) cypherStrAppend(&val, "json(", -1);
         emitExpr(t, &val, si->pValue);
+        if( si->eKind!=0 ) cypherStrAppend(&val, ")", 1);
       }
       cypherStrAppend(&val, ")", 1);
       {
@@ -2678,7 +2753,7 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
       cypherStrAppend(&val, " LIMIT 1))", -1);
       if( si->eKind==0 ){
         cypherStrAppendf(&t->script,
-          "UPDATE %s AS tgt SET properties = json_patch(tgt.properties, json_object('%s', %s))"
+          "UPDATE %s AS tgt SET properties = json_patch(tgt.properties, json_object('%q', %s))"
           " WHERE tgt.id IN %s; ", zTbl, si->zProp, strZ(&val), zIds);
       }else if( si->eKind==1 ){
         cypherStrAppendf(&t->script,
@@ -2691,17 +2766,17 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
       }
       cypherStrFree(&val);
     }else if( si->eKind==2 ){
-      char *zL = si->zLabel ? tPrintf(t, "'%s'", si->zLabel) : exprSql(t, si->pValue);
+      char *zL = si->zLabel ? tPrintf(t, "'%q'", si->zLabel) : exprSql(t, si->pValue);
       cypherStrAppendf(&t->script,
         "UPDATE cypher_nodes SET labels = json_insert(labels,'$[#]',%s)"
         " WHERE id IN %s AND NOT cypher_has_label(labels,%s); ",
         zL, zIds, zL);
     }else if( si->eKind==4 ){
       cypherStrAppendf(&t->script,
-        "UPDATE %s SET properties = json_remove(properties,'$.%s') WHERE id IN %s; ",
+        "UPDATE %s SET properties = json_remove(properties,'$.\"%q\"') WHERE id IN %s; ",
         zTbl, si->zProp, zIds);
     }else if( si->eKind==5 ){
-      char *zL = si->zLabel ? tPrintf(t, "'%s'", si->zLabel) : exprSql(t, si->pValue);
+      char *zL = si->zLabel ? tPrintf(t, "'%q'", si->zLabel) : exprSql(t, si->pValue);
       cypherStrAppendf(&t->script,
         "UPDATE cypher_nodes SET labels = (SELECT json_group_array(value) FROM json_each(labels)"
         " WHERE value <> %s) WHERE id IN %s AND cypher_has_label(labels,%s); ",
@@ -2825,6 +2900,14 @@ static void compileMerge(Translator *t, CypherClause *c){
   char *zFlag;
   ensureStored(t);
   if( pat==0 || pat->nNode==0 ) return;
+  for(i=0; i<pat->nNode; i++){
+    CypherExpr *pm = pat->apNode[i]->pProps;
+    CypherExpr *pr = i<pat->nNode-1 ? pat->apRel[i]->pProps : 0;
+    if( (pm && pm->eOp!=CYPH_EXPR_MAP) || (pr && pr->eOp!=CYPH_EXPR_MAP) ){
+      cypherParseError(t->p, "Parameter maps cannot be used in MERGE patterns (use a literal map, e.g. {id: $id})");
+      return;
+    }
+  }
   if( pat->zPathVar ){
     cypherParseError(t->p, "named paths (%s = ...) are not supported", pat->zPathVar);
     return;
@@ -2867,7 +2950,7 @@ static void compileMerge(Translator *t, CypherClause *c){
     cypherStrInit(&pred);
     cypherStrAppend(&pred, "1", 1);
     for(k=0; k<n->nLabel; k++){
-      cypherStrAppendf(&pred, " AND cypher_has_label(%s.labels,'%s')", zM, n->azLabels[k]);
+      cypherStrAppendf(&pred, " AND cypher_has_label(%s.labels,'%q')", zM, n->azLabels[k]);
     }
     if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
       for(k=0; k<n->pProps->pList->nExpr; k++){
@@ -2973,6 +3056,193 @@ static void compileMerge(Translator *t, CypherClause *c){
 /* Top level                                                        */
 /* --------------------------------------------------------------- */
 
+/* --------------------------------------------------------------- */
+/* Procedures: CALL name(args) [YIELD ...]                          */
+/* --------------------------------------------------------------- */
+
+typedef struct ProcDef ProcDef;
+struct ProcDef {
+  const char *zName;
+  const char *zSignature;     /* as dbms.procedures() shows it */
+  const char *zDescription;
+  int nArg, nReq;             /* parameters, and how many have no default */
+  const char *azArg[3];
+  const char *azDefault[3];   /* SQL for an optional argument left out */
+  int nOut;
+  const char *azOut[3];       /* output fields */
+  int bWrite;
+};
+
+static const ProcDef aProc[] = {
+  { "db.labels", "db.labels() :: (label :: STRING?)",
+    "List all labels in the database.",
+    0, 0, {0}, {0}, 1, {"label"}, 0 },
+  { "db.relationshipTypes", "db.relationshipTypes() :: (relationshipType :: STRING?)",
+    "List all relationship types in the database.",
+    0, 0, {0}, {0}, 1, {"relationshipType"}, 0 },
+  { "db.propertyKeys", "db.propertyKeys() :: (propertyKey :: STRING?)",
+    "List all property keys in the database.",
+    0, 0, {0}, {0}, 1, {"propertyKey"}, 0 },
+  { "dbms.procedures",
+    "dbms.procedures() :: (name :: STRING?, signature :: STRING?, description :: STRING?)",
+    "List all procedures in the DBMS.",
+    0, 0, {0}, {0}, 3, {"name", "signature", "description"}, 0 },
+  { "org.opencypher.procedure.example.addNodeToIndex",
+    "org.opencypher.procedure.example.addNodeToIndex(indexName :: STRING?, node :: NODE?,"
+    " propKey = name :: STRING?) :: VOID",
+    "Add a node to an index on one of its properties; the index is the SQL table"
+    " cypher_node_index (the example procedure of the openCypher 9 reference).",
+    3, 2, {"indexName", "node", "propKey"}, {0, 0, "'name'"}, 0, {0}, 1 },
+};
+#define N_PROC ((int)(sizeof(aProc)/sizeof(aProc[0])))
+
+static const ProcDef *findProc(const char *zName){
+  int i;
+  for(i=0; zName && i<N_PROC; i++){
+    if( strcmp(aProc[i].zName, zName)==0 ) return &aProc[i];
+  }
+  return 0;
+}
+
+static int procWrites(CypherClause *c){
+  const ProcDef *pd = c->eClause==CYPH_CLAUSE_CALL ? findProc(c->zProc) : 0;
+  return pd && pd->bWrite;
+}
+
+/* The SELECT of a procedure that reads: one column per output field. */
+static char *procSelect(Translator *t, const ProcDef *pd){
+  int k = (int)(pd - aProc), i;
+  CypherStr s;
+  switch( k ){
+    case 0:
+      return "SELECT DISTINCT pj.value AS label FROM cypher_nodes pn, json_each(pn.labels) pj";
+    case 1:
+      return "SELECT DISTINCT type AS relationshipType FROM cypher_edges";
+    case 2:
+      return "SELECT pj.key AS propertyKey FROM cypher_nodes pn, json_each(pn.properties) pj"
+             " UNION SELECT pj.key FROM cypher_edges pe, json_each(pe.properties) pj";
+    case 3:
+      cypherStrInit(&s);
+      cypherStrAppend(&s, "SELECT column1 AS name, column2 AS signature, column3 AS description"
+                          " FROM (VALUES ", -1);
+      for(i=0; i<N_PROC; i++){
+        char *z = sqlite3_mprintf("%s(%Q,%Q,%Q)", i ? "," : "",
+                                  aProc[i].zName, aProc[i].zSignature, aProc[i].zDescription);
+        cypherStrAppend(&s, z, -1);
+        sqlite3_free(z);
+      }
+      cypherStrAppend(&s, ")", 1);
+      return strTake(t, &s);
+  }
+  return "SELECT 1 WHERE 0";
+}
+
+static int ensureNodeIndexTable(Translator *t){
+  int rc = sqlite3_exec(t->p->db,
+    "CREATE TABLE IF NOT EXISTS cypher_node_index("
+    "index_name TEXT NOT NULL, node_id INTEGER NOT NULL, prop_key TEXT NOT NULL, value,"
+    " PRIMARY KEY(index_name, node_id, prop_key)) WITHOUT ROWID", 0, 0, 0);
+  if( rc!=SQLITE_OK ){
+    cypherParseError(t->p, "cannot create cypher_node_index: %s", sqlite3_errmsg(t->p->db));
+  }
+  return rc;
+}
+
+/*
+** CALL name(args) [YIELD ...]. A procedure that reads is joined to the rows
+** like UNWIND, adding its yielded fields as variables. Without ( ), a
+** standalone CALL takes its arguments from the parameters of the same names.
+*/
+static void compileProc(Translator *t, CypherClause *c, int bStandalone){
+  const ProcDef *pd = findProc(c->zProc);
+  char *azArg[3] = {0, 0, 0};
+  int nGiven = c->pProcArgs ? c->pProcArgs->nExpr : 0, i;
+  t->nProcOut = 0;
+  if( pd==0 ){
+    cypherParseError(t->p, "ProcedureError: There is no procedure with the name `%s`", c->zProc);
+    return;
+  }
+  if( pd->bWrite && t->bWrite ) ensureStored(t);   /* before the arguments refer to the rows */
+  if( c->bProcArgs ){
+    if( nGiven<pd->nReq || nGiven>pd->nArg ){
+      cypherParseError(t->p, "SyntaxError: Procedure call does not provide the required number"
+          " of arguments: got %d expected %s%d (%s)", nGiven,
+          pd->nReq<pd->nArg ? "at least " : "", pd->nReq, pd->zSignature);
+      return;
+    }
+    for(i=0; i<pd->nArg; i++){
+      azArg[i] = i<nGiven ? exprSql(t, c->pProcArgs->apExpr[i]) : (char*)pd->azDefault[i];
+    }
+  }else{
+    if( pd->nArg>0 && !bStandalone ){
+      cypherParseError(t->p, "SyntaxError: Procedure call inside a query does not support"
+          " passing arguments implicitly (pass explicitly after procedure name)");
+      return;
+    }
+    for(i=0; i<pd->nArg; i++){
+      noteParam(t, pd->azArg[i]);
+      azArg[i] = pd->azDefault[i] ? tPrintf(t, "coalesce($%s,%s)", pd->azArg[i], pd->azDefault[i])
+                                  : tPrintf(t, "$%s", pd->azArg[i]);
+    }
+  }
+
+  if( pd->bWrite ){
+    /* addNodeToIndex(indexName, node, propKey): node is a node or its id */
+    CypherStr s;
+    if( c->pProj ){
+      cypherParseError(t->p, "SyntaxError: Cannot yield value from void procedure.");
+      return;
+    }
+    if( !t->bWrite || ensureNodeIndexTable(t)!=SQLITE_OK ) return;
+    cypherStrInit(&s);
+    cypherStrAppendf(&s,
+      "INSERT OR REPLACE INTO cypher_node_index(index_name, node_id, prop_key, value)"
+      " SELECT x.a0, pn.id, x.a2, cypher_get(pn.properties, x.a2) FROM (SELECT %s AS a0,"
+      " %s AS a1, %s AS a2", azArg[0], azArg[1], azArg[2]);
+    emitBlock(t, &s);
+    cypherStrAppend(&s, ") x JOIN cypher_nodes pn ON pn.id = coalesce(CASE WHEN json_valid(x.a1)"
+                        " THEN json_extract(x.a1,'$._id') END, x.a1)"
+                        " WHERE x.a0 IS NOT NULL AND x.a2 IS NOT NULL; ", -1);
+    cypherStrAppend(&t->script, strZ(&s), s.n);
+    cypherStrFree(&s);
+    return;
+  }
+
+  if( c->pProj==0 && !bStandalone && pd->nOut>0 ){
+    cypherParseError(t->p, "SyntaxError: Procedure call inside a query does not support naming"
+        " results implicitly (name explicitly using `YIELD` instead)");
+    return;
+  }
+  {
+    const char *zP = newAlias(t, "p");
+    int bAll = c->pProj==0 || c->pProj->bStar;
+    int n = bAll ? pd->nOut : c->pProj->nItem;
+    t->azProcOut = (char**)cypherAlloc(t->p, sizeof(char*)*(n+1));
+    if( t->azProcOut==0 ) return;
+    blkJoin(t, tPrintf(t, "(%s) %s", procSelect(t, pd), zP));
+    if( t->bWrite ) t->bDirty = 1;
+    for(i=0; i<n; i++){
+      const char *zField = bAll ? pd->azOut[i] : c->pProj->apItem[i]->pExpr->zStr;
+      const char *zName = (!bAll && c->pProj->apItem[i]->zAlias) ? c->pProj->apItem[i]->zAlias : zField;
+      int k, bFound = 0;
+      Var *v;
+      for(k=0; k<pd->nOut; k++) if( strcmp(pd->azOut[k], zField)==0 ) bFound = 1;
+      if( !bFound ){
+        cypherParseError(t->p, "SyntaxError: Unknown procedure output: `%s`", zField);
+        return;
+      }
+      if( scopeLookup(t, zName) ){
+        cypherParseError(t->p, "SyntaxError: Variable `%s` already declared", zName);
+        return;
+      }
+      v = scopeAdd(t, zName, tPrintf(t, "%s.\"%w\"", zP, zField), VK_VALUE);
+      if( v ) v->bNotNode = 1;
+      t->azProcOut[t->nProcOut++] = (char*)zName;
+    }
+    if( c->pWhere ) blkWhere(t, predSql(t, c->pWhere));
+  }
+}
+
 static int isWriteClause(int e){
   return e==CYPH_CLAUSE_CREATE || e==CYPH_CLAUSE_MERGE || e==CYPH_CLAUSE_SET
       || e==CYPH_CLAUSE_DELETE || e==CYPH_CLAUSE_DETACH_DELETE
@@ -2982,8 +3252,16 @@ static int isWriteClause(int e){
 /* Does the clause write, here or in a subquery? */
 static int hasWrite(CypherClause *c){
   CypherClause *s;
-  if( isWriteClause(c->eClause) || c->eClause==CYPH_CLAUSE_FOREACH ) return 1;
+  if( isWriteClause(c->eClause) || c->eClause==CYPH_CLAUSE_FOREACH || procWrites(c) ) return 1;
   for(s=c->pSub; s; s=s->pNext) if( hasWrite(s) ) return 1;
+  return 0;
+}
+
+/* Does the clause, or a subquery in it, use MANDATORY MATCH? */
+static int hasMandatory(CypherClause *c){
+  CypherClause *s;
+  if( c->eClause==CYPH_CLAUSE_MANDATORY_MATCH ) return 1;
+  for(s=c->pSub; s; s=s->pNext) if( hasMandatory(s) ) return 1;
   return 0;
 }
 
@@ -3073,11 +3351,11 @@ static int isImportingWith(CypherProjList *pj){
 ** to the row (a row whose subquery returns nothing is dropped); without
 ** RETURN it only updates, and the rows stay as they were.
 */
-static void compileCall(Translator *t, CypherClause *c){
+static void compileCall(Translator *t, CypherClause *c, int bStandalone){
   CypherClause *s, *pLast = 0;
   int i;
   if( c->zProc ){
-    cypherParseError(t->p, "ProcedureError: There is no procedure with the name `%s`", c->zProc);
+    compileProc(t, c, bStandalone);
     return;
   }
   for(s=c->pSub; s; s=s->pNext) pLast = s;
@@ -3238,6 +3516,39 @@ static void compileForeach(Translator *t, CypherClause *c){
   restoreRows(t, &sv);
 }
 
+/*
+** The query's final RETURN: its SELECT, or for a write the SELECT of the
+** rows as one JSON array. t->zRawReturn keeps the plain SELECT (columns o0,
+** o1, ...) and t->azOut the column names.
+*/
+static char *compileReturn(Translator *t, CypherProjList *pj){
+  PItem *a = 0;
+  int n = buildItems(t, pj, 0, &a), i;
+  char *zFinal;
+  if( tFailed(t) ) return 0;
+  zFinal = projSelect(t, pj, a, n, t->bWrite ? 2 : 1);
+  if( zFinal==0 ) zFinal = "";
+  t->zRawReturn = zFinal;
+  t->azOut = (char**)cypherAlloc(t->p, sizeof(char*)*(n+1));
+  if( t->azOut ){
+    for(i=0; i<n; i++) t->azOut[i] = a[i].zName;
+    t->nOut = n;
+  }
+  if( t->bWrite && zFinal[0] ){
+    CypherStr o;
+    cypherStrInit(&o);
+    cypherStrAppend(&o, "SELECT json_group_array(json_array(", -1);
+    for(i=0; i<n; i++) cypherStrAppendf(&o, "%so%d", i ? "," : "", i);
+    if( n==0 ) cypherStrAppend(&o, "NULL", 4);
+    cypherStrAppendf(&o, ")) FROM (%s)", zFinal);
+    zFinal = strTake(t, &o);
+    if( n > CYPHER_NSLOT ){
+      cypherParseError(t->p, "too many columns (more than %d)", CYPHER_NSLOT);
+    }
+  }
+  return zFinal;
+}
+
 static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd, int bInner){
   CypherClause *c;
   char *zFinal = "";
@@ -3258,13 +3569,16 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
     switch( c->eClause ){
       case CYPH_CLAUSE_MATCH:          compileMatch(t, c); break;
       case CYPH_CLAUSE_OPTIONAL_MATCH: compileOptional(t, c); break;
+      case CYPH_CLAUSE_MANDATORY_MATCH: compileMandatory(t, c); break;
       case CYPH_CLAUSE_UNWIND:         compileUnwind(t, c); break;
       case CYPH_CLAUSE_WITH:           compileWith(t, c->pProj); break;
       case CYPH_CLAUSE_CREATE:
         createPatterns(t, c->apPattern, c->nPattern, 0, 0, 0);
         break;
       case CYPH_CLAUSE_MERGE:          compileMerge(t, c); break;
-      case CYPH_CLAUSE_CALL:           compileCall(t, c); break;
+      case CYPH_CLAUSE_CALL:
+        compileCall(t, c, !bInner && c==pFirst && c->pNext==pEnd);
+        break;
       case CYPH_CLAUSE_FOREACH:        compileForeach(t, c); break;
       case CYPH_CLAUSE_SET:
       case CYPH_CLAUSE_REMOVE:
@@ -3274,41 +3588,10 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
       case CYPH_CLAUSE_DETACH_DELETE:
         compileDelete(t, c);
         break;
-      case CYPH_CLAUSE_RETURN: {
-        PItem *a = 0;
-        int n = buildItems(t, c->pProj, 0, &a);
-        if( tFailed(t) ) return 0;
-        zFinal = projSelect(t, c->pProj, a, n, t->bWrite ? 2 : 1);
-        if( zFinal==0 ) zFinal = "";
-        if( !t->bWrite ){
-          int k;
-          t->azOut = (char**)cypherAlloc(t->p, sizeof(char*)*(n+1));
-          if( t->azOut ){
-            for(k=0; k<n; k++) t->azOut[k] = a[k].zName;
-            t->nOut = n;
-          }
-        }
-        if( t->bWrite && zFinal[0] ){
-          int i;
-          CypherStr o;
-          cypherStrInit(&o);
-          cypherStrAppend(&o, "SELECT json_group_array(json_array(", -1);
-          for(i=0; i<n; i++) cypherStrAppendf(&o, "%so%d", i ? "," : "", i);
-          if( n==0 ) cypherStrAppend(&o, "NULL", 4);
-          cypherStrAppendf(&o, ")) FROM (%s)", zFinal);
-          zFinal = strTake(t, &o);
-          if( n > CYPHER_NSLOT ){
-            cypherParseError(t->p, "too many columns (more than %d)", CYPHER_NSLOT);
-          }
-          /* Remember the column names for the outer statement. */
-          t->azOut = (char**)cypherAlloc(t->p, sizeof(char*)*(n+1));
-          if( t->azOut ){
-            for(i=0; i<n; i++) t->azOut[i] = a[i].zName;
-            t->nOut = n;
-          }
-        }
+      case CYPH_CLAUSE_RETURN:
+        zFinal = compileReturn(t, c->pProj);
+        if( zFinal==0 ) return 0;
         break;
-      }
       default:
         cypherParseError(t->p, "unsupported clause");
         return 0;
@@ -3316,6 +3599,27 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
   }
   if( tFailed(t) ) return 0;
   if( bInner ) return "";
+  if( zFinal[0]==0 && pFirst && pFirst->pNext==pEnd && pFirst->eClause==CYPH_CLAUSE_CALL
+   && pFirst->zProc && !procWrites(pFirst) ){
+    /* A standalone CALL returns the fields it yields. */
+    CypherProjList *pj = (CypherProjList*)cypherAlloc(t->p, sizeof(CypherProjList));
+    int k;
+    if( pj==0 ) return 0;
+    pj->apItem = (CypherProj**)cypherAlloc(t->p, sizeof(CypherProj*)*(t->nProcOut+1));
+    if( pj->apItem==0 ) return 0;
+    for(k=0; k<t->nProcOut; k++){
+      CypherProj *it = (CypherProj*)cypherAlloc(t->p, sizeof(CypherProj));
+      CypherExpr *e = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
+      if( it==0 || e==0 ) return 0;
+      e->eOp = CYPH_EXPR_VAR;
+      e->zStr = t->azProcOut[k];
+      it->pExpr = e;
+      it->zText = t->azProcOut[k];
+      pj->apItem[pj->nItem++] = it;
+    }
+    zFinal = compileReturn(t, pj);
+    if( zFinal==0 ) return 0;
+  }
   if( !t->bWrite && zFinal[0]==0 ){
     cypherParseError(t->p, "Query cannot conclude with %s (must be RETURN or an update clause)",
         pFirst ? "this clause" : "nothing");
@@ -3336,6 +3640,84 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
   return zFinal;
 }
 
+/*
+** UNION of queries that write: the parts run in turn, each seeing what the
+** parts before it wrote, and each part's rows are set aside in a scratch
+** table as it ends. The result is the rows of all parts (without
+** duplicates for UNION).
+*/
+static char *compileWriteUnion(Translator *t){
+  CypherParse *p = t->p;
+  CypherClause *pStart = p->pAst->pFirst;
+  char **azFirst = 0;
+  int nFirst = 0, eKind = -1, bAll = 1, iAcc, k;
+  CypherStr o;
+  iAcc = ++t->nSave;
+  if( t->nSave > t->nSaveMax ) t->nSaveMax = t->nSave;
+  cypherStrAppendf(&t->script, "DELETE FROM temp.cypher_save%d; ", iAcc);
+  for(;;){
+    CypherClause *pEnd = pStart;
+    char *zSel;
+    while( pEnd && pEnd->eClause!=CYPH_CLAUSE_UNION ) pEnd = pEnd->pNext;
+    if( pStart==pEnd ){
+      cypherParseError(p, "UNION needs a query on both sides");
+      return 0;
+    }
+    resetTranslator(t);
+    t->azOut = 0;
+    t->nOut = 0;
+    t->zRawReturn = 0;
+    cypherStrAppend(&t->script,
+      "DELETE FROM temp.cypher_rows; INSERT INTO temp.cypher_rows(g) VALUES(0); ", -1);
+    cypherStrAppend(&t->from, "FROM temp.cypher_rows s", -1);
+    zSel = compilePart(t, pStart, pEnd, 0);
+    if( zSel==0 ) return 0;
+    if( zSel[0]==0 || t->zRawReturn==0 || t->zRawReturn[0]==0 ){
+      cypherParseError(p, "All sub queries in a UNION must end with RETURN");
+      return 0;
+    }
+    if( azFirst==0 ){
+      azFirst = t->azOut;
+      nFirst = t->nOut;
+    }else{
+      int bSame = nFirst==t->nOut;
+      for(k=0; bSame && k<nFirst; k++){
+        if( strcmp(azFirst[k], t->azOut[k])!=0 ) bSame = 0;
+      }
+      if( !bSame ){
+        cypherParseError(p, "All sub queries in a UNION must have the same column names");
+        return 0;
+      }
+    }
+    if( nFirst > t->nSlotMax ) t->nSlotMax = nFirst;
+    cypherStrAppendf(&t->script, "INSERT INTO temp.cypher_save%d(", iAcc);
+    for(k=0; k<nFirst; k++) cypherStrAppendf(&t->script, "%sc%d", k ? "," : "", k);
+    if( nFirst==0 ) cypherStrAppend(&t->script, "g", 1);
+    cypherStrAppend(&t->script, ") SELECT ", -1);
+    for(k=0; k<nFirst; k++) cypherStrAppendf(&t->script, "%sjson_quote(o%d)", k ? "," : "", k);
+    if( nFirst==0 ) cypherStrAppend(&t->script, "0", 1);
+    cypherStrAppendf(&t->script, " FROM (%s); ", t->zRawReturn);
+    if( pEnd==0 ) break;
+    if( eKind>=0 && eKind!=pEnd->bAll ){
+      cypherParseError(p, "Invalid combination of UNION and UNION ALL");
+      return 0;
+    }
+    eKind = bAll = pEnd->bAll;
+    pStart = pEnd->pNext;
+  }
+  t->azOut = azFirst;
+  t->nOut = nFirst;
+  cypherStrInit(&o);
+  cypherStrAppend(&o, "SELECT json_group_array(json_array(", -1);
+  for(k=0; k<nFirst; k++) cypherStrAppendf(&o, "%scypher_value(c%d)", k ? "," : "", k);
+  if( nFirst==0 ) cypherStrAppend(&o, "NULL", 4);
+  cypherStrAppendf(&o, ")) FROM (SELECT %s", bAll ? "" : "DISTINCT ");
+  for(k=0; k<nFirst; k++) cypherStrAppendf(&o, "%sc%d", k ? "," : "", k);
+  if( nFirst==0 ) cypherStrAppend(&o, "g", 1);
+  cypherStrAppendf(&o, " FROM temp.cypher_save%d)", iAcc);
+  return strTake(t, &o);
+}
+
 int cypherTranslate(CypherParse *p, CypherStr *pOut){
   Translator t;
   CypherClause *c, *pStart;
@@ -3348,7 +3730,7 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
     return SQLITE_ERROR;
   }
   for(c=p->pAst->pFirst; c; c=c->pNext){
-    if( hasWrite(c) ) bWrite = 1;
+    if( hasWrite(c) || hasMandatory(c) ) bWrite = 1;
     if( c->eClause==CYPH_CLAUSE_UNION ) bUnion = 1;
   }
 
@@ -3399,11 +3781,6 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
     return p->rc ? p->rc : SQLITE_OK;
   }
 
-  if( bUnion ){
-    cypherParseError(p, "UNION of queries that write is not supported");
-    return SQLITE_ERROR;
-  }
-
   /* A write: a script over temp.cypher_rows, run by cypher_exec(). */
   {
     CypherConn *pConn = cypherConnGet(p->db);
@@ -3413,10 +3790,14 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
     CypherStr args;
     if( pConn==0 ) return SQLITE_NOMEM;
     t.bWrite = 1;
-    cypherStrAppend(&t.script,
-      "DELETE FROM temp.cypher_rows; INSERT INTO temp.cypher_rows(g) VALUES(0); ", -1);
-    cypherStrAppend(&t.from, "FROM temp.cypher_rows s", -1);
-    zFinal = compilePart(&t, p->pAst->pFirst, 0, 0);
+    if( bUnion ){
+      zFinal = compileWriteUnion(&t);
+    }else{
+      cypherStrAppend(&t.script,
+        "DELETE FROM temp.cypher_rows; INSERT INTO temp.cypher_rows(g) VALUES(0); ", -1);
+      cypherStrAppend(&t.from, "FROM temp.cypher_rows s", -1);
+      zFinal = compilePart(&t, p->pAst->pFirst, 0, 0);
+    }
     if( zFinal==0 || p->rc ){
       resetTranslator(&t);
       cypherStrFree(&t.script);

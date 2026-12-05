@@ -1727,8 +1727,8 @@ parameter and `UNWIND` it.
 
 ## 19. What Cypherlite does not support yet
 
-Cypherlite implements nearly all of openCypher 9: every clause (`MATCH`,
-`OPTIONAL MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CALL { }`,
+Cypherlite runs every example in the openCypher 9 reference: every clause
+(`MATCH`, `OPTIONAL MATCH`, `MANDATORY MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CALL { }`,
 `CREATE`, `MERGE` with `ON CREATE`/`ON MATCH`, `SET`, `REMOVE`, `DELETE`,
 `DETACH DELETE`, `FOREACH`), named and shortest paths, list and pattern
 comprehensions, map projections, quantifiers, `reduce`, `EXISTS { }`,
@@ -1741,7 +1741,7 @@ Notable gaps today:
 
 | Feature | Status |
 |---------|--------|
-| `CALL` of procedures (`CALL db.labels()`) | not supported: Cypherlite has no procedures |
+| Procedures | only the built-in ones: `db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()`, `dbms.procedures()` and the reference's example `addNodeToIndex()`; you cannot define your own yet (a user-defined *function* is any SQL function with a dotted name) |
 | Named time zones (`datetime({timezone: 'Europe/Lisbon'})`) | not supported without an offset; use `+01:00` |
 | `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
