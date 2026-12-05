@@ -81,6 +81,7 @@ if {$reportFile eq ""} {
   set reportFile [file join [file dirname $shell] test-report.md]
 }
 set reportFile [file normalize $reportFile]
+if {$metricsFile ne ""} { set metricsFile [file normalize $metricsFile] }
 source [file join $testdir json.tcl]
 source [file join $testdir values.tcl]
 source [file join $testdir category.tcl]

@@ -53,7 +53,7 @@ do_catchsql_test oc9-1.7 {
 
 do_catchsql_test oc9-1.8 {
   CALL db.labels(1);
-} {/^1 .SyntaxError: Procedure call does not provide the required number of arguments: got 1 expected 0/}
+} {/^1 .SyntaxError: InvalidNumberOfArguments: Procedure call does not provide the required number of arguments: got 1 expected 0/}
 
 # addNodeToIndex(indexName, node, propKey = 'name'), with a node or its id
 do_execsql_test oc9-1.9 {

@@ -2098,16 +2098,26 @@ int cypherParse(CypherParse *p){
   if( p->pAst==0 ) return SQLITE_NOMEM;
 
   /* CYPHER [version] [option=value ...]: the language version and planner
-  ** options. Cypherlite implements one version of the language. */
-  if( isWord(peek(p), "CYPHER") ){
-    next(p);
-    if( peek(p).e==CYPH_TK_INT || peek(p).e==CYPH_TK_FLOAT ) next(p);
-    while( peek(p).e==CYPH_TK_ID && p->rc==0 ){
-      ParseMark m = markPos(p);
+  ** options. Cypherlite implements one version of the language. PROFILE
+  ** runs the query and returns its rows (there is no plan to show; EXPLAIN
+  ** before Cypher shows the SQL's plan). */
+  for(;;){
+    if( isWord(peek(p), "PROFILE") ){
       next(p);
-      if( !accept(p, CYPH_TK_EQ) ){ rewindPos(p, m); break; }
-      next(p);
+      continue;
     }
+    if( isWord(peek(p), "CYPHER") ){
+      next(p);
+      if( peek(p).e==CYPH_TK_INT || peek(p).e==CYPH_TK_FLOAT ) next(p);
+      while( peek(p).e==CYPH_TK_ID && p->rc==0 ){
+        ParseMark m = markPos(p);
+        next(p);
+        if( !accept(p, CYPH_TK_EQ) ){ rewindPos(p, m); break; }
+        next(p);
+      }
+      continue;
+    }
+    break;
   }
 
   for(;;){

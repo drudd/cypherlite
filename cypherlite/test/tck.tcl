@@ -363,6 +363,41 @@ proc tck::param_sql {v} {
   }
 }
 
+# SQL that defines the test procedure of "there exists a procedure NAME
+# SIGNATURE:" with a cypher_procedure virtual table: its rows are those of
+# the step's table (inputs, then outputs) whose inputs equal the arguments.
+proc tck::procedure_sql {name sig table} {
+  set nIn 0
+  if {[regexp {^\(([^)]*)\)} $sig -> ins] && [string trim $ins] ne ""} {
+    set nIn [llength [split $ins ,]]
+  }
+  set header [lindex $table 0]
+  if {[llength $header] == 1 && [string trim [lindex $header 0]] eq ""} { set header {} }
+  set nOut [expr {[llength $header] - $nIn}]
+  set rows {}
+  foreach row [lrange $table 1 end] {
+    set cells {}
+    foreach c $row { lappend cells [tck::param_sql [values::tck $c]] }
+    lappend rows "([join $cells ,])"
+  }
+  set cols {}
+  for {set k 0} {$k < $nOut} {incr k} {
+    lappend cols "column[expr {$nIn + $k + 1}] AS \"[lindex $header [expr {$nIn + $k}]]\""
+  }
+  if {$nOut == 0} { set cols {1} }
+  if {[llength $rows] == 0} {
+    set body "SELECT [join [lmap c $cols {regsub {^column\d+} $c NULL}] {, }] WHERE 0"
+  } else {
+    set conds {}
+    for {set k 0} {$k < $nIn} {incr k} {
+      lappend conds "column[expr {$k + 1}] IS :[lindex $header $k]"
+    }
+    set body "SELECT [join $cols {, }] FROM (VALUES [join $rows ,])"
+    if {[llength $conds]} { append body " WHERE [join $conds { AND }]" }
+  }
+  return "CREATE VIRTUAL TABLE \"$name\" USING cypher_procedure([tck::sqlquote $sig], [tck::sqlquote $body]);\n"
+}
+
 # Build and run the shell script for one scenario.
 # Returns {setupError units} where each unit is a dict with keys
 # error, rows, columns, before, after.
@@ -381,6 +416,8 @@ proc tck::execute {shell steps} {
     } elseif {[regexp {having executed:?$} $text]} {
       set sql [tck::create_to_sql $doc]
       if {$sql ne ""} { append script $sql } else { append script "[string trimright $doc]\n;\n" }
+    } elseif {[regexp {^there exists a procedure ([^(\s]+)(\(.*\))\s*:$} $text -> pname psig]} {
+      append script [tck::procedure_sql $pname $psig $table]
     } elseif {[regexp {^parameters are:?$} $text]} {
       foreach row $table {
         lappend params [lindex $row 0] [values::tck [lindex $row 1]]
