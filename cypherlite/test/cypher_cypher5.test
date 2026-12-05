@@ -1,0 +1,198 @@
+# 2026 December 4
+#
+# Tests for syntax from Neo4j 5's Cypher that the query corpus
+# (cypherlite/test/corpus/) showed in use: label expressions, WHERE inside
+# patterns, quantified relationships, || concatenation, COUNT { } and
+# COLLECT { } subqueries, type predicates (IS :: TYPE) and valueType(),
+# planner hints, list conversions, nodes held in values used in patterns,
+# RANGE/TEXT indexes, and cypher_check().
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test c5-0.0 {
+  CREATE (a:A {name: 'a', age: 30}), (b:B {name: 'b', age: 20}), (ab:A:B {name: 'ab'}),
+         (c:C {name: 'c'}),
+         (a)-[:R {w: 1}]->(b), (b)-[:R {w: 2}]->(c), (a)-[:S {w: 3}]->(c);
+} {}
+
+# --- Label expressions -------------------------------------------------------------
+do_execsql_test c5-1.0 {
+  MATCH (n:A|B) RETURN n.name ORDER BY n.name;
+} {a ab b}
+
+do_execsql_test c5-1.1 {
+  MATCH (n:A&!B) RETURN n.name;
+} {a}
+
+do_execsql_test c5-1.2 {
+  MATCH (n:(A|C)&!B) RETURN n.name ORDER BY n.name;
+} {a c}
+
+do_execsql_test c5-1.3 {
+  MATCH (n:%) WHERE n:C|B RETURN n.name ORDER BY n.name;
+} {ab b c}
+
+do_execsql_test c5-1.4 {
+  MATCH (n) RETURN n.name, n:A|C AS ac ORDER BY n.name;
+} {a true ab true b false c true}
+
+# '|' after a label still ends a list comprehension's predicate
+do_execsql_test c5-1.5 {
+  MATCH (n) WITH collect(n) AS ns RETURN [x IN ns WHERE x:B | x.name] AS l;
+} {{["b","ab"]}}
+
+do_catchsql_test c5-1.6 {
+  CREATE (n:A|B);
+} {1 {SyntaxError: CREATE cannot use a label expression in a node pattern}}
+
+# --- WHERE inside node and relationship patterns ------------------------------------
+do_execsql_test c5-2.0 {
+  MATCH (n WHERE n.age > 25) RETURN n.name;
+} {a}
+
+do_execsql_test c5-2.1 {
+  MATCH (n:A {name: 'a'})-[r WHERE r.w > 1]->(m) RETURN m.name;
+} {c}
+
+do_execsql_test c5-2.2 {
+  OPTIONAL MATCH (n:C WHERE n.age > 100) RETURN n;
+} {{}}
+
+do_execsql_test c5-2.3 {
+  MATCH (n:A {name: 'a'}) RETURN [(n)-->(m WHERE m.name STARTS WITH 'c') | m.name] AS l;
+} {{["c"]}}
+
+# --- Quantified relationships --------------------------------------------------------
+do_execsql_test c5-3.0 {
+  MATCH (:A {name: 'a'})-[:R]->{2}(m) RETURN m.name;
+} {c}
+
+do_execsql_test c5-3.1 {
+  MATCH (:A {name: 'a'})-[:R]->{1,}(m) RETURN m.name ORDER BY m.name;
+} {b c}
+
+do_execsql_test c5-3.2 {
+  MATCH (:A {name: 'a'})-->+(m) RETURN DISTINCT m.name ORDER BY m.name;
+} {b c}
+
+# --- || concatenation ----------------------------------------------------------------
+do_execsql_test c5-4.0 {
+  RETURN 'a' || 'b' || 'c' AS s, [1] || [2, 3] AS l;
+} {abc {[1,2,3]}}
+
+# --- COUNT { }, COLLECT { }, EXISTS { ... RETURN } -----------------------------------
+do_execsql_test c5-5.0 {
+  MATCH (n) RETURN n.name, COUNT { (n)-->() } AS out ORDER BY n.name;
+} {a 2 ab 0 b 1 c 0}
+
+do_execsql_test c5-5.1 {
+  MATCH (n) WHERE COUNT { MATCH (n)-[r]->() WHERE r.w > 1 } > 0 RETURN n.name ORDER BY n.name;
+} {a b}
+
+do_execsql_test c5-5.2 {
+  MATCH (n:A {name: 'a'}) RETURN COLLECT { MATCH (n)-->(m) RETURN m.name } AS l;
+} {{["b","c"]}}
+
+do_execsql_test c5-5.3 {
+  MATCH (n) WHERE EXISTS { MATCH (n)-[:S]->(m) RETURN m } RETURN n.name;
+} {a}
+
+do_catchsql_test c5-5.4 {
+  RETURN COLLECT { MATCH (n) } AS l;
+} {1 {SyntaxError: COLLECT { } must end with RETURN}}
+
+# --- Type predicates and valueType() ---------------------------------------------------
+do_execsql_test c5-6.0 {
+  RETURN 1 IS :: INTEGER, 1.5 IS :: INTEGER, null IS :: STRING,
+         null IS :: STRING NOT NULL, 'x' IS NOT :: STRING, 2 IS TYPED INTEGER | FLOAT;
+} {true false true false false true}
+
+do_execsql_test c5-6.1 {
+  RETURN [1, 2] IS :: LIST<INTEGER NOT NULL>, [1, null] IS :: LIST<INTEGER NOT NULL>,
+         [1, 'a'] IS :: LIST<ANY>, date('2026-12-04') IS :: DATE;
+} {true false true true}
+
+do_execsql_test c5-6.2 {
+  MATCH (n:A {name: 'a'})-[r:R]->()
+  RETURN n IS :: NODE, r IS :: RELATIONSHIP, n.age IS :: PROPERTY VALUE;
+} {true true true}
+
+do_execsql_test c5-6.3 {
+  RETURN valueType(1), valueType('a'), valueType(null), valueType([1, 'a']),
+         valueType([[1], null]), valueType({a: 1}), valueType(duration('P1D'));
+} {{INTEGER NOT NULL} {STRING NOT NULL} NULL {LIST<STRING | INTEGER NOT NULL> NOT NULL} {LIST<LIST<INTEGER NOT NULL>> NOT NULL} {MAP NOT NULL} {DURATION NOT NULL}}
+
+# --- Functions -------------------------------------------------------------------------
+do_execsql_test c5-7.0 {
+  RETURN isEmpty([]), isEmpty(''), isEmpty({}), isEmpty([1]), isEmpty(null) IS NULL;
+} {true true true false true}
+
+do_execsql_test c5-7.1 {
+  RETURN toIntegerList(['1', 'x', 2.5]), toFloatList([1, '2.5']), toBooleanList(['true', 1.5]),
+         toStringList([1, true]), toIntegerOrNull('x') IS NULL, char_length('abc');
+} {{[1,null,2]} {[1.0,2.5]} {[true,null]} {["1","true"]} true 3}
+
+do_execsql_test c5-7.2 {
+  MATCH (n:A {name: 'a'}) RETURN elementId(n) = toString(id(n));
+} {true}
+
+# --- A node held in a value, used in a pattern -------------------------------------------
+do_execsql_test c5-8.0 {
+  MATCH (n:A {name: 'a'}) WITH collect(n) AS ns
+  UNWIND ns AS x
+  MATCH (x)-[:R]->(y) RETURN y.name;
+} {b}
+
+do_execsql_test c5-8.1 {
+  MATCH (n:A {name: 'a'}) WITH {node: n} AS m
+  WITH m.node AS x
+  MATCH (x:A)-[:S]->(y) RETURN y.name;
+} {c}
+
+do_execsql_test c5-8.2 {
+  UNWIND [1, 'x'] AS x MATCH (x)-->(y) RETURN y;
+} {}
+
+# --- Hints and index forms -----------------------------------------------------------------
+do_execsql_test c5-9.0 {
+  MATCH (n:A) USING INDEX n:A(name) WHERE n.name = 'a' RETURN n.name;
+} {a}
+
+do_execsql_test c5-9.1 {
+  MATCH (n:A), (m:B) USING JOIN ON n USING SCAN m:B
+  WHERE n.name = 'a' AND m.name = 'b' RETURN n.name, m.name;
+} {a b}
+
+do_execsql_test c5-9.2 {
+  CREATE RANGE INDEX range_a_name FOR (n:A) ON (n.name);
+  CREATE TEXT INDEX FOR (n:B) ON (n.name) OPTIONS {};
+  SELECT count(*) FROM sqlite_schema WHERE name IN ('range_a_name', 'index_B_name');
+} {2}
+
+# --- CALL (vars) { } imports variables like CALL { WITH vars ... } ----------------------
+do_execsql_test c5-9.3 {
+  MATCH (n) CALL (n) { MATCH (n)-->(m) RETURN count(m) AS c } RETURN n.name, c ORDER BY n.name;
+} {a 2 ab 0 b 1 c 0}
+
+do_execsql_test c5-9.4 {
+  MATCH (n:A {name: 'a'}) CALL (*) { MATCH (n)-[r]->() RETURN sum(r.w) AS w } RETURN w;
+} {4}
+
+do_execsql_test c5-9.5 {
+  MATCH (n:C) CALL () { MATCH (x:B) RETURN count(x) AS b } RETURN n.name, b;
+} {c 2}
+
+# --- cypher_check() ---------------------------------------------------------------------------
+do_execsql_test c5-10.0 {
+  SELECT cypher_check('MATCH (n) RETURN n') IS NULL,
+         cypher_check('MATCH (n RETURN n'),
+         cypher_check('RETURN x'),
+         cypher_check('RETURN x', 'parse') IS NULL;
+} {1 {SyntaxError: expected ')' at line 1 col 10 (got 'RETURN')} {SyntaxError: Variable `x` not defined} 1}
+
+do_catchsql_test c5-10.1 {
+  SELECT cypher_check('RETURN 1', 'run');
+} {1 {ArgumentError: cypher_check() mode must be 'parse'}}
+
+finish_test

@@ -1,0 +1,234 @@
+# openCypher front-end parser tests
+# https://github.com/opencypher/front-end (Apache-2.0)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== CombinedTransactionsCommandParserTest.scala:582 ok
+MATCH (n) RETURN n
+=== CombinedTransactionsCommandParserTest.scala:583 ok
+WITH 1 AS x
+=== CombinedTransactionsCommandParserTest.scala:584 ok
+UNWIND [1, 2, 3] AS id
+=== CountExpressionParserTest.scala:41 ok
+MATCH (m)
+      |WHERE COUNT { (m)-[r]->(p) } > 1
+      |RETURN m
+=== CountExpressionParserTest.scala:70 ok
+MATCH (m)
+      |WHERE COUNT { (m)-[]->() } > 1
+      |RETURN m
+=== CountExpressionParserTest.scala:96 ok
+MATCH (m)
+      |WHERE COUNT { (m) } > 1
+      |RETURN m
+=== CountExpressionParserTest.scala:119 ok
+MATCH (m)
+      |WHERE COUNT { (m) WHERE m.prop = 3 } > 1
+      |RETURN m
+=== CountExpressionParserTest.scala:143 ok
+MATCH (m)
+      |RETURN COUNT { (m)-[]->() }
+=== CountExpressionParserTest.scala:169 ok
+MATCH (m)
+      |SET m.howMany = COUNT { (m)-[]->() }
+=== CountExpressionParserTest.scala:196 ok
+MATCH (m)
+      |RETURN CASE WHEN COUNT { (m)-[]->() } > 0 THEN "hasProperty" ELSE "other" END
+=== CountExpressionParserTest.scala:227 ok
+WITH COUNT { (m)-[]->() } AS result RETURN result
+=== CountExpressionParserTest.scala:249 ok
+MATCH (a) WHERE COUNT{(a: Label)} > 1 RETURN a
+=== CountExpressionParserTest.scala:267 ok
+MATCH (a) RETURN COUNT{ MATCH (a) }
+=== CountExpressionParserTest.scala:286 ok
+MATCH (a), (b)
+      |WHERE COUNT{(a)-[:FOLLOWS]->(b), (a)<-[:FOLLOWS]-(b)} > 0
+      |RETURN a, b
+      |
+=== CountExpressionParserTest.scala:319 ok
+MATCH (a) WHERE COUNT { pt = (a)-[]->(b) } > 1 RETURN a
+=== CypherTransactionsParserTest.scala:28 ok
+CALL { CREATE (n) } IN TRANSACTIONS
+=== CypherTransactionsParserTest.scala:46 ok
+CALL { CREATE (n) } IN TRANSACTIONS OF 1 ROW
+=== CypherTransactionsParserTest.scala:51 ok
+CALL { CREATE (n) } IN TRANSACTIONS OF 1 ROWS
+=== CypherTransactionsParserTest.scala:56 ok
+CALL { CREATE (n) } IN TRANSACTIONS OF 42 ROW
+=== CypherTransactionsParserTest.scala:62 ok
+CALL { CREATE (n) } IN TRANSACTIONS OF 42 ROWS
+=== CypherTransactionsParserTest.scala:68 ok
+CALL { CREATE (n) } IN TRANSACTIONS OF $param ROWS
+=== CypherTransactionsParserTest.scala:74 ok
+CALL { CREATE (n) } IN TRANSACTIONS OF NULL ROWS
+=== HintsParserTest.scala:34 ok
+MATCH (n) USING INDEX n:N(p)
+=== HintsParserTest.scala:40 ok
+MATCH (n) USING INDEX SEEK n:N(p)
+=== HintsParserTest.scala:54 ok
+MATCH (n) USING RANGE INDEX n:N(p)
+=== HintsParserTest.scala:60 ok
+MATCH (n) USING RANGE INDEX SEEK n:N(p)
+=== HintsParserTest.scala:66 ok
+MATCH (n) USING POINT INDEX n:N(p)
+=== HintsParserTest.scala:72 ok
+MATCH (n) USING POINT INDEX SEEK n:N(p)
+=== HintsParserTest.scala:78 ok
+MATCH (n) USING TEXT INDEX n:N(p)
+=== HintsParserTest.scala:84 ok
+MATCH (n) USING TEXT INDEX SEEK n:N(p)
+=== LabelExpressionsParserTest.scala:468 ok
+MATCH (n) WHERE n:A&B
+=== LabelExpressionsParserTest.scala:487 ok
+MATCH (n:A|B) WHERE n:A&C
+=== LabelExpressionsParserTest.scala:514 ok
+MATCH (n) WHERE n:A
+=== LabelExpressionsParserTest.scala:527 ok
+MATCH ()-[r]-() WHERE r:A|B
+=== MiscParserTest.scala:34 ok
+RETURN 1 AS x //l33t comment
+=== MiscParserTest.scala:134 ok
+SET map.node.property = 123
+=== MiscParserTest.scala:139 ok
+REMOVE map.node.property
+=== MultiDatabaseAdministrationCommandParserTest.scala:136 ok
+USE system CREATE DATABASE foo
+=== NodePatternPredicateParserTest.scala:27 ok
+MATCH (n WHERE n.prop > 123)
+=== NodePatternPredicateParserTest.scala:59 ok
+MATCH (WHERE WHERE WHERE.prop > 123)
+=== NodePatternPredicateParserTest.scala:70 ok
+RETURN [(n:A WHERE n.prop >= 123)-->(end WHERE end.prop < 42) | n]
+=== NodePatternPredicateParserTest.scala:87 ok
+RETURN exists((n {prop: 'test'} WHERE n.otherProp = 123)-->(end WHERE end.prop = 42)) AS result
+=== NodePatternPredicateParserTest.scala:104 ok
+MATCH (WHERE {prop: 123})
+=== ParserPositionTest.scala:50 ok
+MATCH (n) RETURN n.prop
+=== ParserPositionTest.scala:54 ok
+MATCH (n) SET n.prop = 1
+=== ParserPositionTest.scala:58 ok
+MATCH (n) REMOVE n.prop
+=== ParserPositionTest.scala:62 ok
+LOAD CSV FROM 'url' AS line
+=== ParserPositionTest.scala:66 ok
+USE GRAPH(x) RETURN 1 as y
+=== ParserPositionTest.scala:70 ok
+CREATE (a)-[:X]->(b)
+=== ParserPositionTest.scala:78 ok
+RETURN 3 IN list[0] AS r
+=== ParserPositionTest.scala:82 ok
+RETURN 3 IN [1, 2, 3][0..1] AS r
+=== ParserPositionTest.scala:86 ok
+MATCH (a) WHERE NOT (a:A)
+=== ParserPositionTest.scala:90 ok
+MATCH (n) WHERE exists { (n) --> () }
+=== ParserPositionTest.scala:96 ok
+MATCH (n) WHERE exists { MATCH (n)-[r]->(m) }
+=== ParserPositionTest.scala:102 ok
+MATCH (n) WHERE exists { MATCH (m) WHERE exists { (n)-[]->(m) } }
+=== ParserPositionTest.scala:114 ok
+MATCH (n) SET n += {name: null}
+=== ParserPositionTest.scala:118 ok
+MATCH (n) SET n = {name: null}
+=== ProcedureCallParserTest.scala:40 ok
+CALL foo YIELD bar
+=== ProcedureCallParserTest.scala:44 ok
+CALL foo YIELD bar, baz
+=== ProjectionClauseParserTest.scala:24 ok
+WITH *
+=== ProjectionClauseParserTest.scala:28 ok
+WITH 1 AS a
+=== ProjectionClauseParserTest.scala:35 ok
+WITH *, 1 AS a
+=== ProjectionClauseParserTest.scala:46 ok
+RETURN *
+=== ProjectionClauseParserTest.scala:50 ok
+RETURN 1 AS a
+=== ProjectionClauseParserTest.scala:57 ok
+RETURN *, 1 AS a
+=== QuantifiedPathPatternParserTest.scala:271 ok
+MATCH p= ( (a)-->(b) ) WHERE a.prop
+=== QuantifiedPathPatternParserTest.scala:289 ok
+MATCH (a), (b)--(c) ((d)--(e))* (f)
+=== RelationshipPatternPredicateParserTest.scala:27 ok
+MATCH (n)-[r WHERE r.prop > 123]->()
+=== RelationshipPatternPredicateParserTest.scala:40 ok
+MATCH (n)-[r:Foo|Bar*1..5 {prop: 'test'} WHERE r.otherProp > 123]->()
+=== RelationshipPatternPredicateParserTest.scala:53 ok
+MATCH ()-[r:R|S|T {prop: 42} WHERE r.otherProp > 123]->()
+=== RelationshipPatternPredicateParserTest.scala:66 ok
+MATCH ()-[WHERE WHERE WHERE.prop > 123]->()
+=== RelationshipPatternPredicateParserTest.scala:79 ok
+RETURN [()-[r:R WHERE r.prop > 123]->() | r]
+=== ShowFunctionsCommandParserTest.scala:111 ok
+USE db SHOW BUILT IN FUNCTIONS YIELD name, description AS pp WHERE pp < 50.0 RETURN name
+=== ShowFunctionsCommandParserTest.scala:127 ok
+USE db SHOW FUNCTIONS EXECUTABLE YIELD name, description AS pp ORDER BY pp SKIP 2 LIMIT 5 WHERE pp < 50.0 RETURN name
+=== ShowProceduresCommandParserTest.scala:107 ok
+USE db SHOW PROCEDURES YIELD name, description AS pp WHERE pp < 50.0 RETURN name
+=== ShowProceduresCommandParserTest.scala:123 ok
+USE db SHOW PROCEDURES EXECUTABLE YIELD name, description AS pp ORDER BY pp SKIP 2 LIMIT 5 WHERE pp < 50.0 RETURN name
+=== ShowSchemaCommandParserTest.scala:208 ok
+USE db SHOW FULLTEXT INDEXES YIELD name, populationPercent AS pp WHERE pp < 50.0 RETURN name
+=== ShowSchemaCommandParserTest.scala:224 ok
+USE db SHOW BTREE INDEXES YIELD name, populationPercent AS pp ORDER BY pp SKIP 2 LIMIT 5 WHERE pp < 50.0 RETURN name
+=== ShowSchemaCommandParserTest.scala:560 ok
+USE db SHOW NODE KEY CONSTRAINTS YIELD name, properties AS pp WHERE size(pp) > 1 RETURN name
+=== ShowSchemaCommandParserTest.scala:576 ok
+USE db SHOW CONSTRAINTS YIELD name, populationPercent AS pp ORDER BY pp SKIP 2 LIMIT 5 WHERE pp < 50.0 RETURN name
+=== StatementReturnColumnsParserTest.scala:26 ok
+MATCH ... RETURN ...
+=== StatementReturnColumnsParserTest.scala:27 ok
+MATCH (n) RETURN n, n.prop AS m
+=== StatementReturnColumnsParserTest.scala:28 ok
+MATCH (n) WITH 1 AS x RETURN x
+=== StatementReturnColumnsParserTest.scala:32 ok
+MATCH (n) RETURN n UNION MATCH (n) RETURN n
+=== StatementReturnColumnsParserTest.scala:33 ok
+MATCH (n) RETURN n UNION ALL MATCH (n) RETURN n
+=== StatementReturnColumnsParserTest.scala:36 ok
+CALL ... YIELD ...
+=== StatementReturnColumnsParserTest.scala:37 ok
+CALL foo YIELD x, y
+=== StatementReturnColumnsParserTest.scala:38 ok
+CALL foo YIELD x, y AS z
+=== StatementReturnColumnsParserTest.scala:42 ok
+MATCH (n) CREATE ()
+=== StatementReturnColumnsParserTest.scala:43 ok
+MATCH (n) SET n.prop=12
+=== StatementReturnColumnsParserTest.scala:45 ok
+MATCH (n) DELETE (m)
+=== StatementReturnColumnsParserTest.scala:46 ok
+MATCH (n) MERGE (m:Person {name: 'Stefan'}) ON MATCH SET n.happy = 100
+=== StatementReturnColumnsParserTest.scala:47 ok
+MATCH (n) FOREACH (m IN [1,2,3] | CREATE())
+=== SubqueryCallParserTest.scala:24 ok
+CALL { RETURN 1 }
+=== SubqueryCallParserTest.scala:28 ok
+CALL { CALL { RETURN 1 as a } }
+=== SubqueryCallParserTest.scala:32 ok
+CALL { RETURN 1 AS a UNION RETURN 2 AS a }
+=== SubqueryCallParserTest.scala:43 ok
+CALL { CREATE (n:N) }
+=== TerminateTransactionsCommandParserTest.scala:245 ok
+USE db TERMINATE TRANSACTIONS 'db1-transaction-123' YIELD transactionId, username AS pp ORDER BY pp SKIP 2 LIMIT 5 WHERE length(pp) < 5 RETURN transactionId
+=== UseParserTest.scala:32 ok
+CALL { USE neo4j RETURN 1 AS y } RETURN y
+=== UseParserTest.scala:44 ok
+WITH 1 AS x CALL { WITH x USE neo4j RETURN x AS y } RETURN x, y
+=== UseParserTest.scala:58 ok
+USE foo UNION ALL RETURN 1
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:40 ok
+REMOVE ROLE
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:46 ok
+SET PASSWORD
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:47 ok
+SET PASSWORDS
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:48 ok
+SET USER STATUS
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:49 ok
+SET USER HOME DATABASE
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:55 ok
+SET DATABASE ACCESS
+=== DbmsPrivilegeAdministrationCommandParserTest.scala:59 ok
+REMOVE PRIVILEGE

@@ -1,0 +1,1763 @@
+# Neo4j Cypher language support (formatter tests)
+# https://github.com/neo4j/cypher-language-support (Apache-2.0)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== comments.test.ts:60 ok
+MATCH (n) // comment1
+// comment2
+/* comment3 */
+// comment4
+// comment5
+RETURN n
+=== comments.test.ts:112 ok
+RETURN 1,
+       // Comment
+       2,
+       // Second comment
+       3
+=== comments.test.ts:129 ok
+MATCH (n)
+// One comment about the return
+// Another comment about the return
+return n
+=== comments.test.ts:145 ok
+CREATE 
+(qwer_tyuiopa_zxcvbnmasdfg)-[:abcdefgh]->(qwertyu),
+(qwertyu)-[:HIJKLMN_OP]->(asdfghj_klzxcvbnmop),
+(asdfghj_klzxcvbnmop)-[:QRSTUVWX]->(qazwsxedc_rfvgt),
+(mnbvcxzasdfghj_poiuytrewq)-[:YZABCDF]->(qwertyu),
+(mnbvcxzasdfghj_poiuytrewq)-[:GHIJKLMN]->(zxcvbnmlkjhgfd_asdfjkl),
+(zxcvbnmlkjhgfd_asdfjkl)-[:OPQRS_TU]->(qwertyu),
+(qwert_yuiopasdfg)-[:OPQRS_TU]->(qwertyu),
+
+// this is a loooooooooooooooooooong comment
+(hjklmno)-[:OPQRS_TU]->(zxcvbn_mnb_lkjhgfdsa),
+(zxcvbn_mnb_lkjhgfdsa)-[:OPQRS_TU]->(poiuzxcv),
+(poiuzxcv)-[:OPQRS_TU]->(asdfghjk_qwe),
+(asdfghjk_qwe)-[:OPQRS_TU]->(zxcvbnmop),
+(zxcvbnmop)-[:OPQRS_TU]->(qwertyu),
+(zxcvbnmop)-[:VWXYZABC]->(qwertyuiopa_sdfghjklz),
+
+// this is a loooooooooooooooooooong comment
+(mnbvcxzlkj)-[:VWXYZABC]->(asdfg_hjkltyui),
+(mnbvcxzlkj)-[:VWXYZABC]->(qwertyuiopa_sdfghjklz),
+
+// this is a loooooooooooooooooooong comment
+(mnbvcxzasdfghj_poiuytrewq)-[:YZABCDF]->(asdfghj_klzxcvbnmop),
+(mnbvcxzasdfghj_poiuytrewq)-[:DEFHIJKL]->(qazwsxedc_rfvgt),
+(mnbvcxzasdfghj_poiuytrewq)-[:MNOPQRST]->(qwert_yuiopasdfg)
+=== comments.test.ts:200 ok
+MATCH (z:Cccccccc {aaa_id: "T1M3wiuA"})-[:aaaaaaaaaaaaaaa]-(i)
+MATCH (i:IIIIIIIIIII:JJJJJJJJ)-[:HHHHHHHHHH]->(t)
+//MATCH (t:TTTTTT)-[:BBBBBBBBBB]->(s)
+RETURN z
+=== comments.test.ts:229 ok
+MATCH (n)
+RETURN n.salary + // Add bonus value
+       1000 AS totalCompensation
+=== comments.test.ts:240 ok
+MATCH (variable :Label)-[:REL_TYPE]->()
+WHERE variable.property = "String"
+    OR namespaced.function() = false
+    // comment
+    OR $parameter > 2
+RETURN variable
+=== comments.test.ts:258 ok
+MATCH (n)
+WHERE n.prop > 100000 AND function(1241241, 1241241, // Why is there a comment here?
+"asdfklsjdf")
+RETURN n
+=== comments.test.ts:275 ok
+MATCH (n)
+WHERE n.prop > 100000 AND function(1241241, 1241241, // Why is there a comment here?
+// This is a hard break comment
+"asdfklsjdf")
+RETURN n
+=== comments.test.ts:294 ok
+MATCH (a:Node) // first match
+WITH a, /* intermediate comment */ a.property AS prop
+RETURN prop
+=== comments.test.ts:303 ok
+// This query demonstrates inline and block comments during data retrieval.
+MATCH (user:User)-[:LIKES]->(post:Post)
+WHERE user.active = true
+// Inline comment: Only consider posts with significant engagement
+// Inline comment: Only consider posts with significant engagement
+// Inline comment: Only consider posts with significant engagement
+// Inline comment: Only consider posts with significant engagement
+AND post.likes >= 50
+/* The following block comment elaborates:
+   - Posts with less than 50 likes are considered low impact.
+   - Adjust the threshold based on campaign feedback.
+*/
+RETURN user.username, post.title, post.likes
+=== comments.test.ts:337 ok
+MATCH (p:Product)
+WHERE p.price > 100 // price threshold for premium items
+      AND p.stock < 50 // low stock warning
+          OR
+      p.discount > 0 // consider discounted products even if stock is high
+RETURN p.name, p.price, p.stock, p.discount
+=== comments.test.ts:353 ok
+CREATE (a:Person {name: 'AlexanderTheGreat'})-
+// This is a very long comment that explains the dash here is used to initiate a relationship operator and deliberately stretches well beyond the usual 80 characters to test the formatter's wrapping capabilities.
+/* The following arrow operator [ :CONQUERED_BY ] is annotated with an equally verbose comment that spans multiple lines to provide historical context, detail ancient battles, and ensure that every nuance of the relationship is captured in excess of the typical line length. */
+       ->(b:Person {name: 'DariusIII'}), (b:Person {name: 'DariusIII'})-
+// Additional comment indicating that the relationship continues with further details on historical events, legacies, and the long-lasting impact of conquests that also exceeds standard line width.
+/* Note: The relationship type [ :RESPECTED_BY ] implies admiration and acknowledgement that is historically documented and critically analyzed by historians, with commentary that is purposefully overextended to challenge the formatter. */
+                                         ->(c:Person {name: 'CleopatraTheQueen'
+                                           })
+=== comments.test.ts:375 ok
+MATCH pth = (u:User)-[:USER_EVENT]->(e:GeneratedQuery)
+    (()--(:GeneratedQuery) // Optionally successive
+    ) * (()-->(:RanCommand)-->(:RanCypher) // One or more chains of RanCommand + RanCypher
+    ) + (()-->(:GeneratedQuery) // Optionally successive repeated calls of GeneratedQuery
+    ) + (()-->(:RanCommand)-->(:RanCypher) // One or more chains of RanCommand + RanCypher
+    ) *
+RETURN pth ORDER BY length(pth) DESC
+LIMIT 10000
+=== comments.test.ts:399 ok
+MATCH (a:Account)
+      // Starting at an account node
+      -[:OWNED_BY]->(p:Person)
+      // The person who owns the account
+      <-[:SHARED_WITH]-(anotherAccount:Account)
+      // Another account that is shared with the same person
+      -[:HAS_TRANSACTIONS]->(t:Transaction)
+      // Transactions belong to the second account
+      -[:CATEGORY]->(c:Category)
+RETURN a.id AS accountId, anotherAccount.id AS sharedAccountId, t.amount,
+       c.name AS category
+=== comments.test.ts:435 ok
+MATCH (p:Project)
+// A project might have multiple owners
+      -[:OWNED_BY]->(user:User)
+// The same user might be linked to tasks
+OPTIONAL MATCH (user)-[:ASSIGNED_TO]->(task:Task)
+// A single user can have multiple tasks in the same project
+                                      -[:BELONGS_TO]->(p)
+RETURN p.name AS projectName, user.username, task.name AS taskName
+=== comments.test.ts:461 ok
+MATCH (s:Item)-[r:\`REFERENCED_BY\`]->(t:Item)
+WHERE s.format = "LVDcQiqo"
+AND t.format = "h5dIgvA4"
+//SET r.flowType = 'BOOLEAN=>NUMBER'
+RETURN
+s.format
+//, s.formatMetadata
+, t.format
+=== comments.test.ts:482 ok
+WITH p
+     // This comment should not get indented with the WITH clause
+MATCH (a)
+=== comments.test.ts:494 ok
+WITH abcde_fghi, abcdef_ghij, klmnop_qrstu, abcde_fghijkl.value AS nopqrs_tuvwx // Comment starting at 81
+RETURN abcde_fghi
+=== comments.test.ts:502 ok
+MERGE (t)
+  ON MATCH SET
+  t.trend = 5
+// This comment is in an awkward place
+=== comments.test.ts:514 ok
+MATCH (n)
+RETURN *
+       // return count(p)
+       // return p.prop,  count(p.prop)
+LIMIT "6pkMe6Kx"
+=== comments.test.ts:528 ok
+USE // Specifies the graph or database to use
+  graph
+MATCH // Matches patterns in the graph
+  (m)-[:RELATION]->(n)
+MERGE // Ensures a pattern exists in the graph
+  (p:Person {name: "Alice"})
+CREATE // Creates new nodes or relationships
+  (q:Person {name: "Bob"})-[:KNOWS]->(p)
+DELETE // Deletes nodes or relationships
+  r,
+  a
+WITH // Passes results to the next clause
+  p,
+  q
+UNWIND // Expands lists into multiple rows
+  [1, 2, 3] AS num
+=== ;
+RETURN // Expands lists into multiple rows
+  [1, 2, 3] AS num
+=== comments.test.ts:552 ok
+MATCH // One comment.
+  // Another comment. Really?
+  (m)-[:RELATION]->(n)
+RETURN m, n
+=== comments.test.ts:562 ok
+MATCH /* One comment. */ (m)-[:RELATION]->(n)
+RETURN m, n
+=== comments.test.ts:570 ok
+MATCH (m/*comment*/)-[:RELATION]->(n)
+RETURN m, n
+=== comments.test.ts:578 ok
+MATCH (m/*commentcommentcommentcommentcommentcommentcommentcom*/)-[:RELATION]->(n)
+RETURN m, n
+=== comments.test.ts:588 ok
+MATCH (m/*commentcommentcommentcommentcommentcommentcommentcomm*/)-[:RELATION]->(n)
+RETURN m, n
+=== comments.test.ts:598 ok
+RETURN // test
+  [
+    "OCj0AswA",
+    "dFRbj1s3",
+    "oMbdvgm7",
+    "L4Vey8xn",
+    "GNgeDIkA",
+    "pU4RE0lM",
+    "M6XNVJsO",
+    "NcdW0tuB",
+    "Pf6RIuP4",
+    "6tKStKwl",
+    "HfvahDu5",
+    "gJoq3HnU",
+    "g7LjxbGD"
+  ]
+RETURN p
+=== cursorpos.test.ts:6 ok
+RETURN -1, -2, -3
+=== cursorpos.test.ts:16 ok
+MATCH (n:Person)
+WHERE n.name = "Steve" 
+RETURN n 
+@LIMIT 12
+=== cursorpos.test.ts:29 ok
+UNWIND range(1,100) as _
+CALL {
+  MATCH (source:object) WHERE source.id= $id1
+  MATCH (target:object) WHERE target.id= $id2
+  @MATCH path = (source)-[*1..10]->(target)
+  WITH path, reduce(weight = 0, r IN relationships(path) | weight + r.weight) as Weight
+  ORDER BY Weight LIMIT 3
+  RETURN length(path) as l, Weight 
+} 
+RETURN count(*)
+=== cursorpos.test.ts:59 ok
+MATCH (variable :Label)-[:REL_TYPE]->() 
+WHERE variable.property = "String" 
+    OR namespaced.function() = false
+    OR $para@meter > 2 
+RETURN variable
+=== edgecases.test.ts:19 ok
+RETURN $param
+=== edgecases.test.ts:25 ok
+RETURN apoc.text.levenshteinSimilarity("Neo4j", "Neo4j") AS output
+=== edgecases.test.ts:31 ok
+RETURN split('original')
+=== edgecases.test.ts:34 ok
+RETURN split('original', 'i')
+=== edgecases.test.ts:37 ok
+RETURN coalesce('original', 'i', 'j', 'k')
+=== edgecases.test.ts:43 ok
+MATCH (n)
+RETURN count( DISTINCT   n,a )
+=== edgecases.test.ts:51 ok
+RETURN this {.id,.title} AS this
+=== edgecases.test.ts:57 ok
+MATCH (p:Person)-[r:LOVES*]-()
+RETURN e
+=== edgecases.test.ts:65 ok
+MATCH (p:Person)-[r:LOVES*5]-()
+RETURN e
+=== edgecases.test.ts:91 ok
+MATCH (n)
+WITH n, [k IN keys(n)] as list
+UNWIND list as listItem
+WITH n, listItem
+WHERE (n[listItem] IS FLOAT OR n[listItem] IS INTEGER)
+RETURN n
+=== edgecases.test.ts:119 ok
+MATCH (n)
+UNWIND n.list as items
+FOREACH (item in items |
+  CREATE (p:Product {name: item})
+  CREATE (n)-[:CONTAINS]->(p)
+)
+RETURN n
+=== edgecases.test.ts:152 ok
+EXPLAIN MATCH (u:User)-[:WROTE]-> (r:Review)–[]–> (b:Business)-[:IN]-> (c:Category)
+WHERE b.name = "XGyhUMQO"
+RETURN u, r, b, c
+=== edgecases.test.ts:163 ok
+MATCH (n)
+WHERE CASE WHEN n["asdf"] IS STRING THEN n.prop ELSE 'default' END
+return n
+=== edgecases.test.ts:177 ok
+RETURN {Node: p.Node, description:CASE
+WHEN p.Description IS NULL OR size(p.Description) = "TxWb1jb3" THEN []
+ELSE p.Description[.. "VM6fSkTL"]
+END} AS node, r, {Node: b.Node, description:
+CASE
+WHEN b.Description IS NULL OR size(b.Description) = "wnBMZdOC" THEN []
+ELSE b.Description[.. "NHIwucAy"]
+END} AS endNode
+=== edgecases.test.ts:208 ok
+RETURN {Node: p.Node, description:CASE p.age
+    WHEN p.Description IS NULL OR size(p.Description) = "TxWb1jb3" THEN []
+    ELSE p.Description[.. "VM6fSkTL"]
+    END} AS node, r, {Node: b.Node, description:
+    CASE p.age
+    WHEN b.Description IS NULL OR size(b.Description) = "wnBMZdOC" THEN []
+    ELSE b.Description[.. "NHIwucAy"]
+    END} AS endNode
+=== edgecases.test.ts:238 ok
+RETURN 
+    CASE 
+        WHEN SUM(product.price) >= 100 AND SUM(product.price) < 500 THEN 'Medium Spender'
+        WHEN SUM(product.price) >= 500 AND SUM(product.price) < 1000 AND SUM(product.price) < 1000 AND SUM(product.price) < 1000  THEN 'High Spender'
+        ELSE 'VIP Customer'
+    END AS CustomerCategory
+=== edgecases.test.ts:261 ok
+RETURN 
+    CASE p.age
+        WHEN SUM(product.price) >= 100 AND SUM(product.price) < 500 THEN 'Medium Spender'
+        WHEN SUM(product.price) >= 500 AND SUM(product.price) < 1000 AND SUM(product.price) < 1000 AND SUM(product.price) < 1000  THEN 'High Spender'
+        ELSE 'VIP Customer'
+    END AS CustomerCategory
+=== edgecases.test.ts:284 ok
+WITH s,
+    t.name as tableName,
+    collect({name: c.name,
+            pk: CASE (not pk is null and $printKeyInfo) WHEN True AND TRUE AND 
+TRUE AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE THEN "(PK)" ELSE "" END,
+            fk: CASE  WHEN True AND TRUE AND TRUE AND TRUE AND TRUE
+ AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE 
+AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE AND TRUE THEN "(FK)" ELSE "" END
+    }) as columns
+=== edgecases.test.ts:344 ok
+MATCH (p:Person)
+RETURN p.name,
+       p.age,
+       p.occupation,
+       CASE 
+           WHEN p.age < 18 THEN 'Minor'
+           WHEN p.age >= 18 AND p.age < 65 THEN 
+               CASE
+                   WHEN p.occupation = 'Student' THEN 'Student (Adult)'
+                   WHEN p.occupation = 'Engineer' THEN 
+                       CASE 
+                           WHEN p.experienceYears < 5 THEN 'Junior Engineer'
+                           WHEN p.experienceYears >= 5 AND p.experienceYears < 10 THEN 'Mid-level Engineer'
+                           ELSE 'Senior Engineer'
+                       END
+                   WHEN p.occupation = 'Doctor' THEN 
+                       CASE
+                           WHEN p.specialty = 'Pediatrics' THEN 'Pediatrician'
+                           WHEN p.specialty = 'Cardiology' THEN 'Cardiologist'
+                           ELSE 'Medical Doctor'
+                       END
+                   ELSE 'Working Adult'
+               END
+           ELSE 'Senior'
+       END AS status,
+       CASE
+           WHEN p.salary IS NULL THEN 'No Income Data'
+           ELSE
+               CASE
+                   WHEN p.salary < 30000 THEN 'Low Income'
+                   WHEN p.salary >= 30000 AND p.salary < 75000 THEN 'Middle Income'
+                   WHEN p.salary >= 75000 AND p.salary < 150000 THEN 'Upper Middle Income'
+                   ELSE 'High Income'
+               END
+       END AS incomeCategory
+ORDER BY p.age DESC
+=== edgecases.test.ts:429 ok
+CALL dbms.procedures YIELD name, signature, description
+=== edgecases.test.ts:447 ok
+MATCH (n)
+// filter out to only the right name
+WHERE n.name = 'Tomas'
+RETURN n
+=== edgecases.test.ts:459 ok
+MATCH (m:(Adventure&Children) & ! (War&Crime))
+RETURN m
+=== edgecases.test.ts:467 ok
+MATCH ((:Station {name: 'Denmark Hill'})-[l:LINK]-(s:Station)){ 1 , 4 }
+=== edgecases.test.ts:473 ok
+MATCH (n)-->{4}(m)
+RETURN n
+=== edgecases.test.ts:481 ok
+MATCH (p:Person)-[:ACTED_IN | DIRECTED]->   * (q)
+RETURN q
+=== edgecases.test.ts:491 ok
+MATCH SHORTEST 1(p:Person)-->{, 3}(q)
+RETURN q
+=== edgecases.test.ts:500 ok
+MATCH (p:(!  Movie | !(Director & ! Actor)))-->{1, }(q)
+RETURN *
+=== edgecases.test.ts:508 ok
+MATCH path=(:Station&Western)(()-[:NEXT]->()){1,}(:Station&Western)
+WHERE all(x IN nodes(path) WHERE x:Station&Western)
+RETURN path
+=== edgecases.test.ts:518 ok
+MATCH (n)-[:ACTED_IN|AMPLIFIES|:SCREAMS|OBSERVES|:ANALYZES]-(m)
+RETURN n
+=== edgecases.test.ts:555 ok
+MATCH (n)
+WITH *, n.prop, // This comment should not disappear
+     n.otherprop
+RETURN n
+=== edgecases.test.ts:586 ok
+MATCH (u:User)
+WITH u, apoc.util.validate(u.status <> 'active', 'User ' + u.username + ' does not have an active status which is required for processing the requested operation. ' + 'Please check the user account settings for further details.', [u.id, u.username]) AS validation
+RETURN u
+=== edgecases.test.ts:605 ok
+MATCH (userAccountInfo:UserAccountInformation)
+WITH
+  userAccountInfo,
+  apoc.util.validate(
+    NOT userAccountInfo.isVerified,
+    'Verification Error: The user account with unique identifier ' +
+    userAccountInfo.accountUniqueIdentifier +
+    ' has not completed the mandatory ' +
+    'verification process required for accessing premium features. ' +
+    'Please review your verification email and follow the provided instructions to secure your account.',
+    [userAccountInfo.accountUniqueIdentifier, userAccountInfo.emailAddress]
+  ) AS verificationStatus
+RETURN userAccountInfo
+=== edgecases.test.ts:623 ok
+MATCH (inventoryRecord:ProductInventoryTrackingInformation)
+WITH inventoryRecord,
+     apoc.util.
+     validate(inventoryRecord.currentStock
+              < inventoryRecord.criticalThresholdStock,
+              'Alert: The inventory record for product SKU '
+              + inventoryRecord.productSKU
+              + ' indicates a current stock level of '
+              + toString(inventoryRecord.currentStock)
+              + ', which is below the critical threshold of ' +
+              toString(inventoryRecord.criticalThresholdStock) +
+              '. Immediate replenishment is required to avoid stockouts and maintain supply chain stability.',
+              [inventoryRecord.productSKU, inventoryRecord.currentStock])
+     AS stockValidation
+RETURN inventoryRecord
+=== edgecases.test.ts:657 ok
+CREATE (company:Company
+       {name: "mrUJWq6A", krs: "Yuu9Wl7d", registration_date: date("FrA1uHGX")
+       })
+=== edgecases.test.ts:668 ok
+MATCH (f:Frequency)
+WHERE f.value > "WhbRf4O4" AND
+      ALL(x IN RANGE("gemqfwmW", TOINTEGER(FLOOR(SQRT(f.value)))) WHERE f.value
+      % x <> "5DOeV3TE")
+SET f.prime = "zt01uZOH"
+RETURN f
+=== edgecases.test.ts:687 ok
+MATCH (p:Person {name: "Alice"})
+RETURN p {.name, .age, .email, .phone, .address, .occupation, .nationality,
+       .birthdate, .gender} AS personInfo
+=== edgecases.test.ts:706 ok
+MATCH (p:Person {name: "Alice"})-[:LIVES_IN]->(c:City)
+RETURN p {.name, .age, .email, .phone, address:
+    {street: p.street, city: c.name, zip: p.zip}, .occupation, .nationality,
+    .birthdate, .gender} AS personInfo
+=== edgecases.test.ts:745 ok
+MATCH (n)-[IS CONNECTED]->(m)
+RETURN n, m
+=== edgecases.test.ts:752 ok
+MATCH (v)
+WHERE trim(v.authors) <> ''
+RETURN v
+=== edgecases.test.ts:760 ok
+MATCH (n)
+WHERE trim(LEADING ' ' FROM n.name) = 'Neo'
+RETURN n
+=== edgecases.test.ts:765 ok
+MATCH (n)
+WHERE trim(TRAILING ' ' FROM n.name) = 'Neo'
+RETURN n
+=== edgecases.test.ts:770 ok
+MATCH (n)
+WHERE trim(BOTH ' ' FROM n.name) = 'Neo'
+RETURN n
+=== edgecases.test.ts:778 ok
+RETURN normalize('Café') AS normalizedDefault
+=== edgecases.test.ts:784 ok
+RETURN normalize('Café', NFD) AS normalizedNFD
+=== edgecases.test.ts:790 ok
+MATCH (n)
+RETURN
+CASE
+WHEN EXISTS {
+MATCH (person)-[:HAS_DOG]->(dog:Dog)
+WHERE person.name = 'Chris'
+WITH dog
+RETURN
+CASE
+WHEN dog.name = 'Ozzy' THEN true
+ELSE false
+END
+} THEN 'Relationship'
+END
+=== edgecases.test.ts:858 ok
+MATCH (n)
+RETURN 5 +
+CASE
+WHEN (n)--() THEN
+CASE
+WHEN EXISTS {
+MATCH (person)-[:HAS_DOG]->(dog:Dog)
+WHERE person.name = 'Chris' OR person.name = 'Chris' OR person.name = 'Chris' OR person.name = 'Chris' OR person.name = 'Chris' OR person.name = 'Chris'
+WITH dog
+WHERE dog.name = 'Ozzy'
+} THEN 'Relationship'
+WHEN (n {prop: 42}) THEN
+CASE
+WHEN (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--() OR (n)--()  THEN 'Relationship'
+WHEN (n {prop: 42}) THEN
+CASE
+WHEN EXISTS {
+MATCH (person)-[:HAS_DOG]->(dog:Dog)
+WHERE person.name = 'Chris'
+WITH dog
+WHERE dog.name = 'Ozzy'
+} THEN 'Relationship'
+WHEN (n {prop: 42}) THEN 'Node'
+END
+END
+END
+WHEN (n {prop: 42}) THEN
+CASE
+WHEN (n)--() THEN 'Relationship'
+WHEN (n {prop: 42}) THEN 'Node'
+END
+END
+=== edgecases.test.ts:960 ok
+MATCH (u:User)
+WITH u,
+     count((u)-[:LIKES]->()) AS likeCount,
+     collect(DISTINCT u.interests) AS interestList
+RETURN
+  CASE
+    WHEN EXISTS {
+      MATCH (u)-[:OWNS]->(:Device {type: 'Smartphone'})
+    } AND likeCount > 10 THEN
+      CASE p.name
+        WHEN size(interestList)
+             > 3 THEN 'Active smartphone user with diverse interests: ' +
+                 toString(interestList)
+        ELSE 'Active smartphone user with few interests: ' +
+        toString(interestList)
+      END
+    ELSE
+      CASE
+        WHEN NOT EXISTS {
+          MATCH (u)-[:OWNS]->(:Device {type: 'Smartphone'})
+        } AND likeCount <= 10
+        THEN 'Less active user without a smartphone, interests: ' +
+        toString(interestList)
+        ELSE 'User with moderate activity, ' + toString(likeCount) +
+        ' likes and interests: ' + toString(interestList)
+      END
+  END AS userProfile
+=== edgecases.test.ts:1032 ok
+MATCH (u:User)
+CALL {
+    WITH u
+    OPTIONAL MATCH (u)-[:PURCHASED]->(:Product)
+    WITH u, COUNT(*) AS purchaseCount
+    RETURN 
+    CASE 
+    WHEN purchaseCount > 0 THEN 'Active' 
+    ELSE 'Inactive' 
+    END AS status
+}
+RETURN u.name, status
+=== edgecases.test.ts:1061 ok
+return "<missing>"
+=== edgecases.test.ts:1068 ok
+MATCH (variable:Label)-[:REL_TYPE]->()
+WHERE
+  variable.property = "String" OR
+  namespaced.function() = false OR
+  $parameter > 2
+RETURN variable
+=== edgecases.test.ts:1079 ok
+WITH
+  mission {
+    .
+    *,
+    triggerRoute: triggerRoute,
+    studentMissionTrackers: COALESCE(missionTrackers, []),
+    topic: topic
+  } AS missions,
+  levels,
+  levelTracker,
+  planet
+=== edgecases.test.ts:1104 ok
+MATCH ( aaaaaa : aaaaaa ) //FJLwtvNCTBNmVNTdqCHVhotQBSdfwCtnxaNztnAEey
+WHERE ( aaaaaa ) - [ : aaaaaa | aaaaaa ] - ( aaaaaa ) //eZOSdvhfCrCvLOnlAGSwWWPrYZtgoiTJoGysORO
+OR ( aaaaaa ) < - [ : aaaaaa ] - ( : aaaaaa ) - [ : aaaaaa ] - > ( aaaaaa ) //IKCKaFRvOLUsiwpZZgdhsXrNwWHZHLoUkraBtkoUQrFiLEW
+=== edgecases.test.ts:1115 ok
+WITH DISTINCT
+  COLLECT {
+    MATCH (p)-[:XYZ_ABCD12]->(q)
+    RETURN q.blnk
+  }
+  [
+  "Ab12Cd34"] AS sdflkjl52_2462,
+  qwer1["Bc34Df56"] AS ftgy3_hjkl_pqr23,
+  qwer1["Gh78Ij90"] AS zxcv5_bnmd_qwe45,
+  qwer1["Kl12Mn34"] AS rtyu6_asdf_ghj67,
+  qwer1
+
+RETURN *
+=== edgecases.test.ts:1143 ok
+MATCH (n)
+RETURN
+  COLLECT {
+    MATCH (n)
+    RETURN n
+  }
+  [
+  1
+  ..
+  10]
+=== edgecases.test.ts:1170 ok
+MATCH (p:$ ANY ( ["Actor", "Director"]) {birthYear: 1983}) RETURN p.name
+=== edgecases.test.ts:1177 ok
+MATCH (p:$  ( ["Actor", "Director"]) {birthYear: 1983}) RETURN p.name
+=== edgecases.test.ts:1184 ok
+RETURN ALL 50
+=== edgecases.test.ts:1190 ok
+return ALL 501010 qqq
+=== edgecases.test.ts:1196 ok
+RETURN x IS :: list < string not null > not null | any value < integer | float >
+=== edgecases.test.ts:1202 ok
+RETURN x IS :: vector < int32 > (3) | vector (3, float32)
+=== edgecases.test.ts:1208 ok
+RETURN x IS :: integer ! | string list ! | list<integer !> !
+=== linebreaks.test.ts:156 ok
+MERGE (veeeeeerylongnodenameeeeeeeee:ZjFYQFrVDTVsA
+    {name: $veeeeeeeeerylongparaaaaaaaaaaaaaaam})
+=== linebreaks.test.ts:165 ok
+MATCH (n)
+  WHERE ((($param1 IS NOT NULL AND this1.title = $param1) AND this1:WaFQynNy) AND (this1:WaFQynNy OR this1:hyztnnwg OR this1:QpLckJcy))
+=== linebreaks.test.ts:175 ok
+RETURN {looooooooooooooooooooooongkey:value, loooooooooooooooooooongkeeeyyyyyyyy:value2, looooooooooooooongkeeey:value3}
+=== linebreaks.test.ts:186 ok
+MATCH (p:Product)
+WHERE p.article_number IN [
+      "OCj0AswA", "dFRbj1s3", "oMbdvgm7", "L4Vey8xn", "GNgeDIkA", "pU4RE0lM",
+      "M6XNVJsO", "NcdW0tuB", "Pf6RIuP4", "6tKStKwl", "HfvahDu5", "gJoq3HnU",
+      "g7LjxbGD"]
+RETURN p
+=== linebreaks.test.ts:214 ok
+EXPLAIN
+MATCH (eq:loooooongtype {keeeey: "sAGhmzsL"})-[]-(m:tyyyyype), (m)-[l1]-
+      (eqa:EquipoEmpresa)
+WHERE eqa.prop <> "Aq0kC1bX"
+RETURN eq
+=== linebreaks.test.ts:229 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)<-[:ACTED_IN]-(Kevin:Person {name: "HEZDAAhT"})
+WHERE p.name <> "nnwAPHJg"
+RETURN p.name AS Name, p.born AS BirthYear, m.title AS MovieTitle
+ORDER BY Name ASC
+LIMIT "ZTWWLgIq"
+=== linebreaks.test.ts:247 ok
+MATCH p1 = (i:tyyyype {keeeeeeeey: "1QwLfE5M"})--
+      (il:nodetyyyype {type: "58vomdG0"})
+RETURN i, apoc.map.removeKeys(il, ["TT6hUzUE"]) AS props
+=== linebreaks.test.ts:258 ok
+MATCH (i:tyyyyyyyype {createdAt: datetime("V3bzb8bX"), description: "UM706WRV"})
+RETURN i
+=== linebreaks.test.ts:266 ok
+CREATE (:actor {name: "jEmtGrSI"}),
+       (:actor {name: "HqFUar0i"}),
+       (:actor {name: "ZAvjBFt6"}),
+       (:actor {name: "7hbDfMOa"}),
+       (:actor {name: "AXhPvCyh"})
+=== linebreaks.test.ts:283 ok
+MATCH (p:Product)
+WHERE p.price > 1000 AND p.stock > 50 AND
+      p.category IN ['Electronics', 'Home Appliances', 'Garden Tools',
+                    'Sports Equipment', 'Automotive Parts',
+                    'Fashion Accessories', 'Books', 'Toys', 'Jewelry',
+                    'Musical Instruments', 'Art Supplies', 'Office Supplies']
+RETURN p
+=== linebreaks.test.ts:313 ok
+CREATE
+    (a:Location {name: "DXe5KhL3"}),
+    (b:Location {name: "v2BpdkOj"}),
+    (c:Location {name: "Fi5CMJ9Y"}),
+    (d:Location {name: "S31K3X1o"}),
+    (a)-[:ROUTE_TO {distance: "zjisNPKv", duration: "ivAC2TGF"}]->(b),
+    (b)-[:ROUTE_TO {distance: "Irogkqf1", duration: "QsCt67v1"}]->(c),
+    (c)-[:ROUTE_TO {distance: "Y53yoQwn", duration: "X41tnMDd"}]->(d)
+=== linebreaks.test.ts:332 ok
+RETURN collect(create_this1 { datetime: apoc.date.convertFormat(toString(create_this1.datetime), "OZQvXyoU", "EhpkDy8g") }) AS data
+=== linebreaks.test.ts:346 ok
+UNWIND [{_id:"MiltPFxk", properties:{name:"5nIou0gC", id:"ha44MrBy", value:"6o5lzHd6"}}, {_id:"2uMA2cW8", properties:{name:"WOsBC4Ks", id:"bP526OzE", value:"WhYP4dxd"}}] AS row RETURN row
+=== linebreaks.test.ts:362 ok
+EXPLAIN
+MATCH (p:Person)-[:HAS_ACCOUNT]->(s:Platform)
+WHERE s.deactivated = "k1fU0uk0" AND
+      NOT (toLower(s.name) CONTAINS "ki9c1rU8") AND p.networkDbId IS NOT NULL
+WITH p, COLLECT({platfId: s.platfId, name: s.name, numMsgs: s.deactivated}) AS
+        platfs, COUNT(s) AS numplatf
+WHERE numplatf >= "gkLi0qvW"
+RETURN DISTINCT p.networkDbId, p.name, platfs
+=== linebreaks.test.ts:386 ok
+MERGE (naame)-[:tyyyyyyyyyype {keeeeeeeey: "dFTkCNlb", keey: "rmmCQGIb"}]->(naaaaame)
+=== linebreaks.test.ts:407 ok
+MATCH (p:Product)--(o:Order)
+WHERE (p.priiiiiiiiiiiiiiiiiiice + o.siiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiize)
+RETURN p
+=== linebreaks.test.ts:418 ok
+MATCH (dmk:Station {name: 'Denmark Hill'})<-[:CALLS_AT]-(l1a:CallingPoint)-[:NEXT]->+
+        (l1b)-[:CALLS_AT]->(x:Station)<-[:CALLS_AT]-(l2a:CallingPoint)-[:NEXT]->*
+        (l2b)-[:CALLS_AT]->(gtw:Station {name: 'Gatwick Airport'})
+RETURN dmk
+=== linebreaks.test.ts:437 ok
+MATCH (abcde:wxyz)-[]->(fgh:wxyz)-[]->(ijk:wxyz)-[]->(lm:wxyz)
+WHERE abcde.zxcvbnml = "XyZpQ8Rt"
+RETURN DISTINCT
+abcde.qwertyuiopa, abcde.zxcvbnmasdfgh, abcde.zxcvbnml, fgh.qwertyuiopa,
+fgh.zxcvbnmasdfgh, fgh.zxcvbnml, ijk.qwertyuiopa, ijk.zxcvbnmasdfgh,
+ijk.zxcvbnml, lm.qwertyuiopa, lm.zxcvbnmasdfgh, lm.zxcvbnml, lm.lkjhgfdswert
+ORDER BY lm.lkjhgfdswert ASC
+=== linebreaks.test.ts:465 ok
+return distinct
+  a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w
+=== linebreaks.test.ts:496 ok
+return distinct
+  a, b, c, d, e, f
+=== linebreaks.test.ts:503 ok
+MATCH SHORTEST 1
+  (:Station {name: 'Hartlebury'})
+  (()--(n))+
+  (:Station {name: 'Cheltenham Spa'})
+RETURN [stop in n[..-1] | stop.name] AS stops
+=== linebreaks.test.ts:517 ok
+MATCH SHORTEST 1 ((:Station {name: 'Hartlebury'}) (()--(n:Station))+
+                 (:Station {name: 'Cheltenham Spa'}) WHERE none(
+                 stop IN n[.. -1] WHERE stop.name = 'Bromsgrove'))
+RETURN [stop IN n[.. -1] | stop.name] AS stops
+=== linebreaks.test.ts:533 ok
+MATCH SHORTEST 1 ((:Station {name: 'Hartlebury'}) (()--(n:Station))+
+                 (:Station {name: 'Cheltenham Spa'}) WHERE none(
+                 stop IN n[.. -1] WHERE stop.name = 'Bromsgroveeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'))
+RETURN [stop IN n[.. -1] | stop.name] AS stops
+=== linebreaks.test.ts:555 ok
+MATCH p = SHORTEST 1 ((:Station {name: 'Thisisanabsurdlylongnametomakeitawkward'})
+           (()--(n:Station))+(:Station {name: 'Cheltenham Spa'}) WHERE
+           none(stop IN n[.. -1] WHERE stop.name = 'Bromsgrove'))
+RETURN [stop IN n[.. -1] | stop.name] AS stops
+=== linebreaks.test.ts:572 ok
+MATCH path = ANY
+  (:Station {name: 'Pershore'})-[l:LINK WHERE l.distance < 10]-+(b:Station {name: 'Bromsgrove'})
+RETURN [r IN relationships(path) | r.distance] AS distances
+=== linebreaks.test.ts:586 ok
+MATCH (user:Actor {actor_type:"EFXxFHob"})
+WHERE(
+(size(apoc.coll.intersection(labels(user),idp_label_list))="3INQ6teR" OR user.service_type="UlAAMmmD")AND NOT EXISTS{
+MATCH(user)-[:PART_OF]->(group:Actor{actor_type:"A0cFHwrB"})
+WITH group,apoc.coll.intersection(labels(group),idp_label_list)AS group_idp_labels
+WHERE(size(group_idp_labels)="7SOM63mX" OR group.service_type="11gaOJfr")AND EXISTS{
+MATCH(group)-[:HAS_ACCESS]->(resource:Resource)
+WHERE resource.sensitivity>7 AND NOT EXISTS{
+MATCH(resource)-[:PROTECTED_BY]->(policy:Policy)
+WHERE policy.enforcement="strict"
+}AND resource.type IN["confidential","restricted"]
+}OR group.created_at<datetime("2023-01-01") 
+OR group.created_at<datetime("2023-01-01")
+OR group.created_at<datetime("2023-01-01")
+}
+)OR(
+user.active=true AND EXISTS{
+MATCH(user)-[:HAS_ROLE]->(role:Role)
+WHERE role.type IN role_types AND NOT EXISTS{
+MATCH(role)-[:REQUIRES]->(approval:Approval)
+WHERE approval.status<>"granted"
+}AND(role.expiry_date>datetime()OR role.permanent=true)
+}AND user.last_login>datetime()-duration({days:30})
+)
+=== linebreaks.test.ts:651 ok
+MATCH (person:Person)
+RETURN
+  person.name AS name,
+  COLLECT {
+    MATCH (person)-[r:HAS_DOG]->(dog:Dog)
+    WHERE r.since > 2017
+    RETURN dog.name
+  } AS youngDogs
+=== linebreaks.test.ts:664 ok
+MATCH (person:Person)
+WHERE COUNT { (person)-[:HAS_DOG]->(:Dog) } > 1
+RETURN person.name AS name
+=== linebreaks.test.ts:671 ok
+MATCH (person:Person)
+RETURN
+  person.name AS name,
+  COUNT {
+    MATCH (person)-[:HAS_DOG]->(dog:Dog)
+    RETURN dog.name AS petName
+      UNION
+    MATCH (person)-[:HAS_CAT]->(cat:Cat)
+    RETURN cat.name AS petName
+  } AS numPets
+=== linebreaks.test.ts:686 ok
+MATCH (a:person {name: 'alice', age: 30})-[r:friend_of]->
+      (b:person {name: 'bob'})-[s:colleague_of]->(c:person {name: 'carol'})-
+      [t:partner_of]->(d:person {name: 'david'})-[u:mentor_and_friend_of]->
+      (e:person {name: 'eve'})
+RETURN a
+=== linebreaks.test.ts:704 ok
+MATCH (a:Person {name: 'Alice'})   -[r:KNOWS]->
+      (b:Person {name: 'Bob'}) -[s:FRIEND_OF]->
+      (c:Person {name: 'Charlie'})
+RETURN a
+=== linebreaks.test.ts:719 ok
+MATCH (NOD01)-[REL01]->
+      (NOD02)-[REL02]->
+      (NOD03)-[REL03]->
+      (NOD04)-[REL04]->
+      (N)-[REL05]->
+      (NOD06)-[REL06]->
+      (NOD07)
+RETURN NOD01
+=== linebreaks.test.ts:743 ok
+MATCH (Alice123:Person)-[FRND_REL:friendship]->
+      (Bob:Indiv)-[COWORK_REL:colleagueRelationship]->
+      (Carla55:EmployeeType)-[PARTNR:partner_of]->
+      (Dave:Short)
+RETURN Alice123
+=== linebreaks.test.ts:760 ok
+RETURN [
+  "OCj0AswA",
+  "dFRbj1s3",
+  "oMbdvgm7",
+  "L4Vey8xn",
+  "GNgeDIkA",
+  "pU4RE0lM",
+  "M6XNVJsO",
+  "NcdW0tuB",
+  "Pf6RIuP4",
+  "6tKStKwl",
+  "HfvahDu5",
+  "gJoq3HnU",
+  "g7LjxbGD"
+]
+RETURN p
+=== linebreaks.test.ts:782 ok
+WITH [
+  "OCj0AswA",
+  "dFRbj1s3",
+  "oMbdvgm7",
+  "L4Vey8xn",
+  "GNgeDIkA",
+  "pU4RE0lM",
+  "M6XNVJsO",
+  "NcdW0tuB",
+  "Pf6RIuP4",
+  "6tKStKwl",
+  "HfvahDu5",
+  "gJoq3HnU",
+  "g7LjxbGD"
+]
+=== linebreaks.test.ts:824 ok
+RETURN ["OCj0AswA",
+       "dFRbj1s3",
+       "oMbdvgm7",
+       "L4Vey8xn",
+       "GNgeDIkA",
+       "pU4RE0lM",
+       "M6XNVJsO",
+       "NcdW0tuB",
+       "Pf6RIuP4",
+       "6tKStKwl",
+       "HfvahDu5",
+       "gJoq3HnU",
+       "g7LjxbGD"],
+       ["OCj0AswA",
+       "dFRbj1s3",
+       "oMbdvgm7",
+       "L4Vey8xn",
+       "GNgeDIkA",
+       "pU4RE0lM",
+       "M6XNVJsO",
+       "NcdW0tuB",
+       "Pf6RIuP4",
+       "6tKStKwl",
+       "HfvahDu5",
+       "gJoq3HnU",
+       "g7LjxbGD"]
+RETURN p
+=== linebreaks.test.ts:889 ok
+RETURN
+  p {
+    .name,
+    .age,
+    .email,
+    .phone,
+    address: {street: p.street, city: c.name, zip: p.zip},
+    .occupation,
+    .nationality,
+    .birthdate,
+    .gender
+  } AS personInfo,
+  p {
+    .name,
+    .age,
+    .email,
+    .phone,
+    address: {street: p.street, city: c.name, zip: p.zip},
+    .occupation,
+    .nationality,
+    .birthdate,
+    .gender
+  } AS personInfo
+=== linebreaks.test.ts:918 ok
+RETURN
+  {
+    name: "Graph Database",
+    created: 2023,
+    isActive: true,
+    tags: ["database", "graph", "nosql"],
+    metrics: {performance: "high", scalability: "excellent"}
+  },
+  {
+    name: "Graph Database",
+    created: 2023,
+    isActive: true,
+    tags: ["database", "graph", "nosql"],
+    metrics: {performance: "high", scalability: "excellent"}
+  }
+=== linebreaks.test.ts:939 ok
+MATCH (p:Person)
+WHERE
+  p.name IN
+  apoc.coll.shuffle([
+    'John',
+    'Sarah',
+    'Michael',
+    'Emma',
+    'Sarah',
+    'Michael',
+    'Emma'
+  ])
+RETURN p.name, p.age
+LIMIT 2
+=== linebreaks.test.ts:958 ok
+MERGE (a:Author {name: 'J.K. Rowling'})
+  ON CREATE SET a.birthYear = 1965,
+  a.nationality = 'British',
+  a.booksWritten = 7,
+  a.netWorth = 1000000000,
+  a.genre = 'Fantasy'
+MERGE (b:Book {title: 'Harry Potter and the Sorcerers Stone'})
+  ON CREATE SET b.publishedYear = 1997,
+  b.sales = 120000000,
+  b.rating = 4.8,
+  b.genre = 'Fantasy'
+MERGE (a)-[:WROTE]->(b)
+RETURN a, b
+=== linebreaks.test.ts:993 ok
+MATCH (e:Employee)
+RETURN
+  e.name,
+  CASE
+    WHEN
+      e.salary > 150000 AND e.experience > 10
+      THEN
+        'Senior ' +
+        (
+          CASE
+            WHEN e.department = 'Engineering' THEN 'Engineer'
+            WHEN e.department = 'Sales' THEN 'Sales Leader'
+            ELSE 'Manager'
+          END)
+    WHEN
+      e.salary > 100000 AND e.experience > 7
+      THEN
+        'Experienced ' +
+        (
+          CASE
+            WHEN e.department = 'Engineering' THEN 'Developer'
+            WHEN e.department = 'HR' THEN 'HR Specialist'
+            ELSE 'Associate'
+          END)
+    WHEN
+      e.salary > 75000 AND e.experience > 5
+      THEN
+        'Mid-Level ' +
+        (
+          CASE
+            WHEN e.department = 'Engineering' THEN 'Engineer'
+            ELSE 'Professional'
+          END)
+    ELSE
+      'Junior ' +
+      (
+        CASE
+          WHEN e.department = 'Engineering' THEN 'Engineer'
+          ELSE 'Staff'
+        END)
+  END AS jobTitle
+=== linebreaks.test.ts:1077 ok
+MATCH (this:GkXPMxPR)
+WHERE this.id = $param0
+
+SET this.id = $param1
+WITH this
+WHERE
+  apoc.util.validatePredicate(
+    NOT
+    ($paraaaaaaam3 = "6g4484AV" AND
+      ($paraaam4 IS NOT NULL AND this.id = $paraaam4)),
+    "QGo5iARQ",
+    ["NZnJjL3p"]
+  )
+RETURN collect(DISTINCT this {.id}) AS data
+=== linebreaks.test.ts:1108 ok
+WITH
+  [
+  r
+  IN
+  relationships
+  WHERE
+  (TYPE(r) = "rkeOtT3d" AND
+    ANY(x IN labels(startNode(r)) WHERE x = "AeQQQ0q5") AND
+    ANY(x IN labels(endNode(r)) WHERE x = "WTogmsn8")) OR
+  (TYPE(r) = "ngSFntWa" AND
+    ANY(x IN labels(startNode(r)) WHERE x = "YWbcqb1r") AND
+    r.weight > "dbz3Z3ze") OR
+  (TYPE(r) = "oxX2TYVT" AND
+    ANY(x IN labels(endNode(r)) WHERE x = "kGlmMPOS") AND
+    r.weight > "Vt3CDfcZ") OR
+  ((startNode(r).id = p.id OR endNode(r).id = p.id) AND r.weight > "Glh7wLxH") OR
+  (TYPE(r) = "QXD44TwO" AND r.weight > "Overcxkc")
+  |
+  r] AS relationships
+=== linebreaks.test.ts:1149 ok
+MATCH (n)
+WHERE single(
+                  this12
+                  IN
+                  [
+                  (this11)<-
+                  [:REPRESENTS]-
+                  (this12:Identity)
+                  WHERE
+                  ($jwt.email IS NOT NULL AND this12.identity = $jwt.email)
+                  |
+                  "p4cI8VGS"]
+                  WHERE "JWvpHXXN"
+                )
+return n
+=== linebreaks.test.ts:1180 ok
+WITH [1, 2, 3] AS list
+RETURN {valueWithLongName in list WHERE valueWithLongName > 2  | keyWithLongName : valueWithLongName * 10} AS result
+=== linebreaks.test.ts:1193 ok
+WITH {a: 1, b: 2, c: 3} AS map
+RETURN {keyWithLongName : valueWithLongName IN map | keyWithLongName : valueWithLongName * 10} AS result
+=== linebreaks.test.ts:1207 ok
+CALL {
+        WITH connectedNodes, parentNodes
+        UNWIND parentNodes AS this7
+        UNWIND connectedNodes AS this7_sentence_connect0_node
+        MERGE
+          (this7)-[this7_sentence_connect0_relationship:resourceOf]->
+          (this7_sentence_connect0_node)
+        SET node[$aVeryLongProooooooooooooooooooopName] = $this7_sentence_connect0_relationship_namespace
+        SET this7_sentence_connect0_relationship.namespace
+        =
+        $this7_sentence_connect0_relationship_namespace
+        SET this7_sentence_connect0_relationship
+        =
+        $this7_sentence_connect0_relationship_locale
+        SET this7_sentence_connect0_relationship
+        +=
+        $this7_sentence_connect0_relationship_locale
+        RETURN count(*) AS _
+      }
+=== linebreaks.test.ts:1250 ok
+MATCH (i:Node)-[s:STREET ]->(j:Node)
+where s.TrafDir = "K8c0Ceds"
+and EXISTS {
+  (i)-[x]-(j)
+  where type(x) <> "laGrU2e1"
+}
+WITH i, j
+MATCH p=(i)-[x]->(j)
+where type(x) <> "vDCx6qeK"
+and not x.to = left(j.node_STNAME, size(x.to))
+return x.to,  left(j.node_STNAME, size(x.to))
+limit "g68S0y7w"
+=== linebreaks.test.ts:1278 ok
+MATCH
+  (n)-
+    [r:\`BELONGS_TO\`
+    |\`BELONGS_TO\`
+    |\`CONTRIBUTES_TO\`
+    |\`CONTRIBUTES_TO\`
+    |\`DESCRIBED_BY\`
+    |\`DESCRIBED_BY\`
+    |\`HAS_FOOTNOTE\`
+    |\`HAS_FOOTNOTE\`
+    |\`REQUIRES_DNSH\`
+    |\`REQUIRES_DNSH\`]-
+  (m)
+=== linebreaks.test.ts:1308 ok
+MATCH (n:Course {id: "fxmrRAfg"})-[r*]->(b)
+WITH n, collect(n) AS duplicates
+WHERE size(duplicates) > "zuEVCUOg"
+WITH
+  duplicates["2x5HHHH4FCD"] AS keepNode, duplicates["oMXseK4u" ..] AS deleteNodes
+RETURN deleteNodes
+=== linebreaks.test.ts:1325 ok
+WITH
+  customerId,
+  intervalos,
+  REDUCE
+  (
+  maxFreq
+  =
+  "Hxhyz2TI",
+  f
+  IN
+  freqList
+  |
+  CASE
+    WHEN f.freq > maxFreq THEN f.freq
+    ELSE maxFreq
+  END) AS maxFreq, // Acha frequência máxima
+  freqList
+=== linebreaks.test.ts:1357 ok
+RETURN
+  reduce(
+    alongsssssssssssssssstring = '',
+    word
+    IN
+    [
+      'Hello', ' ', 'World', ' ', 'World', ' ', 'World', 'World', ' ', 'World', ' ', 'World'
+    ]
+    |
+      alongsssssssssssssssstring + word) AS sentence
+=== linebreaks.test.ts:1390 ok
+UNWIND range(1, 100) AS _
+CALL {
+  MATCH (source:object)
+  WHERE source.id = $id1
+  MATCH (target:object)
+  WHERE target.id = $id2
+  MATCH path = (source)-[*1..10]->(target)
+  WITH
+    path,
+    REDUCE(weight = 0, r IN relationships(path) | weight + r.weight) AS Weight
+  ORDER BY Weight
+  LIMIT 3
+  RETURN length(path) AS l, Weight
+}
+RETURN count(*)
+=== linebreaks.test.ts:1414 ok
+MATCH (n)
+WITH n
+ORDER BY n.priiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiice ASC
+LIMIT 100
+RETURN n
+=== linebreaks.test.ts:1424 ok
+MATCH (n)
+WITH n
+SKIP CASE WHEN n.department = 'Engineering' THEN 'Engineer' WHEN n.department = 'Sales' THEN 'Sales Leader' ELSE 'Manager' END
+LIMIT 100
+RETURN n
+=== linebreaks.test.ts:1443 ok
+MATCH
+  u0 =
+    (v3:mn:op:tuv {xy: fghij})-[s1:abc {m1: "x"}]->
+    (w2 {n5: [-8392754106, 517362948, 2073946581]})
+WITH
+  u0,
+  COLLECT {
+    MATCH x1 = (y0)
+    CALL
+    {
+      WITH w2, s1, u0
+      MATCH
+        c2 =
+          (w2)<-[t2:defg]-
+          (:wx:tuv:mn:yz:op:ab:cd:ef:gh)--
+          (z1)-[:hij*..8]->
+          (:mn:ij:ab {m1: "y"})--
+          (w2)-[:klm {pqr: 714026583}]->
+          (a5:ij {xy: fghij})
+      CALL
+      {
+        WITH w2, t2, u0, c2
+        OPTIONAL MATCH (:wx)
+        RETURN w2 AS b6
+      }
+      RETURN s1 AS e5, c2 AS d3
+    }
+    RETURN e5.stu
+  } AS uvwxyz
+RETURN *
+=== linebreaks.test.ts:1505 ok
+MATCH (x)-[z:QWERTY]-(y)
+CALL (*) {
+  MATCH (pqrstu)-[q:QWER|ZXCVB {pr_keyxy: "AbC123xY"}]-(vwxyza)
+}
+RETURN x
+=== linebreaks.test.ts:1515 ok
+MATCH (x)-[z:QWERTY]-(y)
+CALL (x, z, y) {
+  MATCH (pqrstu)-[q:QWER|ZXCVB {pr_keyxy: "AbC123xY"}]-(vwxyza)
+}
+RETURN x
+=== linebreaks.test.ts:1529 ok
+MATCH (x)-[z:QWERTY]-(y)
+CALL (looooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooongarg, z, y) {
+  MATCH (pqrstu)-[q:QWER|ZXCVB {pr_keyxy: "AbC123xY"}]-(vwxyza)
+  RETURN pqrstu, vwxyza, q
+  UNION
+  RETURN x AS pqrstu, y AS vwxyza, z AS q
+}
+RETURN x
+=== linebreaks.test.ts:1575 ok
+MATCH (n)
+FILTER WHERE n.looooooooooooooooooooooooooooooooooooooooooooooooooooongprooooooooooooooooooop
+RETURN n
+=== linebreaks.test.ts:1586 ok
+match (n)
+let aaaaaaaaaage = n.age, prooooooooooooooooooop = n.prop, otherproooooooooooooooooop = n.otherprop
+return n
+=== linebreaks.test.ts:1599 ok
+match (n)
+let aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaage = n.age
+return n
+=== linebreaks.test.ts:1611 ok
+return VECTOR(100000000000000 + 100000000000000000000 + 100000000000000 + 10000000000000000 + 100000000000000,2,INT16)
+=== linebreaks.test.ts:1627 ok
+return VECTOR(100000000000000 + 100000000000000000000 + 100000000000000 + 10000000000000000 + 100000000000000,2,INT16), 50
+=== linebreaks.test.ts:1644 ok
+match (n) where n.aVeryLongPropertyNameForStartTime starts with n.anotherVeryLongPropertyNameForEndTimeXXXXXXX and n.x is before datetime() return n
+=== linebreaks.test.ts:1655 ok
+match (n) where n.aVeryLongPropertyNameForStartTime is not same representation n.anotherVeryLongPropertyNameForEndTime and n.x is before datetime() return n
+=== linebreaks.test.ts:1666 ok
+match (n) where n.aVeryVeryReallyExtremelyLongOneCouldEvenSayPropertyNameWithSomeType is not typed string return n
+=== linebreaks.test.ts:1675 ok
+match (n) where n.aVeryVeryReallyExtremelyLongPropertyNameXXXXXXXXXX is not same representation n.b return n
+=== linebreaks.test.ts:1685 ok
+match (n) where n.aVeryVeryReallyExtremelyLongPropertyNameXXXXXXXXXXXXXXXXXXXXXXXXX is not null and n.b return n
+=== linebreaks.test.ts:1695 ok
+match (n) where n.aVeryVeryReallyExtremelyLongPropertyNameXXXXXXXXXXXXXXXXXXXX is not nfkc normalized and n.b return n
+=== linebreaks.test.ts:1705 ok
+match (n) where n.aVeryVeryReallyExtremelyLongOneCouldEvenSayPropertyName is not typed string not null return n
+=== linebreaks.test.ts:1714 ok
+match (n) where n.aVeryVeryReallyExtremelyLongOneCouldEvenSayPropertyNameWithSomeTypeXX :: string return n
+=== linebreaks.test.ts:1725 ok
+MATCH (u:User)-[r:IS_AA_MEMBER_OF]->(g:Group)
+RETURN u
+=== linebreaks.test.ts:1736 ok
+MATCH (a:VeryLongLabelName)-[:RELTYPE]->(b:AnotherVeryLongLabelName)
+RETURN a, b, c
+=== linebreaks.test.ts:1747 ok
+MATCH (a:VeeeeeeeeeeeeeeeeeeeeeeryLongLabelName)-[:RELTYPE]->(b:AnotherVeryLongLabelName)
+RETURN a, b, c
+=== linebreaks.test.ts:1756 ok
+RETURN apoc.text.join(['One','Two','Three', 'Four', 'Five', 'Six'],'; ') AS joined
+=== linebreaks.test.ts:1774 ok
+RETURN ['A','B']
+=== linebreaks.test.ts:1787 ok
+MATCH (move:Item) WHERE move.name = $move
+OPTIONAL MATCH (insertBefore:Item) WHERE insertBefore.name = $insertBefore
+
+WITH move, insertBefore
+WHERE (insertBefore IS NULL OR move <> insertBefore) AND
+      (NOT EXISTS {(move)-[:NEXT]->(insertBefore)}) AND
+      (insertBefore IS NOT NULL OR EXISTS{(move)-[:NEXT]->()})
+
+OPTIONAL MATCH (beforeMove:Item)-[relBeforeMove:NEXT]->(move)
+OPTIONAL MATCH (move)-[relAfterMove:NEXT]->(afterMove:Item)
+
+DELETE relBeforeMove
+DELETE relAfterMove
+
+WITH move, insertBefore, beforeMove, afterMove
+OPTIONAL MATCH (insertAfter:Item)-[oldRel:NEXT]->(insertBefore)
+
+DELETE oldRel
+
+WITH move, insertBefore, insertAfter, beforeMove, afterMove
+CALL(beforeMove, afterMove) {
+  WITH *
+  WHERE beforeMove IS NOT NULL AND afterMove IS NOT NULL
+  CREATE (beforeMove)-[:NEXT]->(afterMove)
+}
+
+CALL(move, insertBefore, insertAfter) {
+  WITH *
+  WHERE insertBefore IS NULL // insertAfter will always be NULL in this case
+  MATCH (lastElement:Item)
+  WHERE NOT (lastElement)-[:NEXT]->() AND lastElement <> move
+  CREATE (lastElement)-[:NEXT]->(move)
+}
+CALL(move, insertBefore, insertAfter) {
+  WITH *
+  WHERE insertAfter IS NULL AND insertBefore IS NOT NULL
+  CREATE (move)-[:NEXT]->(insertBefore)
+}
+CALL(move, insertBefore, insertAfter) {
+  WITH *
+  WHERE insertAfter IS NOT NULL AND insertBefore IS NOT NULL
+  CREATE (insertAfter)-[:NEXT]->(move)
+  CREATE (move)-[:NEXT]->(insertBefore)
+}
+=== linebreaks.test.ts:1882 ok
+// Find the cell to move and the cell to insert it before (which may be null to insert at the end of the list)
+MATCH (move:Item) WHERE move.name = $move
+OPTIONAL MATCH (insertBefore:Item) WHERE insertBefore.name = $insertBefore
+
+// If we ask to have it placed at the same position, don't do anything
+WITH move, insertBefore
+WHERE (insertBefore IS NULL OR move <> insertBefore) AND
+      (NOT EXISTS {(move)-[:NEXT]->(insertBefore)}) AND
+      (insertBefore IS NOT NULL OR EXISTS{(move)-[:NEXT]->()})
+
+// Find the items before and after the item to move (if they exist)
+OPTIONAL MATCH (beforeMove:Item)-[relBeforeMove:NEXT]->(move)
+OPTIONAL MATCH (move)-[relAfterMove:NEXT]->(afterMove:Item)
+
+// Disconnect the item to move
+DELETE relBeforeMove
+DELETE relAfterMove
+
+// Now locate the item to insert it after (if any)
+WITH move, insertBefore, beforeMove, afterMove
+OPTIONAL MATCH (insertAfter:Item)-[oldRel:NEXT]->(insertBefore)
+
+// Delete the old link to make place for the moved item
+DELETE oldRel
+
+// Now patch up the link where the item was removed (unless in start or end)
+WITH move, insertBefore, insertAfter, beforeMove, afterMove
+CALL(beforeMove, afterMove) {
+  WITH *
+  WHERE beforeMove IS NOT NULL AND afterMove IS NOT NULL
+  CREATE (beforeMove)-[:NEXT]->(afterMove)
+}
+
+// Now we need to insert the moved item, but how we do that depends on where it goes
+CALL(move, insertBefore, insertAfter) {
+  WITH *
+  WHERE insertBefore IS NULL // insertAfter will always be NULL in this case
+  MATCH (lastElement:Item)
+  WHERE NOT (lastElement)-[:NEXT]->() AND lastElement <> move
+  CREATE (lastElement)-[:NEXT]->(move)
+}
+CALL(move, insertBefore, insertAfter) {
+  WITH *
+  WHERE insertAfter IS NULL AND insertBefore IS NOT NULL
+  CREATE (move)-[:NEXT]->(insertBefore)
+}
+CALL(move, insertBefore, insertAfter) {
+  WITH *
+  WHERE insertAfter IS NOT NULL AND insertBefore IS NOT NULL
+  CREATE (insertAfter)-[:NEXT]->(move)
+  CREATE (move)-[:NEXT]->(insertBefore)
+}
+=== linebreaks.test.ts:1994 ok
+MATCH (n)
+
+RETURN n
+=== linebreaks.test.ts:2022 ok
+MATCH (n)
+
+// Comment
+RETURN n
+=== linebreaks.test.ts:2032 ok
+MERGE (qwerty:Abcdef {name: "ABCDEFGH"})
+// Xyzzab qwe POIUYTREWQ poiuy rty uio MNBVCXZ
+MERGE (A1B2C3D4E5:Qwert {name: "IJKLMNOP"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "abcdefgh"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "ijklmnop"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "qrstuvwx"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "yzABCDEF"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "GHIJKLMN"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "opqrstuv"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "wxyz0123"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "456789ab"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "cdefghij"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "klmnopqr"})
+MERGE (A1B2C3D4E5)-[:QAZWSXEDCR]->(:Zxcvbn {name: "stuvwxyz"})
+MERGE (qwerty)-[:PLMKOIJNBHUY]->(A1B2C3D4E5)
+
+// Abcdef ghi ZxcvbnmQwertyz uiopa sdx fgh jklzxcv
+
+MERGE (F6G7H8J9K0L1M2:Qwert {name: "ZXCVBNML"})
+MERGE (F6G7H8J9K0L1M2)-[:QAZWSXEDCR]->(:Zxcvbn {name: "asdfghjk"})
+MERGE (F6G7H8J9K0L1M2)-[:QAZWSXEDCR]->(:Zxcvbn {name: "poiuytre"})
+MERGE (qwerty)-[:PLMKOIJNBHUY]->(F6G7H8J9K0L1M2)
+
+MERGE (ZyXwVuTsr:Qwert {name: "lkjhgfds"})
+MERGE (ZyXwVuTsr)-[:QAZWSXEDCR]->(:Zxcvbn {name: "mnbvcxza"})
+MERGE (ZyXwVuTsr)-[:QAZWSXEDCR]->(:Zxcvbn {name: "qwertyui"})
+MERGE (qwerty)-[:PLMKOIJNBHUY]->(ZyXwVuTsr)
+
+// Fghijk lmn QWERTYUIOPASDFGHJ KJIHG QAZ WSX EDCRFVT
+MERGE (QWERTYUIOPASDFGHJ:Qwert {name: "1234abcd"})
+MERGE (QWERTYUIOPASDFGHJ)-[:QAZWSXEDCR]->(:Zxcvbn {name: "efghijkl"})
+MERGE (QWERTYUIOPASDFGHJ)-[:QAZWSXEDCR]->(:Zxcvbn {name: "mnopqrst"})
+MERGE (QWERTYUIOPASDFGHJ)-[:QAZWSXEDCR]->(:Zxcvbn {name: "uvwxYZ12"})
+MERGE (QWERTYUIOPASDFGHJ)-[:QAZWSXEDCR]->(:Zxcvbn {name: "34567890"})
+MERGE (qwerty)-[:PLMKOIJNBHUY]->(QWERTYUIOPASDFGHJ)
+
+// Lmnopq rst UVWXYZABCDEFG NOPQR STU VWX YZABCDF
+
+MERGE (LMNOPQRSTUVWX:Qwert {name: "zxvbnmlk"})
+MERGE (LMNOPQRSTUVWX)-[:QAZWSXEDCR]->(:Zxcvbn {name: "opaslkdj"})
+MERGE (LMNOPQRSTUVWX)-[:QAZWSXEDCR]->(:Zxcvbn {name: "qwerty12"})
+MERGE (qwerty)-[:PLMKOIJNBHUY]->(LMNOPQRSTUVWX)
+
+// uvwxyz efg lmno pqrstuvwxyzab
+
+MERGE (pqr45:Qwer {name: "asdf1234", type: "zxcv5678"})
+MERGE (LMNOPQRSTUVWX)-[:ZXCVB]->(pqr45)-[:ZXCVB]->(A1B2C3D4E5)
+MERGE (qwerty)-[:ASDFGHJKL]->(pqr45)
+MERGE (stu78:Qwer {name: "poiuy987", type: "lkjh6543"})
+MERGE (A1B2C3D4E5)-[:ZXCVB]->(stu78)-[:ZXCVB]->(F6G7H8J9K0L1M2)
+MERGE (qwerty)-[:ASDFGHJKL]->(stu78)
+MERGE (vwx90:Qwer {name: "mnbv3210", type: "zazxswed"})
+MERGE (A1B2C3D4E5)-[:ZXCVB]->(vwx90)-[:ZXCVB]->(ZyXwVuTsr)
+MERGE (qwerty)-[:ASDFGHJKL]->(vwx90)
+=== linebreaks.test.ts:2091 ok
+MATCH (a)
+
+
+/* block comment */
+RETURN a
+=== linebreaks.test.ts:2106 ok
+MATCH (a)
+RETURN a
+=== ;
+/* comment line 1
+
+comment line 2 */
+MATCH (b)
+RETURN b
+=== linebreaks.test.ts:2124 ok
+MATCH (a)
+RETURN a
+=== ;
+/* comment line 1
+
+
+comment line 3 */
+MATCH (b)
+RETURN b
+=== linebreaks.test.ts:2148 ok
+MATCH (a)
+// single line comment
+
+
+/* block comment */
+RETURN a
+=== linebreaks.test.ts:2165 ok
+MERGE (a:Person {name: "Alice"})
+
+ON CREATE SET a.created = timestamp()
+ON MATCH SET a.lastSeen = timestamp()
+
+RETURN a
+=== linebreaks.test.ts:2183 ok
+MATCH (a:AbCdEf {XyZ012345: "ABCDEFGH"})
+
+MATCH (a)-[b:ZxCvBnMq]->(d:GhIjKlM)<-[e1:ZxCvBnMq]-(zYxWvUtSrqP:AbCdEf)
+WHERE (
+  // abcdefghijklmnopqrstuvwxy
+  (b.AbCdEfGhIjKlMn <= "1A2b3C4d")
+
+  // Qwertyuiopasdfghjklzxcvbnm1234567890AB
+  OR (
+      e1.OpQrStUvW >= "Z9y8X7w6"
+      AND b.AbCdEfGhIjKlMn in ["aBcDeFgH","IjKlMnOp"]
+  )
+
+  // QazwsxedcrfvtgbyhnujmikolpASDFGHJKLQWERTYUIOPZXCVBNM1234567abcdefghij
+  OR (
+      b.OpQrStUvW <= e1.OpQrStUvW
+      AND e1.OpQrStUvW >= "QrStUvWx"
+      AND b.AbCdEfGhIjKlMn in ["YzXwVuTs","LmNoPqRs"]
+      // AND b.LmNo_PqRsTuV = e1.LmNo_PqRsTuV
+  )
+
+  // 0123456789abcdefghijKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVW
+  OR (
+      b.OpQrStUvW = e1.OpQrStUvW
+      AND e1.OpQrStUvW >= "StUvWxYz"
+      AND b.AbCdEfGhIjKlMn > "QwErTyUi"
+      // AND b.LmNo_PqRsTuV = e1.LmNo_PqRsTuV
+  )
+)
+
+RETURN a, b, d, e1, zYxWvUtSrqP
+=== linebreaks.test.ts:2245 ok
+MATCH (n)
+// Comment, please preserve the line below
+
+RETURN n
+=== linebreaks.test.ts:2255 ok
+MATCH (n)
+
+// === THIS IS THE START OF THE RETURN STATEMENT ===
+
+RETURN n
+=== linebreaks.test.ts:2266 ok
+MATCH (n)
+
+WHERE n.prop = "String"
+RETURN n
+=== linebreaks.test.ts:2276 ok
+MATCH (n)
+RETURN n
+
+LIMIT 10
+=== linebreaks.test.ts:2286 ok
+MATCH (n)
+// Comment before WHERE
+
+WHERE n.prop = "String"
+RETURN n
+// Comment before LIMIT
+
+LIMIT 10
+=== linebreaks.test.ts:2300 ok
+MATCH (n)
+
+RETURN n
+=== ;
+MATCH (n)
+
+RETURN m
+=== linebreaks.test.ts:2313 ok
+MATCH (n)
+
+RETURN n
+=== ;
+// This is a comment
+
+MATCH (n)
+
+RETURN n
+=== ;
+// This is another comment
+
+MATCH (n)
+RETURN n
+=== linebreaks.test.ts:2332 ok
+MATCH (n)
+RETURN m
+=== linebreaks.test.ts:2365 ok
+RETURN someVeryLongVariableName IS NOT TYPED INTEGER NOT NULL | FLOAT NOT NULL | LOCAL DATETIME NOT NULL | ZONED DATETIME NOT NULL
+=== linebreaks.test.ts:2375 ok
+RETURN someVeryLongVariableName IS :: LIST<INTEGER NOT NULL | FLOAT NOT NULL | LOCAL DATETIME NOT NULL | ZONED DATETIME NOT NULL>
+=== styleguide.test.ts:16 ok
+MATCH (n:Person) for tag in n.tags WITH tag, count(*) AS cnt RETURN tag, cnt
+=== styleguide.test.ts:27 ok
+MERGE (n) ON CREATE SET n.prop = 0
+MERGE (a:A)-[:T]->(b:B)
+ON MATCH SET b.name = 'you'
+ON CREATE SET a.name = 'me'
+RETURN a.prop
+=== styleguide.test.ts:42 ok
+MATCH (a:A) WHERE EXISTS {MATCH (a)-->(b:B) WHERE b.prop = 'yellow'} RETURN a.foo
+=== styleguide.test.ts:55 ok
+MATCH (a:A)
+WHERE EXISTS {
+  (a)-->(b:B)
+}
+RETURN a.prop
+=== styleguide.test.ts:68 ok
+MATCH p=(s)-->(e)
+WHERE s.name<>e.name
+RETURN length(p)
+=== styleguide.test.ts:79 ok
+WITH { key1 :'value' ,key2  :  42 } AS map RETURN map
+=== styleguide.test.ts:86 ok
+RETURN split( 'original', 'i' )
+=== styleguide.test.ts:92 ok
+UNWIND range(1,100) as _ CALL { MATCH (source:object)
+  MATCH (target:object) WITH *, count(target) AS workspaceCount
+  WITH * RETURN source, target } RETURN count('*')
+=== styleguide.test.ts:108 ok
+CALL () { RETURN 'hello' AS innerReturn }
+=== styleguide.test.ts:116 ok
+MATCH (person    : Person  :  Owner  )
+RETURN person.name
+=== styleguide.test.ts:126 ok
+RETURN user.id ORDER BY potential_reach, like_count
+=== styleguide.test.ts:141 ok
+WITH NULL as n1, Null as n2, False as f1, True as t1 RETURN NULL, TRUE, FALSE
+=== styleguide.test.ts:148 ok
+MATCH (NULL) RETURN NULL
+=== styleguide.test.ts:153 ok
+MATCH (NAN) RETURN NAN
+=== styleguide.test.ts:158 ok
+MATCH (INF) RETURN INF
+=== styleguide.test.ts:165 ok
+MATCH (p:Person{property:-1})-[:KNOWS{since: 2016}]->() RETURN p.name
+=== styleguide.test.ts:172 ok
+MATCH (:Person) --> (:Vehicle) RETURN count(*)
+=== styleguide.test.ts:179 ok
+MATCH (),()
+WITH ['a','b',3.14] AS list
+RETURN list,2,3,4
+=== styleguide.test.ts:189 ok
+WITH [] AS emptyList RETURN emptyList
+=== styleguide.test.ts:202 ok
+CREATE (N:Label {Prop: 0}) WITH N, RAND()
+AS Rand, $pArAm AS MAP RETURN Rand, MAP.property_key, count(N)
+=== styleguide.test.ts:211 ok
+CREATE (jj:Person {name: "Jay-jay"})
+RETURN count() AS count UNION MATCH (j:Person) WHERE j.name STARTS WITH "J"
+RETURN count() AS count
+=== styleguide.test.ts:225 ok
+CALL () {
+  MATCH (a:Actor)
+  RETURN a.name AS name
+UNION
+  ALL
+  MATCH (m:Movie)
+  RETURN m.title AS name
+}
+RETURN name, count(*) AS count ORDER BY count
+=== styleguide.test.ts:248 ok
+CALL () {
+  MATCH (a:Actor)
+  RETURN a.name AS name
+UNION 
+  DISTINCT
+  MATCH (m:Movie)
+  RETURN m.title AS name
+}
+RETURN name, count(*) AS count ORDER BY count
+=== styleguide.test.ts:270 ok
+MATCH (n:Person)
+RETURN CASE
+WHEN n.eyes = 'blue' THEN 1
+WHEN n.age < 40      THEN 2
+ELSE 3
+END AS result, n.eyes, n.age
+=== styleguide.test.ts:289 ok
+MATCH (n:Person)
+RETURN n.name, CASE n.age WHEN = 0, = 1, = 2 THEN "Baby"
+WHEN <= 13 THEN "Child"
+WHEN < 20 THEN "Teenager"
+WHEN < 30 THEN "Young Adult"
+WHEN > 1000 THEN "Immortal"
+ELSE "Adult"
+END AS result
+=== styleguide.test.ts:312 ok
+MATCH (u:User)
+MATCH (u)-[:USER_EVENT]->(e:Event)
+WITH u, e ORDER BY e ASC
+WITH u, collect(e) AS eventChain
+FOREACH (i IN range(0, size(eventChain) - 2) |
+FOREACH (node1 IN [eventChain [i]] |
+FOREACH (node2 IN [eventChain [i + 1]] |
+MERGE (node1)-[:NEXT_EVENT]->(node2))))
+=== styleguide.test.ts:336 ok
+CREATE (n)
+RETURN n LIMIT 0
+=== styleguide.test.ts:345 ok
+MATCH (c:Cuenta)-[:REALIZA]->(m:Movimiento)-[:HACIA]->(c2:Cuenta)
+WHERE NOT EXISTS {MATCH (c)-[:TRANSFIERE]->(c2)}
+WITH c, c2, count(m) as trxs, avg(m.monto) as avgTrx, sum(m.monto) as totalSum LIMIT 1000
+CALL (c, c2, trxs, avgTrx, totalSum) {
+    MERGE (c)-[r:TRANSFIERE]->(c2)
+    ON CREATE SET r.totalTrx = trxs, r.avgTrx = avgTrx, r.total = totalSum
+    ON MATCH SET r.totalTrx = trxs, r.avgTrx = avgTrx, r.total = totalSum
+} IN 10 CONCURRENT TRANSACTIONS OF 25 ROWS
+=== styleguide.test.ts:371 ok
+MATCH (n)
+WITH n
+ORDER BY n.price ASC SKIP 10
+LIMIT 100
+RETURN n
+=== styleguide.test.ts:405 ok
+match (n) filter n.name > 5 return n
+=== styleguide.test.ts:413 ok
+match (n) filter where n.name > 5 return n
+=== styleguide.test.ts:421 ok
+match (n) let a = n.name return a
+=== styleguide.test.ts:429 ok
+match (n) let a = n.name, b = n.age return a, b
+=== styleguide.test.ts:437 ok
+return VECTOR(1,2,INT16)
+=== styleguide.test.ts:443 ok
+return vector_distance(
+    [1,2,3],[4,5,6],COSINE)
+=== styleguide.test.ts:450 ok
+return vector_norm(
+    [1,2,3],euclidean)
+=== styleguide.test.ts:457 ok
+MATCH (n) RETURN n NEXT MATCH (m) RETURN m
+=== styleguide.test.ts:469 ok
+MATCH ANY SHORTEST (a)-[*]->(b) RETURN a, b
+=== styleguide.test.ts:476 ok
+MATCH ALL SHORTEST WALK (a)-[*]->(b) RETURN a, b
+=== styleguide.test.ts:483 ok
+MATCH (n) SEARCH n IN (VECTOR INDEX myIndex FOR [1,2,3] LIMIT 10) SCORE AS s RETURN n, s
+=== styleguide.test.ts:495 ok
+MATCH (n) SEARCH n IN (VECTOR INDEX myIndex FOR [1,2,3] WHERE n.active = true LIMIT 10)
+=== styleguide.test.ts:507 ok
+MATCH (n) SEARCH n IN ( COMBINE ( VECTOR INDEX myIndex FOR [1,2,3] WHERE n.active = true LIMIT 10 WEIGHT 5, VECTOR INDEX myOtherIndex FOR [3,6,9] WHERE n.active = true LIMIT 10 WEIGHT 3 ) USING WRRF WITH CONSTANT 2 )
+=== styleguide.test.ts:527 ok
+MATCH (n) SEARCH n IN ( COMBINE ( VECTOR INDEX myIndex FOR [1,2,3] WHERE n.active = true LIMIT round(n.likelihoodToOwnAGoldenRetriever+n.likelihoodToOwnAChihuahua+n.likelihoodToOwnAPitbull) WEIGHT n.age + n.experience + n.daysUntilRetirement + n.numberOfFaceBookFriends + n.likelihoodOfHavingAGermanShepherd/1234, VECTOR INDEX myOtherIndex FOR [3,6,9] WHERE n.active = true LIMIT 10 WEIGHT 3) USING WRRF WITH CONSTANT 2 )
+=== styleguide.test.ts:556 ok
+MATCH (n) SEARCH n IN (FULLTEXT INDEX myIndex FOR "some text" WITH ANALYZER "english" WHERE n.active = true SKIP 5 LIMIT 10) SCORE AS s RETURN n, s
+=== styleguide.test.ts:571 ok
+match (n) where n.start is before n.end and n.a is not after date() return n
+=== styleguide.test.ts:579 ok
+match (a), (b) where a.t is same instant b.t or a.t is not same representation b.t return a, b
+=== styleguide.test.ts:587 ok
+RETURN valueType(VECTOR($integerList, 4096, INTEGER64))
+=== styleguide.test.ts:593 ok
+MATCH (s) (()-[:KNOWS]-(n)){3}
+WHERE allReduce(acc = s.age,
+ node IN n | acc + node.age, acc < 230)
+RETURN [i IN [s] + n | i.name || " (" + toString(i.age) || ")"] AS ageSequence,
+      reduce(acc = 0, node IN [s] + n | acc + node.age) AS aggregatedAges
+ORDER BY aggregatedAges
+=== styleguide.test.ts:609 ok
+MATCH (s) (()-[:KNOWS]-(n)){3}
+WHERE allReduce(
+ node IN n | acc + node.age, acc < 230)
+RETURN [i IN [s] + n | i.name || " (" + toString(i.age) || ")"] AS ageSequence,
+      reduce(acc = 0, node IN [s] + n | acc + node.age) AS aggregatedAges
+ORDER BY aggregatedAges
+=== styleguide.test.ts:625 ok
+Match (p: Person)
+With p.name AS name, p.age AS age
+Return name, age group by name, age
+=== styleguide.test.ts:636 ok
+MATCH (p: Person)
+LET name = p.name
+RETURN name, p.age AS age, sum(p.age) AS totalAge
+Group by name, p.age
+Order by name limit 5
+=== styleguide.test.ts:651 ok
+MATCH
+     (a)<--(b:A)-->(c)
+  USING 
+  EXPAND FROM
+   b TO c, FROM b TO a
+=== styleguide.test.ts:662 ok
+MATCH ()-[i:INVENTED_BY]->()
+USING TEXT INDEX i:INVENTED_BY(location)
+WHERE i.location = 'Location7'
+RETURN *
+=== styleguide.test.ts:674 ok
+MATCH ()-[i:INVENTED_BY|KNOWN_BY]->()
+    USING TEXT INDEX i:INVENTED_BY(location)
+ using text INDEX i:KNOWN_BY(location)
+WHERE i.location = 'Location7'
+RETURN *
+=== cli-test-files/nested/also-not-formatted.cy ok
+match (n) return n

@@ -1,0 +1,1744 @@
+# Neo4j Cypher-DSL parser tests
+# https://github.com/neo4j/cypher-dsl (Apache-2.0)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== cypher-challenge.csv:2 ok
+MATCH (p:Person)-[:KNOWS]->(:Person) RETURN p, count(*) AS count
+=== cypher-challenge.csv:3 ok
+MATCH (p:Person)<-[:KNOWS]-(:Person) RETURN p, count(*) AS count
+=== cypher-challenge.csv:4 ok
+MATCH (p:Person {id:"Foo"})<-[:WORKS_AT]-(o:Organization) RETURN o.name AS name
+=== cypher-challenge.csv:4 ok
+MATCH (p:Person {id:"Foo"})-[:WORKS_AT]->(o:Organization) RETURN o.name AS name
+=== cypher-challenge.csv:5 ok
+MATCH (o:Organization)-[:WORKS_AT]->(p:Person {id:"Foo"}) RETURN o.name AS name
+=== cypher-challenge.csv:5 ok
+MATCH (o:Organization)<-[:WORKS_AT]-(p:Person {id:"Foo"}) RETURN o.name AS name
+=== cypher-challenge.csv:6 ok
+MATCH (o:Organization {name:"Bar"})-[:WORKS_AT]->(p:Person {id:"Foo"}) RETURN o.name AS name
+=== cypher-challenge.csv:6 ok
+MATCH (o:Organization {name:"Bar"})<-[:WORKS_AT]-(p:Person {id:"Foo"}) RETURN o.name AS name
+=== cypher-challenge.csv:7 ok
+MATCH (o:Organization)-[:WORKS_AT]->(p:Person {id:"Foo"})-[:WORKS_AT]->(o1:Organization) RETURN o.name AS name
+=== cypher-challenge.csv:7 ok
+MATCH (o:Organization)<-[:WORKS_AT]-(p:Person {id:"Foo"})-[:WORKS_AT]->(o1:Organization) RETURN o.name AS name
+=== cypher-challenge.csv:8 ok
+MATCH (o:`Organization` {name:"Foo"})-[:WORKS_AT]->(p:Person {id:"Foo"})-[:WORKS_AT]-(o1:Organization {name:"b"})
+WHERE id(o) > id(o1)
+RETURN o.name AS name
+=== cypher-challenge.csv:8 ok
+MATCH (o:`Organization` {name:"Foo"})<-[:WORKS_AT]-(p:Person {id:"Foo"})-[:WORKS_AT]-(o1:Organization {name:"b"})
+WHERE id(o) > id(o1)
+RETURN o.name AS name
+=== cypher-challenge.csv:9 ok
+MATCH (p:Person)
+RETURN p,
+       [(p)-[:WORKS_AT]->(o:Organization) | o.name] AS op
+=== cypher-challenge.csv:10 ok
+MATCH (p:Person)
+RETURN p,
+       [(p)<-[:WORKS_AT]-(o:Organization) | o.name] AS op
+=== cypher-challenge.csv:11 ok
+MATCH (p:Person {name:"John"}) MATCH (p)-[:WORKS_AT]->(:Organization) RETURN p, count(*)
+=== cypher-challenge.csv:12 ok
+MATCH (p:Person) MATCH (p)<-[:WORKS_AT]-(:Organization) RETURN p, count(*)
+=== cypher-challenge.csv:12 ok
+MATCH (p:Person) MATCH (p)-[:WORKS_AT]->(:Organization) RETURN p, count(*)
+=== cypher-challenge.csv:13 ok
+MATCH (p:Person), (p)<-[:WORKS_AT]-(:Organization) RETURN p, count(*)
+=== cypher-challenge.csv:13 ok
+MATCH (p:Person), (p)-[:WORKS_AT]->(:Organization) RETURN p, count(*)
+=== cypher-challenge.csv:14 ok
+MATCH (o:Organization)-[:WORKS_AT]->(p:Person {id:"Foo"})-[:WORKS_AT]->(o1:Organization)
+WHERE id(o) < id(o1) RETURN o.name AS name
+=== cypher-challenge.csv:14 ok
+MATCH (o:Organization)<-[:WORKS_AT]-(p:Person {id:"Foo"})-[:WORKS_AT]->(o1:Organization)
+WHERE id(o) < id(o1) RETURN o.name AS name
+=== cypher-challenge.csv:15 ok
+MATCH (o:Organization)-[:WORKS_AT]-(p:Person {id:"Foo"})-[:WORKS_AT]-(o1:Organization)
+WHERE id(o) < id(o1) RETURN o.name AS name
+=== cypher-challenge.csv:16 ok
+MATCH (p:Person)--(:Organization)--(p1:Person)
+RETURN p1
+=== cypher-challenge.csv:17 ok
+MATCH (p:Person)<--(:Organization)--(p1:Person)
+RETURN p1
+=== cypher-challenge.csv:17 ok
+MATCH (p:Person)-->(:Organization)--(p1:Person)
+RETURN p1
+=== cypher-challenge.csv:18 ok
+MATCH (p:Person)<-[r]-(:Organization)--(p1:Person)
+RETURN p1, r
+=== cypher-challenge.csv:18 ok
+MATCH (p:Person)-[r]->(:Organization)--(p1:Person)
+RETURN p1, r
+=== cypher-challenge.csv:19 ok
+MATCH (person:Person)
+CALL {
+   WITH person
+   MATCH (person)-->(o:Organization)
+   RETURN o LIMIT 3
+}
+RETURN person, o
+=== cypher-challenge.csv:20 ok
+MATCH (person:Person)
+CALL {
+   WITH person
+   MATCH (person)<--(o:Organization)
+   RETURN o LIMIT 3
+}
+RETURN person, o
+=== cypher-challenge.csv:21 ok
+MATCH (person:Person)
+CALL {
+   WITH person
+   MATCH (person)-[:KNOWS]->(o:Organization)
+   RETURN o LIMIT 3
+}
+RETURN person, o
+=== cypher-challenge.csv:22 ok
+MATCH (person:Person)
+CALL {
+   WITH person
+   MATCH (person)<-[:WORKS_AT|INVESTOR]-(o:Organization)
+   RETURN o LIMIT 3
+}
+RETURN person, o
+=== cypher-challenge.csv:22 ok
+MATCH (person:Person)
+CALL {
+   WITH person
+   MATCH (person)-[:WORKS_AT|INVESTOR]->(o:Organization)
+   RETURN o LIMIT 3
+}
+RETURN person, o
+=== cypher-challenge.csv:23 ok
+MATCH (p:Person)
+WHERE EXISTS { (p)<-[:KNOWS]-()}
+RETURN p
+=== cypher-challenge.csv:24 ok
+MATCH (p:Person)
+WHERE EXISTS { (p)-[:KNOWS]->()}
+RETURN p
+=== cypher-challenge.csv:25 ok
+MATCH (p:Person)
+WHERE EXISTS { (p)<-[:WORKS_AT]-()}
+RETURN p
+=== cypher-challenge.csv:25 ok
+MATCH (p:Person)
+WHERE EXISTS { (p)-[:WORKS_AT]->()}
+RETURN p
+=== cypher-challenge.csv:26 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE p.name = 'Tom Hanks'
+AND m.year = 2013
+RETURN m.title
+=== cypher-challenge.csv:27 ok
+MATCH (p:Person)-[:ACTED_IN]-(m:Movie)
+WHERE p.name = 'Tom Hanks'
+AND m.year = 2013
+RETURN m.title
+=== cypher-challenge.csv:28 ok
+MATCH (p:Person)<-[:ACTED_IN]-(m:Movie)
+WHERE p.name = 'Tom Hanks'
+AND m.year = 2013
+RETURN m.title
+=== cypher-challenge.csv:29 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE p.name <> 'Tom Hanks'
+AND m.title = 'Captain Phillips'
+RETURN p.name
+=== cypher-challenge.csv:30 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE p.name <> 'Tom Hanks'
+AND m.title = 'Captain Phillips'
+AND m.year > 2019
+AND m.year < 2030
+RETURN p.name
+=== cypher-challenge.csv:31 ok
+MATCH (p:Person)<-[:ACTED_IN]-(m:Movie)
+WHERE p.name <> 'Tom Hanks'
+AND m.title = 'Captain Phillips'
+AND m.year > 2019
+AND m.year < 2030
+RETURN p.name
+=== cypher-challenge.csv:32 ok
+MATCH (p:Person)<-[:FOLLOWS]-(m:Movie)
+WHERE p.name <> 'Tom Hanks'
+AND m.title = 'Captain Phillips'
+AND m.year > 2019
+AND m.year < 2030
+RETURN p.name
+=== cypher-challenge.csv:33 ok
+MATCH (p:Person)-[:`ACTED_IN`]->(m:Movie)<-[:DIRECTED]-(p)
+WHERE  p.born.year > 1960
+RETURN p.name, p.born, labels(p), m.title
+=== cypher-challenge.csv:34 ok
+MATCH (p:Person)-[:ACTED_IN]-(m:Movie)<-[:DIRECTED]-(p)
+WHERE  p.born.year > 1960
+RETURN p.name, p.born, labels(p), m.title
+=== cypher-challenge.csv:35 ok
+MATCH (p:Person)-[:ACTED_IN]-(m:Movie)-[:DIRECTED]->(p)
+WHERE  p.born.year > 1960
+RETURN p.name, p.born, labels(p), m.title
+=== cypher-challenge.csv:36 ok
+MATCH (p:`Person`)<-[r]-(m:Movie)
+WHERE  p.name = 'Tom Hanks'
+RETURN m.title AS movie, type(r) AS relationshipType
+=== cypher-challenge.csv:36 ok
+MATCH (p:`Person`)-[r]->(m:Movie)
+WHERE  p.name = 'Tom Hanks'
+RETURN m.title AS movie, type(r) AS relationshipType
+=== cypher-challenge.csv:37 ok
+MATCH (d:Person)-[:DIRECTED]->(m:Movie)-[:IN_GENRE]->(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:38 ok
+MATCH (d:Person)-[:DIRECTED]->(m:Movie)<--(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:38 ok
+MATCH (d:Person)-[:DIRECTED]->(m:Movie)-->(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:39 ok
+MATCH (d:Person)<--(m:Movie)<--(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:39 ok
+MATCH (d:Person)-->(m:Movie)-->(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:40 ok
+MATCH (d:Person)-[:DIRECTED]-(m:Movie)<-[:IN_GENRE]-(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:40 ok
+MATCH (d:Person)-[:DIRECTED]-(m:Movie)-[:IN_GENRE]->(g:Genre)
+WHERE m.year = 2000 AND g.name = "Horror"
+RETURN d.name
+=== cypher-challenge.csv:41 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE  p.name = 'Tom Hanks'
+AND exists {(p)-[:DIRECTED]->(m)}
+RETURN p.name, labels(p), m.title
+=== cypher-challenge.csv:42 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE  p.name = 'Tom Hanks'
+AND exists {(p)<-[:DIRECTED]-(m)}
+RETURN p.name, labels(p), m.title
+=== cypher-challenge.csv:43 ok
+MATCH (a:Person)-[:ACTED_IN]->(m:Movie)
+WHERE m.year > 2000
+MATCH (m)<-[:DIRECTED]-(d:Person)
+RETURN a.name, m.title, d.name
+=== cypher-challenge.csv:44 ok
+MATCH (a:Person)-[:ACTED_IN]-(m:Movie)
+WHERE m.year > 2000
+MATCH (m)-[:DIRECTED]->(d:Person)
+RETURN a.name, m.title, d.name
+=== cypher-challenge.csv:44 ok
+MATCH (a:Person)-[:ACTED_IN]-(m:Movie)
+WHERE m.year > 2000
+MATCH (m)<-[:DIRECTED]-(d:Person)
+RETURN a.name, m.title, d.name
+=== cypher-challenge.csv:45 ok
+MATCH (m:Movie) WHERE m.title = "Kiss Me Deadly"
+MATCH (m)-[:IN_GENRE]-(g:Genre)-[:IN_GENRE]->(rec:Movie)
+MATCH (m)-[:ACTED_IN]->(a:Person)-[:ACTED_IN]-(rec)
+RETURN rec.title, a.name
+=== cypher-challenge.csv:45 ok
+MATCH (m:Movie) WHERE m.title = "Kiss Me Deadly"
+MATCH (m)-[:IN_GENRE]-(g:Genre)<-[:IN_GENRE]-(rec:Movie)
+MATCH (m)<-[:ACTED_IN]-(a:Person)-[:ACTED_IN]-(rec)
+RETURN rec.title, a.name
+=== cypher-challenge.csv:46 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie),
+(coActors:Person)-[:ACTED_IN]->(m)
+WHERE p.name = 'Eminem'
+RETURN m.title AS movie ,collect(coActors.name) AS coActors
+=== cypher-challenge.csv:47 ok
+MATCH (p:Person)<-[:ACTED_IN]-(m:Movie),
+(coActors:Person)-[:ACTED_IN]->(m)
+WHERE p.name = 'Eminem'
+RETURN m.title AS movie ,collect(coActors.name) AS coActors
+=== cypher-challenge.csv:48 ok
+MATCH p = ((person:Person)<-[]-(movie:Movie))
+WHERE person.name = 'Walt Disney'
+RETURN p
+=== cypher-challenge.csv:48 ok
+MATCH p = ((person:Person)-[]->(movie:Movie))
+WHERE person.name = 'Walt Disney'
+RETURN p
+=== cypher-challenge.csv:49 ok
+MATCH p = ((person:Person)<-[:DIRECTED]-(movie:Movie))
+WHERE person.name = 'Walt Disney'
+RETURN p
+=== cypher-challenge.csv:49 ok
+MATCH p = ((person:Person)-[:DIRECTED]->(movie:Movie))
+WHERE person.name = 'Walt Disney'
+RETURN p
+=== cypher-challenge.csv:50 ok
+MATCH p = shortestPath((p1:Person)-[*]-(p2:Person))
+WHERE p1.name = "Eminem"
+AND p2.name = "Charlton Heston"
+RETURN  p
+=== cypher-challenge.csv:51 ok
+MATCH p = ((person:Person)-[:DIRECTED*]->(:Person))
+WHERE person.name = 'Walt Disney'
+RETURN p
+=== cypher-challenge.csv:52 ok
+MATCH p = ((person:Person)-[:DIRECTED*1..4]->(:Person))
+WHERE person.name = 'Walt Disney'
+RETURN p
+=== cypher-challenge.csv:53 ok
+MATCH (p:Person {name: 'Eminem'})-[:ACTED_IN*2]-(others:Person)
+RETURN  others.name
+=== cypher-challenge.csv:54 ok
+MATCH (u:User {name: "Misty Williams"})-[r:RATED]->(:Movie)
+WITH u, avg(r.rating) AS average
+MATCH (u)-[r:RATED]->(m:Movie)
+WHERE r.rating > average
+RETURN average , m.title AS movie,
+r.rating as rating
+ORDER BY rating DESC
+=== cypher-challenge.csv:55 ok
+MATCH (u:User {name: "Misty Williams"})-[r:RATED]->(:Movie)
+WITH u, avg(r.rating) AS average
+MATCH (u)<-[r:RATED]-(m:Movie)
+WHERE r.rating > average
+RETURN average , m.title AS movie,
+r.rating as rating
+ORDER BY rating DESC
+=== cypher-challenge.csv:56 ok
+MATCH (p:`Person`)
+WHERE p.born.year = 1980
+WITH p  LIMIT 3
+MATCH (p)<-[:ACTED_IN]-(m:Movie)
+WITH p, collect(m.title) AS movies
+RETURN p.name AS actor,  movies
+=== cypher-challenge.csv:56 ok
+MATCH (p:`Person`)
+WHERE p.born.year = 1980
+WITH p  LIMIT 3
+MATCH (p)-[:ACTED_IN]->(m:Movie)
+WITH p, collect(m.title) AS movies
+RETURN p.name AS actor,  movies
+=== cypher-challenge.csv:57 ok
+MATCH (p:Person)
+WHERE p.born.year = 1980
+WITH p  LIMIT 3
+MATCH (p)-[:ACTED_IN]->(m:Movie)<-[:IN_GENRE]-(g)
+WITH p, collect(DISTINCT g.name) AS genres
+RETURN p.name AS actor, genres
+=== cypher-challenge.csv:57 ok
+MATCH (p:Person)
+WHERE p.born.year = 1980
+WITH p  LIMIT 3
+MATCH (p)-[:ACTED_IN]->(m:Movie)-[:IN_GENRE]->(g)
+WITH p, collect(DISTINCT g.name) AS genres
+RETURN p.name AS actor, genres
+=== cypher-challenge.csv:58 ok
+CALL {
+   MATCH (m:Movie) WHERE m.year = 2000
+   RETURN m ORDER BY m.imdbRating DESC LIMIT 10
+}
+MATCH  (:User)-[r:RATED]->(m)
+RETURN m.title, avg(r.rating)
+=== cypher-challenge.csv:59 ok
+CALL {
+   MATCH (m:Movie) WHERE m.year = 2000
+   RETURN m ORDER BY m.imdbRating DESC LIMIT 10
+}
+MATCH  (:User)<-[r:RATED]-(m)
+RETURN m.title, avg(r.rating)
+=== cypher-challenge.csv:60 ok
+MATCH (m:Movie)
+CALL {
+    WITH m
+    MATCH (m)-[r:RATED]->(u)
+     WHERE r.rating = 5
+    RETURN count(u) AS numReviews
+}
+RETURN m.title, numReviews
+ORDER BY numReviews DESC
+=== cypher-challenge.csv:60 ok
+MATCH (m:Movie)
+CALL {
+    WITH m
+    MATCH (m)<-[r:RATED]-(u)
+     WHERE r.rating = 5
+    RETURN count(u) AS numReviews
+}
+RETURN m.title, numReviews
+ORDER BY numReviews DESC
+=== cypher-challenge.csv:61 ok
+MATCH (p:Person)
+WITH p LIMIT 100
+CALL {
+  WITH p
+  OPTIONAL MATCH (p)<-[:ACTED_IN]-(m)
+  RETURN m.title + ": " + "Actor" AS work
+UNION
+  WITH p
+  OPTIONAL MATCH (p)-[:DIRECTED]->(m:Movie)
+  RETURN m.title+ ": " +  "Director" AS work
+}
+RETURN p.name, collect(work)
+=== cypher-challenge.csv:61 ok
+MATCH (p:Person)
+WITH p LIMIT 100
+CALL {
+  WITH p
+  OPTIONAL MATCH (p)-[:ACTED_IN]->(m)
+  RETURN m.title + ": " + "Actor" AS work
+UNION
+  WITH p
+  OPTIONAL MATCH (p)-[:DIRECTED]->(m:Movie)
+  RETURN m.title+ ": " +  "Director" AS work
+}
+RETURN p.name, collect(work)
+=== cypher-challenge.csv:62 ok
+MATCH (p:Person)<-[:ACTED_IN {role:"Neo"}]-(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:62 ok
+MATCH (p:Person)-[:ACTED_IN {role:"Neo"}]->(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:63 ok
+MATCH (p:Person)<-[:ACTED_IN {role:"Neo"}]-(m)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p
+=== cypher-challenge.csv:63 ok
+MATCH (p:Person)-[:ACTED_IN {role:"Neo"}]->(m)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p
+=== cypher-challenge.csv:65 ok
+MATCH (wallstreet:Movie {title: 'Wall Street'})-[:ACTED_IN {role:"Foo"}]->(actor)
+RETURN actor.name
+=== cypher-challenge.csv:65 ok
+MATCH (wallstreet:Movie {title: 'Wall Street'})<-[:ACTED_IN {role:"Foo"}]-(actor)
+RETURN actor.name
+=== cypher-challenge.csv:66 ok
+MATCH (p:Person)<-[:`ACTED_IN` {role:"Neo"}]-(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:66 ok
+MATCH (p:Person)-[:`ACTED_IN` {role:"Neo"}]->(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:67 ok
+MATCH (p:`Person`)<-[:`ACTED_IN` {role:"Neo"}]-(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:67 ok
+MATCH (p:`Person`)-[:`ACTED_IN` {role:"Neo"}]->(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:68 ok
+MATCH (p:`Person`)<-[:`ACTED_IN` {role:"Neo"}]-(m)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:68 ok
+MATCH (p:`Person`)-[:`ACTED_IN` {role:"Neo"}]->(m)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:69 ok
+MATCH (p:Person)<-[:!DIRECTED]-(:Movie) RETURN p, count(*)
+=== cypher-challenge.csv:69 ok
+MATCH (p:Person)-[:!DIRECTED]->(:Movie) RETURN p, count(*)
+=== cypher-challenge.csv:70 ok
+MATCH (p:Person)<-[:`ACTED_IN`|`DIRECTED`]-(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:70 ok
+MATCH (p:Person)-[:`ACTED_IN`|`DIRECTED`]->(m:Movie)
+WHERE p.name = $actorName
+AND m.title = $movieName
+RETURN p, m
+=== cypher-challenge.csv:71 ok
+MATCH (a:Person:Actor)-[:ACTED_IN]->(:Movie)
+RETURN a, count(*)
+=== cypher-challenge.csv:72 ok
+MATCH (a:Person:Actor)<-[:ACTED_IN]-(:Movie)
+RETURN a, count(*)
+=== cypher-challenge.csv:73 ok
+MATCH (a:Person:Actor)<-[:ACTED_IN]-()
+RETURN a, count(*)
+=== cypher-challenge.csv:73 ok
+MATCH (a:Person:Actor)-[:ACTED_IN]->()
+RETURN a, count(*)
+=== cypher-challenge.csv:74 ok
+MATCH (a:Person:Actor)
+RETURN a, [(a)<-[:`ACTED_IN`]-(m) | m.title] AS movies
+=== cypher-challenge.csv:74 ok
+MATCH (a:Person:Actor)
+RETURN a, [(a)-[:`ACTED_IN`]->(m) | m.title] AS movies
+=== cypher-challenge.csv:76 ok
+MATCH ()-[:ACTED_IN]->(a:Person:Actor)
+RETURN a, count(*)
+=== cypher-challenge.csv:76 ok
+MATCH ()<-[:ACTED_IN]-(a:Person:Actor)
+RETURN a, count(*)
+=== cypher-challenge.csv:77 ok
+MATCH (n:Person) <- [:REVIEWED] - (:Movie) RETURN n
+=== qpp-primer.csv:2 ok
+MATCH ()
+ RETURN count(*) AS numNodes
+=== qpp-primer.csv:3 ok
+MATCH (:Stop)
+ RETURN count(*) AS numStops
+=== qpp-primer.csv:4 ok
+MATCH (s:Stop)-[:CALLS_AT]->(:Station {name: 'Denmark Hill'})
+ RETURN s.arrives AS arrivalTime
+=== qpp-primer.csv:5 ok
+MATCH (n:Station {name: 'Denmark Hill'})<-[:CALLS_AT]-
+         (s:Stop WHERE s.departs = time('22:37'))-[:NEXT]->
+         (:Stop)-[:CALLS_AT]->(d:Station)
+ RETURN d.name AS nextCallingPoint
+=== qpp-primer.csv:6 ok
+MATCH (:Station {name: 'Peckham Rye'})-[link:LINK]-+
+         (:Station {name: 'Clapham Junction'})
+ RETURN reduce(acc = 0.0, l IN link | round(acc + l.distance, 2)) AS
+          totalDistance
+=== qpp-primer.csv:7 ok
+MATCH (:Station {name: 'Peckham Rye'})
+       (()-[link:LINK]-(s) WHERE link.distance <= 2)+
+       (:Station {name: 'London Victoria'})
+ UNWIND s AS station
+ RETURN station.name AS callingPoint
+=== qpp-primer.csv:8 ok
+MATCH (:Station {name: 'Denmark Hill'})<-[:CALLS_AT]-(s1:Stop)-[:NEXT]->+
+         (sN:Stop WHERE NOT EXISTS { (sN)-[:NEXT]->(:Stop) })-[:CALLS_AT]->
+         (d:Station)
+ RETURN s1.departs AS departure, sN.arrives AS arrival,
+        d.name AS finalDestination
+=== qpp-primer.csv:9 ok
+MATCH (:Station {name: 'Peckham Rye'})<-[:CALLS_AT]-(:Stop)
+       (()-[:NEXT]->(s:Stop))+
+       ()-[:CALLS_AT]->(:Station {name: 'Battersea Park'})
+ UNWIND s AS stop
+ MATCH (stop)-[:CALLS_AT]->(station:Station)
+ RETURN stop.arrives AS arrival, station.name AS callingPoint
+=== qpp-primer.csv:10 ok
+MATCH (n:Station)-[:LINK]-+(n)
+ RETURN DISTINCT n.name AS station
+=== qpp-primer.csv:11 ok
+MATCH (:Station {name: 'Denmark Hill'})<-[:CALLS_AT]-
+         (s1:Stop)-[:NEXT]->+(s2:Stop)-[:CALLS_AT]->
+         (c:Station)<-[:CALLS_AT]-(x:Stop),
+        (:Station {name: 'Clapham Junction'})<-[:CALLS_AT]-
+          (t1:Stop)-[:NEXT]->+(x)-[:NEXT]->+(:Stop)-[:CALLS_AT]->
+          (:Station {name: 'London Victoria'})
+ WHERE t1.departs = time('22:46')
+       AND s2.arrives < x.departs
+ RETURN s1.departs AS departure, s2.arrives AS changeArrival,
+        c.name AS changeAt
+=== ComparisonIT.java:45 ok
+MATCH
+	(charlie:Person {name: 'Charlie Sheen'}),
+	(rob:Person {name: 'Rob Reiner'})
+CREATE (rob)-[:`TYPE INCLUDING A SPACE`]->(charlie)
+=== ComparisonIT.java:50 ok
+MATCH
+	(v0:Person {name: 'Charlie Sheen'}),
+	(v1:Person {name: 'Rob Reiner'})
+CREATE (v1)-[:`TYPE INCLUDING A SPACE`]->(v0)
+=== ComparisonIT.java:55 ok
+MATCH (actor:Person {name: 'Charlie Sheen'})-[:ACTED_IN]->(movie:Movie)
+RETURN actor{.name, .realName, movies: collect(movie{.title, .year})}
+=== ComparisonIT.java:58 ok
+MATCH (v0:Person {name: 'Charlie Sheen'})-[:ACTED_IN]->(v1:Movie)
+RETURN v0{.name, .realName, movies: collect(v1{.title, .year})}
+=== ComparisonIT.java:61 ok
+match (n:Person)
+call {
+match (n:Movie {title: 'The Matrix'}) where n.released >= 1900 return n as m
+}
+return n.name
+=== ComparisonIT.java:67 ok
+match (v0:Person)
+call {
+match (v0:Movie {title: 'The Matrix'}) where v0.released >= 1900 return v0 as v1
+}
+return v0.name
+=== ComparisonIT.java:73 ok
+MATCH (n:Person {name: 'Tom Hanks'})
+CALL {
+	WITH n
+	MATCH (m:Movie)<-[:ACTED_IN]-(n)
+	WHERE (m.released >= 1900
+	AND n.born = 1956)
+	RETURN m
+}
+RETURN n.name, m.title
+=== ComparisonIT.java:83 ok
+MATCH (v0:Person {name: 'Tom Hanks'})
+CALL {
+	WITH v0
+	MATCH (v1:Movie)<-[:ACTED_IN]-(v0)
+	WHERE (v1.released >= 1900
+	AND v0.born = 1956)
+	RETURN v1
+}
+RETURN v0.name, v1.title
+=== ComparisonIT.java:93 ok
+UNWIND $foo AS input
+CALL {
+	WITH input
+	CREATE (v0:Movie)
+	SET v0.title = input.title
+	RETURN v0
+}
+RETURN count(*)
+=== ComparisonIT.java:102 ok
+UNWIND $p0 AS v0
+CALL {
+	WITH v0
+	CREATE (v1:Movie)
+	SET v1.title = v0.title
+	RETURN v1
+}
+RETURN count(*)
+=== ComparisonIT.java:111 ok
+MATCH (this:Movie)
+CALL {
+	WITH this
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		min: min(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		average: avg(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS this_actorsAggregate_var2
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: this_actorsAggregate_var2
+		}
+	}
+} AS this
+=== ComparisonIT.java:130 ok
+MATCH (v0:Movie)
+CALL {
+	WITH v0
+	MATCH (v1:Actor)-[v2:ACTED_IN]->(v0)
+	RETURN {
+		min: min(v2.screentime),
+		max: max(v2.screentime),
+		average: avg(v2.screentime),
+		sum: sum(v2.screentime)
+	} AS v3
+}
+RETURN v0 {
+	actorsAggregate: {
+		edge: {
+			screentime: v3
+		}
+	}
+} AS v0
+=== ComparisonIT.java:149 ok
+MATCH (this:Movie)
+CALL {
+	WITH this
+	MATCH (person:Person)-[edge:ACTED_IN]->(this)
+	WITH *
+	WHERE person.name CONTAINS $param0
+	RETURN count(person) AS this_actorsAggregate_var0
+}
+CALL {
+	WITH this
+	MATCH (person:Person)-[edge:DIRECTED]->(this)
+	WITH *
+	WHERE person.name CONTAINS $param1
+	RETURN count(person) AS this_directorsAggregate_var0
+}
+RETURN this {
+	.title,
+	actorsAggregate: {
+		count: this_actorsAggregate_var0
+	},
+	directorsAggregate: {
+		count: this_directorsAggregate_var0
+	}
+} AS this
+=== ComparisonIT.java:173 ok
+MATCH (v0:Movie)
+CALL {
+	WITH v0
+	MATCH (v1:Person)-[v2:ACTED_IN]->(v0)
+	WITH *
+	WHERE v1.name CONTAINS $p0
+	RETURN count(v1) AS v3
+}
+CALL {
+	WITH v0
+	MATCH (v1:Person)-[v2:DIRECTED]->(v0)
+	WITH *
+	WHERE v1.name CONTAINS $p1
+	RETURN count(v1) AS v4
+}
+RETURN v0 {
+	.title,
+	actorsAggregate: {
+		count: v3
+	},
+	directorsAggregate: {
+		count: v4
+	}
+} AS v0
+=== ComparisonIT.java:198 ok
+MATCH (this:Movie)
+CALL {
+	WITH this
+	MATCH (this_actorsAggregate_this1:Person)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	WITH *
+	WHERE this_actorsAggregate_this1.name CONTAINS $this_actorsAggregate_param0
+	RETURN count(this_actorsAggregate_this1) AS this_actorsAggregate_var2
+}
+CALL {
+	WITH this
+	MATCH (this_directorsAggregate_this1:Person)-[this_directorsAggregate_this0:DIRECTED]->(this)
+	WITH *
+	WHERE this_directorsAggregate_this1.name CONTAINS $this_directorsAggregate_param0
+	RETURN count(this_directorsAggregate_this1) AS this_directorsAggregate_var2
+}
+RETURN this {
+	.title,
+	actorsAggregate: {
+		count: this_actorsAggregate_var2
+	},
+	directorsAggregate: {
+		count: this_directorsAggregate_var2
+	}
+} AS this
+=== ComparisonIT.java:247 ok
+MATCH (this:Post)
+CALL {
+	WITH this
+	MATCH (this1:User)-[this0:LIKES]->(this)
+	RETURN any(var2 IN collect(this0.someBigInt) WHERE var2 = $param0) AS var3
+}
+WITH *
+WHERE var3 = true
+RETURN this {
+	.content
+} AS this
+=== ComparisonIT.java:259 ok
+MATCH (v0:Post)
+CALL {
+	WITH v0
+	MATCH (v1:User)-[v2:LIKES]->(v0)
+	RETURN any(v3 IN collect(v2.someBigInt) WHERE v3 = $p0) AS v4
+}
+WITH *
+WHERE v4 = true
+RETURN v0 {
+	.content
+} AS v0
+=== ComparisonIT.java:271 ok
+MATCH (n:Movie)<-[:ACTED_IN]-(p:Person)
+=== ComparisonIT.java:272 ok
+MATCH (v0:`Person`)-[:`ACTED_IN`]->(v1:`Movie`)
+=== ComparisonIT.java:273 ok
+MATCH (a:A)-[:R]->(b:B)-[:R2]->(c:C) RETURN *
+=== ComparisonIT.java:274 ok
+MATCH (v0:`A`)-[:`R`]->(v1:`B`)-[:`R2`]->(v2:`C`) RETURN *
+=== ComparisonIT.java:275 ok
+MATCH (a:A)-[:R]->(b:B)-[:R2]->(c:C), (x) --> (y) RETURN *
+=== ComparisonIT.java:276 ok
+MATCH (v0:`A`)-[:`R`]->(v1:`B`)-[:`R2`]->(v2:`C`), (v3)-->(v4) RETURN *
+=== ComparisonIT.java:277 ok
+MATCH (a:A)-[:R]->(b:B), (b)-[:R2]->(c:C) RETURN *
+=== ComparisonIT.java:278 ok
+MATCH (v0:`A`)-[:`R`]->(v1:`B`), (v1)-[:`R2`]->(v2:`C`) RETURN *
+=== ComparisonIT.java:279 ok
+MATCH (a:A)<-[:R]-(b:B)-[:R2]->(c:C), (x) --> (y) RETURN *
+=== ComparisonIT.java:280 ok
+MATCH (v0:`B`)-[:`R`]->(v1:`A`), (v0)-[:`R2`]->(v2:`C`), (v3)-->(v4) RETURN *
+=== ComparisonIT.java:281 ok
+MATCH (u:U)<-[:R3]-(a:A)<-[:R]-(b:B)-[:R2]->(c:C), (x) --> (y) RETURN *
+=== ComparisonIT.java:282 ok
+MATCH (v0:`A`)-[:`R3`]->(v1:`U`), (v2:`B`)-[:`R`]->(v0), (v2)-[:`R2`]->(v3:`C`), (v4)-->(v5) RETURN *
+=== ComparisonIT.java:284 ok
+MATCH (a:A)<-[:FOO]-(b)-[:BAR]->(c) RETURN *
+=== ComparisonIT.java:285 ok
+MATCH (v0)-[:`FOO`]->(v1:`A`), (v0)-[:`BAR`]->(v2) RETURN *
+=== ComparisonIT.java:286 ok
+MATCH (a:A)<-[:FOO]-(b:B)<-[:BAR]-(c:C) RETURN *
+=== ComparisonIT.java:287 ok
+MATCH (v0:`B`)-[:`FOO`]->(v1:`A`), (v2:`C`)-[:`BAR`]->(v0) RETURN *
+=== ComparisonIT.java:291 ok
+MATCH (v0:Movie)
+WHERE v0.released = $p0
+CALL (v0) {
+	MATCH (v1:Actor)-[v2:ACTED_IN]->(v0)
+	RETURN {
+		min: min(v2.screentime),
+		max: max(v2.screentime),
+		average: avg(v2.screentime),
+		sum: sum(v2.screentime)
+	} AS v3,
+	any(v4 IN collect(v1.someBigInt) WHERE v4 = $p1) AS v5
+}
+RETURN v0 {
+	actorsAggregate: {
+		edge: {
+			screentime: v3
+		}
+	}
+} AS v0
+=== ComparisonIT.java:311 ok
+MATCH (v0:Movie)
+WHERE v0.released = $releaseYear
+CALL (v0) {
+	MATCH (v1:Actor)-[v2:ACTED_IN]->(v0)
+	RETURN {
+		min: min(v2.screentime),
+		max: max(v2.screentime),
+		average: avg(v2.screentime),
+		sum: sum(v2.screentime)
+	} AS this_actorsAggregate_var2,
+	any(foo IN collect(v1.someBigInt) WHERE foo = $param0) AS blerg
+}
+RETURN v0 {
+	actorsAggregate: {
+		edge: {
+			screentime: this_actorsAggregate_var2
+		}
+	}
+} AS this
+=== ComparisonIT.java:331 ok
+MATCH (this:Movie)
+WHERE this.released = $p0
+CALL (this) {
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		min: min(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		average: avg(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS this_actorsAggregate_var2,
+	any(foo IN collect(this_actorsAggregate_this1.someBigInt) WHERE foo = $p1) AS blerg
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: this_actorsAggregate_var2
+		}
+	}
+} AS this
+=== ComparisonIT.java:351 ok
+MATCH (this:Movie)
+WHERE this.released = $releaseYear
+CALL (this) {
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		min: min(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		average: avg(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS v0,
+	any(foo IN collect(this_actorsAggregate_this1.someBigInt) WHERE foo = $param0) AS v1
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: v0
+		}
+	}
+} AS v2
+=== ComparisonIT.java:371 ok
+MATCH (this:Movie)
+WHERE this.released = $releaseYear
+CALL (this) {
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		min: min(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		average: avg(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS v0,
+	any(foo IN collect(this_actorsAggregate_this1.someBigInt) WHERE foo = $param0) AS v1
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: v0
+		}
+	}
+} AS this
+=== ComparisonIT.java:391 ok
+MATCH (v0:Movie)
+WHERE v0.released = $p0
+CALL (v0) {
+	MATCH (v1:Actor)-[v2:ACTED_IN]->(v0)
+	RETURN {
+		min: min(v2.screentime),
+		max: max(v2.screentime),
+		average: avg(v2.screentime),
+		sum: sum(v2.screentime)
+	} AS v3,
+	any(v4 IN collect(v1.someBigInt) WHERE v4 = $p1) AS v5
+}
+RETURN v0 {
+	actorsAggregate: {
+		edge: {
+			screentime: v3
+		}
+	}
+} AS this
+=== ComparisonIT.java:464 ok
+MATCH (this:Movie)
+WHERE this.released = $releaseYear
+CALL (*) {
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		min: min(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		average: avg(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS this_actorsAggregate_var2,
+	any(foo IN collect(this_actorsAggregate_this1.someBigInt) WHERE foo = $param0) AS blerg
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: this_actorsAggregate_var2
+		}
+	}
+} AS this
+=== ComparisonIT.java:494 ok
+Match (x:Movie) where x.title = $param1 RETURN x
+=== ComparisonIT.java:521 ok
+Match (x:movie) where x.title = $param1 RETURN x
+=== ComparisonIT.java:577 ok
+MATCH (n:`Person` {name: 'Tom Hanks'}) CALL (n) {MATCH (m:`Movie`)<-[:`ACTED_IN`]-(n) WHERE (m.released >= 1900 AND n.born = 1956) RETURN m} RETURN n.name, m.title
+├── Match{cypher=MATCH (n:Person {name: 'Tom Hanks'})}
+│   └── Pattern{cypher=(n:Person {name: 'Tom Hanks'})}
+│       └── InternalNodeImpl{cypher=(n:Person {name: 'Tom Hanks'})}
+│           ├── SymbolicName{cypher=n}
+│           ├── NodeLabel{value='Person'}
+│           └── Properties{cypher={name: 'Tom Hanks'}}
+│               └── MapExpression{cypher={name: 'Tom Hanks'}}
+│                   └── KeyValueMapEntry{cypher=name: 'Tom Hanks'}
+│                       └── StringLiteral{cypher='Tom Hanks'}
+├── Subquery{cypher=CALL (n) {MATCH (m:Movie)<-[:ACTED_IN]-(n) WHERE (m.released >= 1900 AND n.born = 1956) RETURN m}}
+│   └── WITH n MATCH (m:`Movie`)<-[:`ACTED_IN`]-(n) WHERE (m.released >= 1900 AND n.born = 1956) RETURN m
+│       ├── With{cypher=WITH n}
+│       │   └── ReturnBody{cypher=n}
+│       │       └── ExpressionList{cypher=n}
+│       │           └── SymbolicName{cypher=n}
+│       ├── Match{cypher=MATCH (m:Movie)<-[:ACTED_IN]-(n) WHERE (m.released >= 1900 AND n.born = 1956)}
+│       │   ├── Pattern{cypher=(m:Movie)<-[:ACTED_IN]-(n)}
+│       │   │   └── InternalRelationshipImpl{cypher=(m:Movie)<-[:ACTED_IN]-(n)}
+│       │   │       ├── InternalNodeImpl{cypher=(m:Movie)}
+│       │   │       │   ├── SymbolicName{cypher=m}
+│       │   │       │   └── NodeLabel{value='Movie'}
+│       │   │       ├── Details{cypher=<-[:ACTED_IN]-}
+│       │   │       │   └── RelationshipTypes{values=[ACTED_IN]}
+│       │   │       └── InternalNodeImpl{cypher=(n)}
+│       │   │           └── SymbolicName{cypher=n}
+│       │   └── Where{cypher=WHERE (m.released >= 1900 AND n.born = 1956)}
+│       │       └── CompoundCondition{cypher=(m.released >= 1900 AND n.born = 1956)}
+│       │           ├── Comparison{cypher=m.released >= 1900}
+│       │           │   ├── InternalPropertyImpl{cypher=m.released}
+│       │           │   │   ├── SymbolicName{cypher=m}
+│       │           │   │   └── PropertyLookup{cypher=.released}
+│       │           │   │       └── SymbolicName{cypher=released}
+│       │           │   ├── Operator{cypher=>=}
+│       │           │   └── NumberLiteral{cypher=1900}
+│       │           ├── Operator{cypher=AND}
+│       │           └── Comparison{cypher=n.born = 1956}
+│       │               ├── InternalPropertyImpl{cypher=n.born}
+│       │               │   ├── SymbolicName{cypher=n}
+│       │               │   └── PropertyLookup{cypher=.born}
+│       │               │       └── SymbolicName{cypher=born}
+│       │               ├── Operator{cypher==}
+│       │               └── NumberLiteral{cypher=1956}
+│       └── Return{cypher=RETURN m}
+│           └── ReturnBody{cypher=m}
+│               └── ExpressionList{cypher=m}
+│                   └── SymbolicName{cypher=m}
+└── Return{cypher=RETURN n.name, m.title}
+    └── ReturnBody{cypher=n.name, m.title}
+        └── ExpressionList{cypher=n.name, m.title}
+            ├── InternalPropertyImpl{cypher=n.name}
+            │   ├── SymbolicName{cypher=n}
+            │   └── PropertyLookup{cypher=.name}
+            │       └── SymbolicName{cypher=name}
+            └── InternalPropertyImpl{cypher=m.title}
+                ├── SymbolicName{cypher=m}
+                └── PropertyLookup{cypher=.title}
+                    └── SymbolicName{cypher=title}
+=== ComparisonIT.java:641 ok
+CALL {
+	CREATE (this0:Movie)
+	WITH *
+	CALL {
+		WITH this0
+		return true
+	}
+	RETURN this0
+} RETURN this0
+=== ComparisonIT.java:660 ok
+CALL {
+  CREATE (v0:Movie)
+  WITH *
+  CALL {
+    WITH v0
+    RETURN true
+  }
+  RETURN v0
+}
+RETURN v0
+=== ComparisonIT.java:675 ok
+MATCH (this:Series)
+WHERE ((EXISTS {
+MATCH (this)-[edge:MANUFACTURER]->(this0:Manufacturer)
+	WHERE (this0.name = $param0 AND edge.current = $param1)
+}
+OR EXISTS {
+	MATCH (this)-[edge:MANUFACTURER]->(this1:Manufacturer)
+	WHERE (this1.name = $param2 AND edge.current = $param3)
+})
+AND EXISTS {
+	MATCH (this)-[edge:BRAND]->(this2:Brand)
+	WHERE (this2.name = $param4 AND edge.current = $param5)
+})
+RETURN this
+=== ComparisonIT.java:693 ok
+MATCH (v0:Series)
+WHERE ((EXISTS {
+      MATCH (v0)-[v1:MANUFACTURER]->(v2:Manufacturer)
+      WHERE (v2.name = $p0
+        AND v1.current = $p1)
+    }
+    OR EXISTS {
+      MATCH (v0)-[v1:MANUFACTURER]->(v2:Manufacturer)
+      WHERE (v2.name = $p2
+        AND v1.current = $p3)
+    })
+  AND EXISTS {
+    MATCH (v0)-[v1:BRAND]->(v2:Brand)
+    WHERE (v2.name = $p4
+      AND v1.current = $p5)
+  })
+RETURN v0
+=== CypherParserTests.java:194 ok
+RETURN 1
+=== CypherParserTests.java:196 ok
+RETURN 1 AS foo
+=== CypherParserTests.java:201 ok
+WITH 1 AS foo WITH *, 2 AS bar RETURN *
+=== CypherParserTests.java:204 ok
+WITH 1 AS foo WITH *, 2 AS bar RETURN foo
+=== CypherParserTests.java:256 ok
+MATCH (m:Movie {title: 'The Matrix'}) WHERE m.releaseYear IS NOT NULL OR false RETURN m
+=== CypherParserTests.java:262 ok
+MATCH (m:`Movie` {title: 'The Matrix'}) WHERE false RETURN m
+=== CypherParserTests.java:267 ok
+WITH ['x'] AS l MATCH (n) SET n:$(l) RETURN n@WITH ['x'] AS l MATCH (n) SET n:$(l) RETURN n
+WITH ['x'] AS l, ['y'] AS l2 MATCH (n) SET n:$(l):$(l2) RETURN n@WITH ['x'] AS l, ['y'] AS l2 MATCH (n) SET n:$(l):$(l2) RETURN n
+=== CypherParserTests.java:277 ok
+MATCH (a:A:B:C) RETURN a
+=== CypherParserTests.java:278 ok
+MATCH (a:`A`:`B`:`C`) RETURN a
+=== CypherParserTests.java:287 ok
+MATCH (a:A:B:$($trolololo):C) RETURN a
+=== CypherParserTests.java:288 ok
+MATCH (a:`A`:$($trolololo):`C`) RETURN a
+=== CypherParserTests.java:319 ok
+MATCH (a:A:B) RETURN a
+=== CypherParserTests.java:320 ok
+MATCH (a:`A`) RETURN a
+=== CypherParserTests.java:326 ok
+MATCH (wallstreet {title: 'Wall Street'})<-[:ACTED_IN|:DIRECTED]-(person) RETURN person.name
+=== CypherParserTests.java:328 ok
+MATCH (wallstreet {title: 'Wall Street'})<-[:`ACTED_IN`|`DIRECTED`]-(person) RETURN person.name
+=== CypherParserTests.java:333 ok
+MATCH (:`Human`|`Occupation`)-[:`OCCUPATION`*0..1]-(h:`Human`) RETURN h
+=== CypherParserTests.java:340 ok
+MATCH (h:A&B&C) RETURN h
+=== CypherParserTests.java:340 ok
+MATCH (h:!A&!B&!C) RETURN h
+=== CypherParserTests.java:340 ok
+MATCH (h:A|B|C) RETURN h
+=== CypherParserTests.java:341 ok
+MATCH (h:!A|!B|!C) RETURN h
+=== CypherParserTests.java:341 ok
+MATCH (h:A|B&C|D) RETURN h
+=== CypherParserTests.java:341 ok
+MATCH (h:A|!(B&C)|D) RETURN h
+=== CypherParserTests.java:342 ok
+MATCH (h:(A|B)&!(C|D)) RETURN h
+=== CypherParserTests.java:342 ok
+MATCH (h:(A|B)&(C|D)) RETURN h
+=== CypherParserTests.java:342 ok
+MATCH (h:!(A|B)&(C|D)) RETURN h
+=== CypherParserTests.java:343 ok
+MATCH (h:!(!(A|B)&(C|D))) RETURN h
+=== CypherParserTests.java:343 ok
+MATCH (h:A&B|C&D) RETURN h
+=== CypherParserTests.java:344 ok
+MATCH (h:(Human|Occupation|X)&!A|B|C) RETURN h
+=== CypherParserTests.java:351 ok
+MATCH (h:(A&B)) RETURN h,MATCH (h:A&B) RETURN h
+MATCH (h:A|(B&C)|D) RETURN h,MATCH (h:A|B&C|D) RETURN h
+MATCH (h:(A&B)|C&D) RETURN h,MATCH (h:A&B|C&D) RETURN h
+MATCH (h:((A&B)|C&D)) RETURN h,MATCH (h:A&B|C&D) RETURN h
+MATCH (h:!!(A|B)&(C|D)) RETURN h,MATCH (h:(A|B)&(C|D)) RETURN h
+MATCH (h:!(!(A|B))&(C|D)) RETURN h,MATCH (h:(A|B)&(C|D)) RETURN h
+=== CypherParserTests.java:366 ok
+MATCH (n:Person WHERE n.name = 'Tom Hanks') RETURN n,MATCH (n:Person WHERE n.name = 'Tom Hanks') RETURN n
+MATCH (n:Person WHERE n.name = 'Tom Hanks' OR n.name = 'Bud Spencer') RETURN n,MATCH (n:Person WHERE (n.name = 'Tom Hanks' OR n.name = 'Bud Spencer')) RETURN n
+MATCH (n:Person WHERE n.name = 'Tom Hanks') WHERE n.born <= 2000 RETURN n,MATCH (n:Person WHERE n.name = 'Tom Hanks') WHERE n.born <= 2000 RETURN n
+MATCH (n:Person WHERE n.name = 'Tom Hanks' OR n.name = 'Bud Spencer') WHERE n.born <= 2000 RETURN n,MATCH (n:Person WHERE (n.name = 'Tom Hanks' OR n.name = 'Bud Spencer')) WHERE n.born <= 2000 RETURN n
+=== CypherParserTests.java:379 ok
+WITH ['Person', 'Director'] AS labels MATCH (directors:$(labels)) RETURN directors@WITH ['Person', 'Director'] AS labels MATCH (directors:$(labels)) RETURN directors
+MATCH (n:$any(['Movie', 'Actor'])) RETURN n AS nodes@MATCH (n:$any(['Movie', 'Actor'])) RETURN n AS nodes
+MATCH (n:$any(['Movie', 'Actor'])&`Foo`|`Bar`&$($IWantToDie)) RETURN n AS nodes@MATCH (n:$any(['Movie', 'Actor'])&Foo|Bar&$($IWantToDie)) RETURN n AS nodes
+MATCH (n:$($a)|$any($b)) RETURN n AS nodes@MATCH (n:$($a)|$any($b)) RETURN n AS nodes
+=== CypherParserTests.java:407 ok
+MATCH (n:Person) CALL (*) {MATCH (n:Movie {title: 'The Matrix'}) WHERE n.released >= 1900 RETURN n AS m} RETURN n.name
+=== CypherParserTests.java:413 ok
+MATCH (this:Movie)
+WHERE this.released = $releaseYear
+CALL {
+	WITH this
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		min: min(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		average: avg(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS this_actorsAggregate_var2
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: this_actorsAggregate_var2
+		}
+	}
+} AS this
+=== CypherParserTests.java:439 ok
+MATCH (this:Movie)
+WHERE this.released = $releaseYear
+CALL (this) {
+	MATCH (this_actorsAggregate_this1:Actor)-[this_actorsAggregate_this0:ACTED_IN]->(this)
+	RETURN {
+		average: avg(this_actorsAggregate_this0.screentime),
+		max: max(this_actorsAggregate_this0.screentime),
+		min: min(this_actorsAggregate_this0.screentime),
+		sum: sum(this_actorsAggregate_this0.screentime)
+	} AS this_actorsAggregate_var2
+}
+RETURN this {
+	actorsAggregate: {
+		edge: {
+			screentime: this_actorsAggregate_var2
+		}
+	}
+} AS this
+=== CypherParserTests.java:464 ok
+MATCH (p:`confignode` {oid: $oid})
+=== CypherParserTests.java:466 ok
+FOREACH(node in nodes |detach delete node)
+=== CypherParserTests.java:466 ok
+RETURN nodes
+=== CypherParserTests.java:481 ok
+MATCH (p:confignode {
+  oid: $oid
+}) CALL apoc.path.subgraphAll(p, {
+  relationshipFilter: 'BELONGS_TO_ARRAY|IN|IN_ARRAY',
+  minLevel: 1,
+  maxLevel: 3
+}) YIELD nodes, relationships FOREACH (node IN nodes | DETACH DELETE node)
+RETURN nodes
+=== CypherParserTests.java:521 ok
+RETURN NULL, 1.0 as d, 100 as l, 0x13af as h, 0o1372 as o, 'Hallo' as s, true, false, Inf, NaN
+=== CypherParserTests.java:531 ok
+MATCH (statement) WHERE EXISTS { MATCH (statement)-[:FOO WHERE true]->(m) WHERE false } RETURN statement %% MATCH (statement) WHERE EXISTS { MATCH (statement)-[:FOO WHERE true]->(m) WHERE false } RETURN statement
+MATCH (patternWithWhere) WHERE EXISTS { (patternWithWhere)-[:FOO WHERE true]->(m) WHERE false } RETURN statement %% MATCH (patternWithWhere) WHERE EXISTS { (patternWithWhere)-[:FOO WHERE true]->(m) WHERE false } RETURN statement
+MATCH (person:Person) WHERE COUNT { (person)-[:HAS_DOG]->(:Dog) } > 1 RETURN person.name AS name %% MATCH (person:Person) WHERE COUNT { (person)-[:HAS_DOG]->(:Dog) } > 1 RETURN person.name AS name
+MATCH (person:Person) WHERE COUNT { MATCH (person)-[:HAS_DOG]->(:Dog) } > 1 RETURN person.name AS name %% MATCH (person:Person) WHERE COUNT { MATCH (person)-[:HAS_DOG]->(:Dog) } > 1 RETURN person.name AS name
+MATCH (person:Person) WHERE COUNT { MATCH (person)-[d:HAS_DOG WHERE d.since > 10]->(:Dog) } > 1 RETURN person.name AS name %% MATCH (person:Person) WHERE COUNT { MATCH (person)-[d:HAS_DOG WHERE d.since > 10]->(:Dog) } > 1 RETURN person.name AS name
+MATCH (person:Person) WHERE COUNT { MATCH (person)-[d:HAS_DOG WHERE d.since > 10]->(:Dog) WHERE false} > 1 RETURN person.name AS name %% MATCH (person:Person) WHERE COUNT { MATCH (person)-[d:HAS_DOG WHERE d.since > 10]->(:Dog) WHERE false } > 1 RETURN person.name AS name
+=== CypherParserTests.java:548 ok
+MATCH (this:Movie)
+WHERE single(this0 IN [(this)-[this1:IN_GENRE]->(this0:Genre) WHERE this0.name = $param0 | 1] WHERE true)
+RETURN this { .actorCount } AS this
+=== CypherParserTests.java:557 ok
+MATCH (v0:Movie)
+WHERE single(v1 IN [(v0)-[v2:IN_GENRE]->(v3:Genre)
+WHERE v3.name = $p0 | 1]
+WHERE true)
+RETURN v0 {
+  .actorCount
+} AS v0
+=== CypherParserTests.java:569 ok
+CALL {
+	CREATE (m:Movie)
+	RETURN m
+}
+CALL {
+	WITH m
+	RETURN m { .title } AS movies
+}
+RETURN movies
+=== CypherParserTests.java:584 ok
+CALL () {
+  CREATE (v0:Movie)
+  RETURN v0
+}
+CALL (v0) {
+  RETURN v0 {
+    .title
+  } AS v1
+}
+RETURN v1
+=== CypherParserTests.java:599 ok
+RETURN 'a' || 'B'
+=== CypherParserTests.java:603 ok
+RETURN ('a' + 'B')
+=== CypherParserTests.java:608 ok
+MATCH (movie:Movie)
+RETURN size((movie)<-[:REVIEWED]-(:Person)) AS movieReviewedByEveryTotal
+=== CypherParserTests.java:617 ok
+MATCH (v0:`Movie`) RETURN size((:`Person`)-[:`REVIEWED`]->(v0)) AS v1
+=== CypherParserTests.java:621 ok
+RETURN trim(' asd ')               | RETURN trim(' asd ')
+RETURN trim(BOTH ' ' FROM ' asd ') | RETURN trim(' asd ', ' ')
+RETURN trim(LEADING ' ' FROM ' asd ') | RETURN ltrim(' asd ', ' ')
+RETURN trim(TRAILING ' ' FROM ' asd ') | RETURN rtrim(' asd ', ' ')
+RETURN btrim(' asd ') | RETURN btrim(' asd ')
+RETURN btrim(' asd ', ' ') | RETURN btrim(' asd ', ' ')
+RETURN ltrim(' asd ') | RETURN ltrim(' asd ')
+RETURN ltrim(' asd ', ' ') | RETURN ltrim(' asd ', ' ')
+RETURN rtrim(' asd ') | RETURN rtrim(' asd ')
+RETURN rtrim(' asd ', ' ') | RETURN rtrim(' asd ', ' ')
+=== CypherParserTests.java:663 ok
+MATCH (n) RETURN n
+=== CypherParserTests.java:670 ok
+RETURN 1 AS v$_id
+=== CypherParserTests.java:670 ok
+RETURN 1 AS `v$_id`
+=== CypherParserTests.java:675 ok
+MATCH (c:Content) ORDER BY c.publishedDate RETURN c | MATCH (c:`Content`) ORDER BY c.publishedDate ASC RETURN c
+MATCH (c:Content) ORDER BY c.publishedDate SKIP 1 RETURN c | MATCH (c:`Content`) ORDER BY c.publishedDate ASC SKIP 1 RETURN c
+MATCH (c:Content) ORDER BY c.publishedDate LIMIT 1 RETURN c | MATCH (c:`Content`) ORDER BY c.publishedDate ASC LIMIT 1 RETURN c
+MATCH (c:Content) ORDER BY c.publishedDate SKIP 1 LIMIT 2 RETURN c | MATCH (c:`Content`) ORDER BY c.publishedDate ASC SKIP 1 LIMIT 2 RETURN c
+MATCH (c:Content) WITH c WHERE c.prop = 3 ORDER BY c.publishedDate RETURN c | MATCH (c:`Content`) WITH c WHERE c.prop = 3 ORDER BY c.publishedDate ASC RETURN c
+=== CypherParserTests.java:710 ok
+MATCH %s RETURN *
+=== CypherParserTests.java:718 ok
+MATCH (n)-[:%s]->(m) RETURN *
+=== CypherParserTests.java:743 ok
+MATCH (n)-->()-->(o) RETURN *
+=== CypherParserTests.java:749 ok
+RETURN shortestPath((n:`A`)-->(o:`B`))
+=== CypherParserTests.java:756 ok
+RETURN allShortestPaths((n:`A`)-->(o:`B`))
+=== CypherParserTests.java:763 ok
+MATCH (n)-[r1]->()-[r2]->(o) RETURN *
+=== CypherParserTests.java:770 ok
+MATCH (n)-[ {a: 'b', c: 'd'}]->(o) RETURN *
+=== CypherParserTests.java:778 ok
+MATCH (n)-[r:`TYPE` {x: 'x'}]->(m)-[ {a: 'b', c: 'd'}]->(o) RETURN *
+=== CypherParserTests.java:883 ok
+RETURN asString(1) AS x
+=== CypherParserTests.java:885 ok
+RETURN toString(1) AS x
+=== CypherParserTests.java:901 ok
+call { call dbms.showCurrentUser() yield username return username} return username
+=== CypherParserTests.java:904 ok
+CALL () {CALL dbms.showCurrentUser() YIELD username RETURN username} RETURN username
+=== ExtractionIT.java:94 ok
+MATCH (n:Person {name: $name})
+RETURN n, COUNT { (n)--() } AS degree
+=== ExtractionIT.java:100 ok
+MATCH (n:Person) WHERE n.name = $name
+RETURN n, COUNT { (n)--() } AS degree
+=== ExtractionIT.java:106 ok
+MATCH (n) WHERE id(n) = $id
+MATCH (n)-[:CHECKED_IN_EVENT]->(e)
+WHERE e.date CONTAINS "-"
+WITH n, e, date(e.date) AS date
+WITH n, e ORDER BY date
+WITH n, head(collect(e)) AS event
+RETURN datetime(event.date + 'T23:59:59Z') AS lastSeenDate, $id AS id
+=== ExtractionIT.java:116 ok
+MATCH (n) WHERE id(n) = $id
+WITH n
+MATCH (n)-[:CHECKED_IN_EVENT]->(e)
+WHERE e.date CONTAINS "-"
+WITH n, e, date(e.date) AS date
+WITH n, e ORDER BY date
+WITH n, head(collect(e)) AS event
+RETURN datetime(event.date + 'T23:59:59Z') AS lastSeenDate, $id AS id
+=== ExtractionIT.java:127 ok
+MATCH (n) WHERE n.name = $name
+AND n.lastSeenDate > datetime() - duration({hours: 12})
+RETURN n
+=== ExtractionIT.java:135 ok
+MATCH (n)-[r:FOLLOWS]->(v)
+WHERE r.id < 25
+MATCH (v)-[r2]->(x)
+WHERE r2.computed = false
+RETURN count(*) AS matches
+=== ExtractionIT.java:145 ok
+MATCH (n)-[r:FOLLOWS]->(v)
+MATCH (v)-[r2:TRANSACTS_WITH]->(x)
+WHERE r2.computed = false
+RETURN count(*) AS matches
+=== ExtractionIT.java:153 ok
+MATCH (n:Person {name: "John Doe"})
+WHERE n:Active
+RETURN n
+=== ExtractionIT.java:160 ok
+MATCH (n:Person)
+WHERE 12 > n.id
+RETURN n
+=== ExtractionIT.java:167 ok
+MATCH (n:Event)
+WHERE point.distance($point, n.position) < 1000
+RETURN n
+=== ExtractionIT.java:174 ok
+MATCH (n:Event)
+WHERE point.withinBox(n.position, $lowerLeft, $upperRight)
+RETURN n
+=== ExtractionIT.java:182 ok
+UNWIND $names AS name
+MATCH (n:Person {name: name})
+RETURN n
+=== ExtractionIT.java:189 ok
+MATCH (a:Officer),(b:Officer)
+WHERE a.name CONTAINS 'MR. ISAAC ELBAZ'
+AND b.name CONTAINS 'Stephanie J. Bridges'
+MATCH (a)-[r:OFFICER_OF|INTERMEDIARY_OF|REGISTERED_ADDRESS*..10]-(b)
+WHERE r.isActive = $activeFlag
+RETURN p
+LIMIT 50
+=== ExtractionIT.java:210 ok
+MATCH (p:Person) -[:ACTED_IN {as: 'Neo'}] -> (m:Movie)
+=== ExtractionIT.java:261 ok
+MATCH (n:Person WHERE n.name = 'Tom Hanks')
+CALL {
+  WITH n
+  MATCH (m:Movie)<-[:ACTED_IN]-(n)
+  WHERE (m.released >= 1900
+    AND n.born = 1956)
+  RETURN m
+}
+WITH n, m
+WHERE m.title = 'Apollo 13'
+RETURN n, m
+=== ExtractionIT.java:283 ok
+CREATE (n:Foo {m: 'Bar'})
+=== ExtractionIT.java:287 ok
+MATCH (n:Foo {m: 'Bar'}) DELETE n
+=== ExtractionIT.java:291 ok
+MERGE (n:Foo {m: 'Bar'})
+=== ExtractionIT.java:296 ok
+MATCH (m:`Movie` {title: 'The Matrix'})<-[a:`ACTED_IN`]-(p:`Person`) WHERE p.born >= $born RETURN p
+=== IdentifiableExpressionsTests.java:41 ok
+MATCH (n)-[:PING_EVENT]->(e)
+WITH n, e WHERE e.date CONTAINS "-"
+WITH n, e, date(e.date) AS date
+WITH n, e ORDER BY date
+WITH n, head(collect(e)) AS event
+RETURN id(n) AS id, datetime(event.date + 'T23:59:59Z') AS lastSeenDate
+=== IdentifiableExpressionsTests.java:48 ok
+MATCH (p:Person)
+where id(p) = $id
+with p
+MATCH (p)-[:KNOWS]-(kp:Person)
+WITH p, count(distinct kp) AS knows_people_count
+MATCH (p)-[:KNOWS]-(kpc:Person)-[:PARTY_TO]->(:Crime)
+WITH p, knows_people_count, count(distinct kpc) as knows_criminals_count
+WITH p, toInteger((100*knows_criminals_count/toFloat(knows_people_count))) as score
+CALL apoc.when(
+EXISTS((p)-[:PARTY_TO]->(:Crime)),
+'RETURN 100 as score',
+'RETURN score as score',
+{p:p, score: score}) YIELD value
+return id(p) as id,  value.score as criminalRiskScore
+=== IdentifiableExpressionsTests.java:63 ok
+MATCH (p:Person)
+where id(p) = $id
+with p
+MATCH (p)-[:KNOWS]-(kp:Person)
+WITH p, count(distinct kp) AS knows_people_count
+MATCH (p)-[:KNOWS]-(kpc:Person)-[:PARTY_TO]->(:Crime)
+WITH p, knows_people_count, count(distinct kpc) as knows_criminals_count
+WITH p, toInteger((100*knows_criminals_count/toFloat(knows_people_count))) as score
+return id(p) as id,  score as criminalRiskScore
+=== IdentifiableExpressionsTests.java:73 ok
+MATCH (p:Person)-[:PARTY_TO]->(c:Crime)
+WHERE id(p) = $id
+RETURN $id AS id, True AS criminal
+=== IdentifiableExpressionsTests.java:77 ok
+match (l:Location)<-[]-(c:Crime)<-[]-(v:Vehicle)
+where id(v) = $id
+return id(v) as id, l.geospatial as location
+=== IdentifiableExpressionsTests.java:81 ok
+MATCH (n) WHERE id(n) = $id
+RETURN n.name STARTS WITH 'Ar' AS badLink, $id AS id
+=== IdentifiableExpressionsTests.java:84 ok
+MATCH (k:Keyword)-[:DESCRIBES]->(a)
+WHERE id(k) = $id
+WITH k, collect(DISTINCT a.time) AS timestamps
+RETURN timestamps, id(k) as id
+=== IdentifiableExpressionsTests.java:89 ok
+MATCH (k:Keyword)-[:DESCRIBES]->(a)
+WHERE id(k) = $id
+WITH k, size(collect(DISTINCT a.time)) AS numberOfRoles, [1, 2, 3] AS roles
+RETURN apoc.coll.randomItems(roles, numberOfRoles, true) AS roles, id(k) AS id
+=== IdentifiableExpressionsTests.java:94 ok
+MATCH (n) WHERE id(n) = $id + 10000
+RETURN id(n) AS id, 'Reviewed' IN labels(n) AS reviewed
+=== IdentifiableExpressionsTests.java:97 ok
+MATCH (n) WHERE id(n) = $id
+RETURN $id AS id, COUNT { (n)-[:INVESTED]->() } AS totalInvestments
+=== IdentifiableExpressionsTests.java:100 ok
+MATCH (n:Person)-[:HAS_PHONE]->(p:Phone)
+where id(p) = $id
+return id(p) as id, n.full_name as owner
+=== IdentifiableExpressionsTests.java:104 ok
+MATCH (e:Entity)-[:IN_CLUSTER]->(c)
+WHERE id(c) = $id
+RETURN $id as id, point({latitude: avg(e.latitude), longitude:avg(e.longitude)}) as coordinates_cluster
+=== IdentifiableExpressionsTests.java:108 ok
+MATCH (o)<-[:ORG_GROUP]-(:Organization)<-[:AWARDED_TO]-(g:Grant)
+WHERE id(o)= $id
+WITH distinct g, o
+RETURN id(o) as id, sum(g.amount) as `grant_amount`
+=== IdentifiableExpressionsTests.java:113 ok
+MATCH (p:Person)-[:LIVES_IN]->(l:Location)
+WHERE id(p) = $id
+RETURN $id AS id, p.pleasant_temperature_threshold <= l.ga_day_temp as IsTemperatureOK
+=== IdentifiableExpressionsTests.java:117 ok
+MATCH (p:Person) WHERE p.email = $node.values.email
+MATCH (c:Certification) WHERE c.name="Neo4j Certified Professional"
+RETURN $id as id, exists((p)-[:HAS_CERTIFICATION]->(c)) as neoCertified
+=== IdentifiableExpressionsTests.java:121 ok
+MATCH (n) WHERE id(n) = $id
+RETURN 'https://www.google.com/search?q=' + replace(n.name,' ','+') AS googleSearchUrl, $id AS id
+=== ParserIssuesIT.java:41 ok
+MATCH (this:Movie)
+WHERE this.title = $param0
+CALL {
+	WITH this
+	MATCH (this)<-[this0:ACTED_IN]-(this1:Actor)
+	WITH collect( {
+		node: this1,
+		relationship: this0
+	}) AS edges
+	WITH edges, size(edges) AS totalCount
+	CALL {
+		WITH edges
+		UNWIND edges AS edge
+		WITH edge.node AS this1, edge.relationship AS this0
+		CALL {
+			WITH this1
+			MATCH (this1)-[this2:ACTED_IN]->(this3:Movie)
+			WITH collect( {
+				node: this3,
+				relationship: this2
+			}) AS edges
+			WITH edges, size(edges) AS totalCount
+			RETURN {
+				totalCount: totalCount
+			} AS var9
+		}
+		RETURN collect( {
+			properties: {
+				screenTime: this0.screenTime,
+				__resolveType: 'ActedIn'
+			},
+			node: {
+				name: this1.name,
+				moviesConnection: var9,
+				__resolveType: 'Actor'
+			}
+		}) AS var10
+	}
+	RETURN {
+		edges: var10,
+		totalCount: totalCount
+	} AS var11
+}
+RETURN this {
+	.title,
+	actorsConnection: var11
+} AS this
+=== ParserIssuesIT.java:92 ok
+MATCH (v0:Movie)
+WHERE v0.title = $p0
+CALL {
+  WITH v0
+  MATCH (v0)<-[v1:ACTED_IN]-(v2:Actor)
+  WITH collect( {
+    node: v2,
+    relationship: v1
+  }) AS v3
+  WITH v3, size(v3) AS v4
+  CALL {
+    WITH v3
+    UNWIND v3 AS v5
+    WITH v5.node AS v6, v5.relationship AS v7
+    CALL {
+      WITH v6
+      MATCH (v6)-[v0:ACTED_IN]->(v1:Movie)
+      WITH collect( {
+        node: v1,
+        relationship: v0
+      }) AS v2
+      WITH v2, size(v2) AS v4
+      RETURN {
+        totalCount: v4
+      } AS v8
+    }
+    RETURN collect( {
+      properties: {
+        screenTime: v7.screenTime,
+        __resolveType: 'ActedIn'
+      },
+      node: {
+        name: v6.name,
+        moviesConnection: v8,
+        __resolveType: 'Actor'
+      }
+    }) AS v9
+  }
+  RETURN {
+    edges: v9,
+    totalCount: v4
+  } AS v10
+}
+RETURN v0 {
+  .title,
+  actorsConnection: v10
+} AS v0
+=== ParserIssuesIT.java:145 ok
+MATCH (this:Actor)
+CALL {
+	WITH this
+	CALL {
+		WITH this
+		MATCH (this)-[this0:ACTED_IN]->(this1:Movie)
+		WITH {
+			properties: {
+				screenTime: this0.screenTime
+			},
+			node: {
+				__resolveType: 'Movie',
+					title: this1.title
+			}
+		} AS edge
+		RETURN edge
+		UNION
+		WITH this
+		MATCH (this)-[this2:ACTED_IN]->(this3:Series)
+		WITH {
+			properties: {
+				screenTime: this2.screenTime
+			},
+			node: {
+				__resolveType: 'Series',
+					episodes: this3.episodes,
+					title: this3.title
+			}
+		} AS edge
+		RETURN edge
+	}
+	WITH collect(edge) AS edges
+	RETURN {
+		edges: edges
+	} AS var4
+}
+RETURN this {
+	.name,
+	actedInConnection: var4
+} AS this
+=== ParserIssuesIT.java:190 ok
+MATCH (v0:Actor)
+CALL {
+  WITH v0
+  CALL {
+    WITH v0
+    MATCH (v0)-[v1:ACTED_IN]->(v2:Movie)
+    WITH {
+      properties: {
+        screenTime: v1.screenTime
+      },
+      node: {
+        __resolveType: 'Movie',
+        title: v2.title
+      }
+    } AS v3
+    RETURN v3 UNION
+    WITH v0
+    MATCH (v0)-[v4:ACTED_IN]->(v5:Series)
+    WITH {
+      properties: {
+        screenTime: v4.screenTime
+      },
+      node: {
+        __resolveType: 'Series',
+        episodes: v5.episodes,
+        title: v5.title
+      }
+    } AS v3
+    RETURN v3
+  }
+  WITH collect(v3) AS v1
+  RETURN {
+    edges: v1
+  } AS v2
+}
+RETURN v0 {
+  .name,
+  actedInConnection: v2
+} AS v0
+=== ParserIssuesIT.java:234 ok
+MATCH (user:User)
+return user {
+   .title,
+   b: 'B',
+   .*,
+   a: 'A'
+ } AS user
+=== ParserIssuesIT.java:248 ok
+MATCH (v0:User)
+RETURN v0 {
+  a: 'A',
+  b: 'B',
+  .*,
+  .title
+} AS v0
+=== ParserIssuesIT.java:260 ok
+MATCH (this:Film:Multimedia)
+CALL {
+	WITH this
+	MATCH (this_actors:Actor:Person)-[this0:ACTED_IN]->(this)
+	WITH this_actors {
+		.name
+	} AS this_actors
+	RETURN collect(this_actors) AS this_actors
+}
+RETURN this {
+	.title,
+	actors: this_actors
+} AS this
+=== ParserIssuesIT.java:276 ok
+MATCH (this:Film:Multimedia)
+CALL {
+	WITH this
+	MATCH (actor0:Actor:Person)-[actedIn0:ACTED_IN]->(this)
+	WITH actor0 {
+		.name
+	} AS actors
+	RETURN collect(actors) AS actors
+}
+RETURN this {
+	.title,
+	actors: actors
+} AS this
+=== ParserIssuesIT.java:298 ok
+MATCH (v0:Film:Multimedia)
+CALL {
+  WITH v0
+  MATCH (v1:Actor:Person)-[v2:ACTED_IN]->(v0)
+  WITH v1 {
+    .name
+  } AS v1
+  RETURN collect(v1) AS v1
+}
+RETURN v0 {
+  actors: v1,
+  .title
+} AS v0
+=== ParserIssuesIT.java:313 ok
+MATCH (v0:Film:Multimedia)
+CALL {
+  WITH v0
+  MATCH (v1:Actor:Person)-[v2:ACTED_IN]->(v0)
+  WITH v1 {
+    .name
+  } AS v3
+  RETURN collect(v3) AS v3
+}
+RETURN v0 {
+  actors: v3,
+  .title
+} AS v0
+=== ParserIssuesIT.java:342 ok
+MATCH (n:`Node`) RETURN CASE n.prop WHEN 'A' THEN 1 ELSE 2 END
+=== ParserIssuesIT.java:353 ok
+MATCH (n:Person)
+RETURN
+CASE
+  WHEN n.eyes = 'blue' THEN 1
+  WHEN n.age < 40      THEN 2
+  ELSE 3
+END AS result, n.eyes, n.age
+=== ParserIssuesIT.java:363 ok
+MATCH (n:`Person`) RETURN CASE WHEN n.eyes = 'blue' THEN 1 WHEN n.age < 40 THEN 2 ELSE 3 END AS result, n.eyes, n.age
+=== ParserIssuesIT.java:369 ok
+MATCH (:PurchaseOrder|TollerOrder)-[:PLACED_IN]->(:Site), (po:Purchase_orders)<-[:IS_PURCHASED]-(m:Material)
+RETURN *
+=== RewriteTests.java:79 ok
+MATCH (n:Movie) RETURN n
+=== RewriteTests.java:81 ok
+MATCH (n:`Movie`:`ForcedLabel`) RETURN n
+=== RewriteTests.java:91 ok
+MATCH (n:Movie) SET n:`Comedy` RETURN n
+=== RewriteTests.java:93 ok
+MATCH (n:`Movie`:`ForcedLabel`) SET n:`Comedy`:`Modified` RETURN n
+=== RewriteTests.java:103 ok
+MATCH (n:Movie) REMOVE n:`Comedy`:`ForcedLabel` RETURN n
+=== RewriteTests.java:106 ok
+MATCH (n:`Movie`:`ForcedLabel`) REMOVE n:`Comedy` RETURN n
+=== RewriteTests.java:114 ok
+MATCH (p:Person) -[:HAT_GESPIELT_IN] -> (n:Movie) RETURN n
+=== RewriteTests.java:120 ok
+MATCH (p:`Person`)-[:`ACTED_IN`]->(n:`Movie`) RETURN n
+=== RewriteTests.java:125 ok
+MATCH (n:Movie) RETURN n                   🫸 MATCH (n:`Movie`:`Tenant 42`) RETURN n
+MATCH (n:`Movie`|`Movie`) RETURN n         🫸 MATCH (n:$(['Movie', 'Tenant 42'])) RETURN n
+MATCH (n:Movie:`Some thing`) RETURN n      🫸 MATCH (n:`Movie`:`Some thing`:`Tenant 42`) RETURN n
+MATCH (n:$($asd)|Movie) RETURN n           🫸 MATCH (n:$($asd)|$(['Movie', 'Tenant 42'])) RETURN n
+MATCH (n:$($asd)&Movie) RETURN n           🫸 MATCH (n:$($asd)&$(['Movie', 'Tenant 42'])) RETURN n
+MATCH (n:Movie&`Some thing`) RETURN n      🫸 MATCH (n:$(['Movie', 'Tenant 42'])&$(['Some thing', 'Tenant 42'])) RETURN n
+MATCH (n:Movie&`Some thing`|Movie) RETURN n🫸 MATCH (n:$(['Movie', 'Tenant 42'])&$(['Some thing', 'Tenant 42'])|$(['Movie', 'Tenant 42'])) RETURN n
+MATCH (n:Movie|`Some thing`|Movie) RETURN n🫸 MATCH (n:$(['Movie', 'Tenant 42'])|$(['Some thing', 'Tenant 42'])|$(['Movie', 'Tenant 42'])) RETURN n
+=== RewriteTests.java:160 ok
+MATCH (p:`Person`) WHERE p.name = 'Foobar' RETURN p
+=== RewriteTests.java:171 ok
+CREATE (p:Person {name: $name, height: $height, birthDate: $birthDate, templateEmail: 'Welcome $name!'})
+=== RewriteTests.java:175 ok
+CREATE (p:`Person` {name: $1, height: $2, birthDate: $3, templateEmail: 'Welcome $name!'})
+=== RewriteTests.java:198 ok
+MATCH (y:`Movie`) WHERE y.title = $foo RETURN y
+=== RewriteTests.java:217 ok
+MATCH (n) WITH n, n AS m RETURN n.foo, m.bar AS bar
+=== RewriteTests.java:218 ok
+MATCH (n) WITH n, n AS m RETURN n.foo AS `n.foo`, m.bar AS bar
+=== RewriteTests.java:238 ok
+MATCH (n) WITH n AS n, n AS m RETURN n.foo, m.bar AS bar
+=== RewriteTests.java:288 ok
+MATCH (n) WITH n AS a, n AS m RETURN a.foo AS A, m.bar AS B

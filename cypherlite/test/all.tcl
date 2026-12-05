@@ -12,6 +12,10 @@
 #   tck          the openCypher Technology Compatibility Kit
 #                (cypherlite/test/tck/)
 #   tutorial     every example in docs/tutorial.md and README.md
+#   corpus       queries collected from other projects: parsers, databases,
+#                benchmarks and the Neo4j Cypher Manual
+#                (cypherlite/test/corpus/; each source is its own suite,
+#                corpus/<source>)
 #   all          all of the above (the default)
 #
 # NAME may also be a comma-separated list, e.g. -suite core,tutorial.
@@ -23,11 +27,11 @@
 # is written to FILE (default: test-report.md next to SHELL) and, when run
 # under GitHub Actions, appended to the job summary.
 #
-# Exit status is 1 if any core or tutorial test fails. openCypher 9 and TCK
-# failures are reported but only affect the exit status with -strict,
+# Exit status is 1 if any core or tutorial test fails. openCypher 9, TCK and
+# corpus failures are reported but only affect the exit status with -strict,
 # because those suites track progress towards full openCypher support.
 #
-# Those two suites are ratcheted instead: baseline.txt records how many of
+# Those suites are ratcheted instead: baseline.txt records how many of
 # their tests passed, and the run fails if fewer pass now, so support can
 # grow but not shrink. After an improvement, record the new counts with
 # -update-baseline (and commit baseline.txt). A -filter run skips the check.
@@ -53,11 +57,11 @@ for {set i 0} {$i < [llength $argv]} {incr i} {
   }
 }
 set wanted [split $suite ,]
-if {"all" in $wanted} { set wanted {core tutorial opencypher9 tck} }
+if {"all" in $wanted} { set wanted {core tutorial opencypher9 tck corpus} }
 set badSuite 0
-foreach w $wanted { if {$w ni {core opencypher9 tck tutorial}} { set badSuite 1 } }
+foreach w $wanted { if {$w ni {core opencypher9 tck tutorial corpus}} { set badSuite 1 } }
 if {$shell eq "" || $badSuite} {
-  puts stderr "usage: tclsh [info script] ?-suite core|opencypher9|tck|tutorial|all? ?-filter GLOB? ?-report FILE? ?-strict? SHELL"
+  puts stderr "usage: tclsh [info script] ?-suite core|opencypher9|tck|tutorial|corpus|all? ?-filter GLOB? ?-report FILE? ?-strict? SHELL"
   exit 1
 }
 set shell [file normalize $shell]
@@ -118,6 +122,15 @@ if {"tck" in $wanted} {
   tck::run $shell [file join $testdir tck] $workdir $filter
 }
 
+if {"corpus" in $wanted} {
+  source [file join $testdir tck.tcl]
+  source [file join $testdir corpus.tcl]
+  puts "=== corpus suites (cypherlite/test/corpus/)"
+  file delete -force $workdir
+  file mkdir $workdir
+  lappend suites {*}[corpus::run $shell [file join $testdir corpus] $workdir]
+}
+
 set md [report::markdown $suites]
 set fd [open $reportFile w]
 fconfigure $fd -encoding utf-8
@@ -127,9 +140,9 @@ if {[info exists ::env(GITHUB_STEP_SUMMARY)] && $::env(GITHUB_STEP_SUMMARY) ne "
   # GitHub limits a job summary to 1 MiB. Keep every test listed, but
   # shorten the failure details if needed; the report file has them all.
   set summary $md
-  foreach width {120 60 0} {
+  foreach {width full} {120 1 60 1 0 1 0 0} {
     if {[string length [encoding convertto utf-8 $summary]] < 900000} break
-    set summary [report::markdown $suites $width]
+    set summary [report::markdown $suites $width $full]
   }
   set fd [open $::env(GITHUB_STEP_SUMMARY) a]
   fconfigure $fd -encoding utf-8
@@ -141,7 +154,8 @@ puts ""
 set exitCode 0
 foreach s $suites {
   lassign [report::counts $s] p f
-  puts [format "%-12s %4d passed, %4d failed, %4d total" $s $p $f [expr {$p + $f}]]
+  set pct [expr {$p + $f ? 100.0 * $p / ($p + $f) : 0}]
+  puts [format "%-34s %5d passed, %5d failed, %5d total (%5.1f%%)" $s $p $f [expr {$p + $f}] $pct]
   if {$f > 0 && ($s in {core tutorial} || $strict)} { set exitCode 1 }
 }
 
@@ -151,12 +165,12 @@ set baseline [dict create]
 if {[file exists $baselineFile]} {
   set fd [open $baselineFile r]
   foreach line [split [read $fd] "\n"] {
-    if {[regexp {^\s*(\w+)\s+(\d+)\s*$} $line -> name n]} { dict set baseline $name $n }
+    if {[regexp {^\s*([\w/-]+)\s+(\d+)\s*$} $line -> name n]} { dict set baseline $name $n }
   }
   close $fd
 }
 foreach s $suites {
-  if {$s ni {opencypher9 tck} || ($s eq "tck" && $filter ne "*")} continue
+  if {($s ni {opencypher9 tck} && ![regexp {^(corpus|parse)/} $s]) || ($s eq "tck" && $filter ne "*")} continue
   lassign [report::counts $s] p f
   if {$updateBaseline} {
     dict set baseline $s $p

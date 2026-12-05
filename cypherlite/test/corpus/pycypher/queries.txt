@@ -1,0 +1,222 @@
+# pycypher parser tests
+# https://github.com/Mizzlr/pycypher (MIT)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== test_parse.py:44 ok
+MATCH (n) RETURN n
+=== test_parse.py:50 ok
+MATCH (n:Person) RETURN n
+=== test_parse.py:53 ok
+MATCH (n {name: "Alice"}) RETURN n
+=== test_parse.py:56 ok
+MATCH (n:Person {name: "Alice"}) RETURN n
+=== test_parse.py:59 ok
+RETURN 42
+=== test_parse.py:62 ok
+RETURN "hello"
+=== test_parse.py:65 ok
+RETURN true
+=== test_parse.py:68 ok
+RETURN false
+=== test_parse.py:71 ok
+RETURN null
+=== test_parse.py:74 ok
+RETURN {name: "Alice", age: 30}
+=== test_parse.py:77 ok
+RETURN [1, 2, 3]
+=== test_parse.py:82 ok
+MATCH (a)-[:KNOWS]->(b) RETURN a, b
+=== test_parse.py:85 ok
+MATCH (a)<-[:KNOWS]-(b) RETURN a, b
+=== test_parse.py:88 ok
+MATCH (a)-[:KNOWS]-(b) RETURN a, b
+=== test_parse.py:91 ok
+MATCH (a:Person)-[:KNOWS]->(b:Person) RETURN a.name, b.name
+=== test_parse.py:94 ok
+MATCH (a)-[:KNOWS]->(b)-[:LIVES_IN]->(c) RETURN a, b, c
+=== test_parse.py:97 ok
+MATCH (a)-[r:KNOWS]->(b) RETURN type(r)
+=== test_parse.py:100 ok
+MATCH (a)-[r:KNOWS|LIKES]->(b) RETURN r
+=== test_parse.py:105 ok
+MATCH (a)-[*2]->(b) RETURN a, b
+=== test_parse.py:108 ok
+MATCH p = (a)-[*1..3]->(b) RETURN p
+=== test_parse.py:111 ok
+MATCH (a)-[*2..]->(b) RETURN a, b
+=== test_parse.py:114 ok
+MATCH (a)-[*..5]->(b) RETURN a, b
+=== test_parse.py:117 ok
+MATCH (a)-[*]->(b) RETURN a, b
+=== test_parse.py:120 ok
+MATCH p = shortestPath((a)-[*..5]->(b)) RETURN p
+=== test_parse.py:123 ok
+MATCH p = allShortestPaths((a)-[*]->(b)) RETURN p
+=== test_parse.py:128 ok
+MATCH (n) WHERE n.age > 25 RETURN n
+=== test_parse.py:131 ok
+MATCH (n) RETURN n ORDER BY n.name
+=== test_parse.py:134 ok
+MATCH (n) RETURN n ORDER BY n.age DESC
+=== test_parse.py:137 ok
+MATCH (n) RETURN n LIMIT 10
+=== test_parse.py:140 ok
+MATCH (n) RETURN n SKIP 5
+=== test_parse.py:143 ok
+MATCH (n) RETURN n SKIP 5 LIMIT 10
+=== test_parse.py:146 ok
+MATCH (n) RETURN DISTINCT n.name
+=== test_parse.py:150 ok
+MATCH (a:Person) OPTIONAL MATCH (a)-[:LIVES_IN]->(c:City) RETURN a.name, c.name
+=== test_parse.py:154 ok
+MATCH (n) WITH n, count(*) AS cnt WHERE cnt > 1 RETURN n
+=== test_parse.py:157 ok
+UNWIND [1, 2, 3] AS x RETURN x
+=== test_parse.py:160 ok
+MATCH (n:Cat) RETURN n.name UNION MATCH (n:Dog) RETURN n.name
+=== test_parse.py:163 ok
+MATCH (n:Cat) RETURN n.name UNION ALL MATCH (n:Dog) RETURN n.name
+=== test_parse.py:168 ok
+CREATE (n:Person {name: "Alice", age: 30}) RETURN n
+=== test_parse.py:171 ok
+CREATE ()
+=== test_parse.py:174 ok
+MATCH (a:Person), (b:Person) CREATE (a)-[:KNOWS]->(b)
+=== test_parse.py:177 ok
+MERGE (n:User {id: 42}) RETURN n
+=== test_parse.py:181 ok
+MERGE (n:User {id: 42}) ON CREATE SET n.created = timestamp() RETURN n
+=== test_parse.py:186 ok
+MERGE (n:User {id: 1}) ON MATCH SET n.lastSeen = timestamp() RETURN n
+=== test_parse.py:190 ok
+MATCH (n {name: "Bob"}) SET n.age = 31 RETURN n
+=== test_parse.py:193 ok
+MATCH (n {name: "Bob"}) SET n:Employee RETURN n
+=== test_parse.py:196 ok
+MATCH (n) SET n += {age: 31} RETURN n
+=== test_parse.py:199 ok
+MATCH (n:Temp) DELETE n
+=== test_parse.py:202 ok
+MATCH (n) DETACH DELETE n
+=== test_parse.py:205 ok
+MATCH (n:Person) REMOVE n.age RETURN n
+=== test_parse.py:208 ok
+MATCH (n:Person:Employee) REMOVE n:Employee RETURN n
+=== test_parse.py:212 ok
+MATCH p = (a)-[*]->(b) FOREACH (n IN nodes(p) | SET n.marked = true)
+=== test_parse.py:218 ok
+MATCH (n) RETURN n.name
+=== test_parse.py:221 ok
+MATCH (n) RETURN n.address.city
+=== test_parse.py:224 ok
+RETURN 1 + 2 * 3
+=== test_parse.py:227 ok
+MATCH (n) WHERE n.age >= 18 AND n.age < 65 RETURN n
+=== test_parse.py:230 ok
+MATCH (n) WHERE n.a AND n.b RETURN n
+=== test_parse.py:233 ok
+MATCH (n) WHERE n.a OR n.b RETURN n
+=== test_parse.py:236 ok
+MATCH (n) WHERE n.a XOR n.b RETURN n
+=== test_parse.py:239 ok
+MATCH (n) WHERE NOT n.active RETURN n
+=== test_parse.py:243 ok
+MATCH (n) WHERE (n.age > 18 AND n.active = true) OR n.role = "admin" RETURN n
+=== test_parse.py:247 ok
+MATCH (n) WHERE n.age IS NULL RETURN n
+=== test_parse.py:250 ok
+MATCH (n) WHERE n.age IS NOT NULL RETURN n
+=== test_parse.py:253 ok
+MATCH (n) WHERE n.status IN ["active", "pending"] RETURN n
+=== test_parse.py:256 ok
+MATCH (n) WHERE n.name STARTS WITH "A" RETURN n
+=== test_parse.py:259 ok
+MATCH (n) WHERE n.name ENDS WITH "son" RETURN n
+=== test_parse.py:262 ok
+MATCH (n) WHERE n.name CONTAINS "li" RETURN n
+=== test_parse.py:266 ok
+MATCH (n) RETURN CASE WHEN n.age < 18 THEN "minor" ELSE "adult" END AS category
+=== test_parse.py:271 ok
+MATCH (n) RETURN CASE n.status WHEN "A" THEN "Active" WHEN "I" THEN "Inactive" END
+=== test_parse.py:275 ok
+MATCH (n) WHERE n.balance > -100 RETURN n
+=== test_parse.py:278 ok
+MATCH (n) WHERE n.status <> "deleted" RETURN n
+=== test_parse.py:283 ok
+MATCH (n) RETURN count(*)
+=== test_parse.py:286 ok
+MATCH (n) RETURN count(n)
+=== test_parse.py:289 ok
+MATCH (n) RETURN collect(n.name)
+=== test_parse.py:292 ok
+MATCH (n) RETURN toUpper(trim(n.name))
+=== test_parse.py:295 ok
+MATCH (n) RETURN count(DISTINCT n.name)
+=== test_parse.py:298 ok
+MATCH (n) RETURN apoc.text.join(collect(n.name), ", ")
+=== test_parse.py:303 ok
+MATCH (n) WHERE ALL(x IN n.list WHERE x > 0) RETURN n
+=== test_parse.py:306 ok
+MATCH (n) WHERE ANY(x IN n.list WHERE x > 0) RETURN n
+=== test_parse.py:309 ok
+MATCH (n) WHERE NONE(x IN n.list WHERE x > 0) RETURN n
+=== test_parse.py:312 ok
+MATCH (n) WHERE SINGLE(x IN n.list WHERE x > 0) RETURN n
+=== test_parse.py:317 ok
+MATCH (n) RETURN [x IN n.list WHERE x > 0 | x * 2]
+=== test_parse.py:320 ok
+MATCH (n) RETURN [x IN n.list | x * 2]
+=== test_parse.py:323 ok
+MATCH (n) RETURN [(n)-[:KNOWS]->(m) | m.name]
+=== test_parse.py:327 ok
+MATCH (n) RETURN [(n)-[:KNOWS]->(m) WHERE m.age > 30 | m.name]
+=== test_parse.py:333 ok
+CALL { MATCH (n) RETURN n LIMIT 1 } RETURN n
+=== test_parse.py:336 ok
+MATCH (n) WHERE EXISTS { (n)-[:KNOWS]->(:Person) } RETURN n
+=== test_parse.py:340 ok
+MATCH (n) WHERE EXISTS { MATCH (n)-[:KNOWS]->(m) WHERE m.age > 30 } RETURN n
+=== test_parse.py:360 ok
+MATCH (n) WHERE n.id = $id RETURN n
+=== test_parse.py:363 ok
+CREATE (n:Person $props) RETURN n
+=== test_parse.py:368 ok
+MATCH (n:Person:Employee) RETURN n
+=== test_parse.py:371 ok
+MATCH (n:`My Label`) RETURN n
+=== test_parse.py:374 ok
+MATCH (n) RETURN n.`strange prop`
+=== test_parse.py:379 ok
+RETURN "hello\\nworld"
+=== test_parse.py:382 ok
+RETURN "hello world"
+=== test_parse.py:385 ok
+RETURN 'x'
+=== test_parse.py:391 ok
+MATCH (n)-[:KNOWS]->(m) WITH n, collect(m) AS friends
+=== test_parse.py:392 ok
+RETURN n.name, size(friends)
+=== test_parse.py:397 ok
+MATCH (user:User)
+=== test_parse.py:398 ok
+WITH user
+=== test_parse.py:399 ok
+MATCH (user)-[:POSTED]->(post:Post)
+=== test_parse.py:400 ok
+RETURN user.name, count(post) AS postCount
+=== test_parse.py:407 ok
+MERGE (n:User {id: 42})
+=== test_parse.py:410 ok
+RETURN n
+=== test_parse.py:415 ok
+MATCH (a:Person {name: "Alice"}), (b:Person {name: "Bob"})
+=== test_parse.py:416 ok
+CREATE (a)-[:KNOWS {since: 2020}]->(b)
+=== test_parse.py:452 error
+Verify that invalid syntax produces errors.
+=== test_parse.py:453 error
+NOT VALID CYPHER ??? !!!
+=== test_parse.py:479 ok
+match (n) return n
+=== test_parse.py:482 ok
+Match (n) Where n.age > 10 Return n

@@ -58,6 +58,7 @@ struct Var {
   int bFlushed;      /* zLazy has been appended to the block's FROM */
   int bShadow;       /* inside CALL { }: carried along, but not visible */
   int bOuter;        /* inside CALL { }: a variable of the enclosing query */
+  int bNotNode;      /* VALUE: certainly not a node (a path, a literal, ...) */
 };
 
 typedef struct Translator Translator;
@@ -97,6 +98,7 @@ struct Col {
   int bHidden;
   int bShadow;
   int bOuter;
+  int bNotNode;
 };
 
 /* --------------------------------------------------------------- */
@@ -274,6 +276,7 @@ static void emitBlockFiltered(Translator *t, CypherStr *o, const char *zExtra){
 
 static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e);
 static char *existsSubquery(Translator *t, CypherPattern **ap, int n, CypherExpr *pWhere);
+static void labelExprSql(Translator *t, CypherStr *o, const char *zLabels, CypherExpr *e);
 
 static char *exprSql(Translator *t, CypherExpr *e){
   CypherStr s;
@@ -342,7 +345,11 @@ static Var *exprVar(Translator *t, CypherExpr *e){
     for(i=0; i<t->pAliasProj->nItem; i++){
       CypherProj *it = t->pAliasProj->apItem[i];
       if( it->zAlias && strcmp(it->zAlias, e->zStr)==0 ){
-        return exprVar(t, it->pExpr);
+        Var *v;
+        t->bInAlias = 1;      /* WITH x AS x: the x before WITH */
+        v = exprVar(t, it->pExpr);
+        t->bInAlias = 0;
+        return v;
       }
     }
   }
@@ -422,6 +429,11 @@ static const char *const azFuncMap[] = {
   "tointeger", "cypher_tointeger", "tofloat", "cypher_tofloat",
   "toboolean", "cypher_toboolean", "range", "cypher_range",
   "size", "cypher_size",  "length", "cypher_length",
+  "char_length", "cypher_size", "character_length", "cypher_size",
+  "btrim", "trim",        "valuetype", "cypher_valuetype",
+  "isempty", "cypher_isempty", "cot", "cypher_cot", "isnan", "cypher_isnan",
+  "tointegerornull", "cypher_tointegerornull", "tofloatornull", "cypher_tofloatornull",
+  "tobooleanornull", "cypher_tobooleanornull", "tostringornull", "cypher_tostringornull",
   0, 0
 };
 
@@ -438,6 +450,29 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   CypherExpr *a0 = arg(e, 0);
   Var *v0 = exprVar(t, a0);
   int i;
+
+  /* toIntegerList() and friends: convert each element, null if it cannot be */
+  if( nArg(e)==1 && (sqlite3_stricmp(zFn,"tointegerlist")==0 || sqlite3_stricmp(zFn,"tofloatlist")==0
+       || sqlite3_stricmp(zFn,"tobooleanlist")==0 || sqlite3_stricmp(zFn,"tostringlist")==0) ){
+    const char *zJ = newAlias(t, "j");
+    const char *zConv = sqlite3_strnicmp(zFn+2, "integer", 7)==0 ? "cypher_tointegerornull"
+                      : sqlite3_strnicmp(zFn+2, "float", 5)==0 ? "cypher_tofloatornull"
+                      : sqlite3_strnicmp(zFn+2, "boolean", 7)==0 ? "cypher_tobooleanornull"
+                      : "cypher_tostringornull";
+    char *x = exprSql(t, a0);
+    cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT json_group_array(%s("
+                        "cypher_elem(%s.type,%s.value))) FROM json_each(cypher_list(%s)) %s) END)",
+                     x, zConv, zJ, zJ, x, zJ);
+    return;
+  }
+  if( sqlite3_stricmp(zFn,"elementid")==0 && nArg(e)==1 ){
+    if( isEntity(v0) ){
+      cypherStrAppendf(o, "CAST(%s.id AS TEXT)", v0->zAlias);
+    }else{
+      cypherStrAppendf(o, "CAST(json_extract(%s,'$._id') AS TEXT)", exprSql(t, a0));
+    }
+    return;
+  }
 
   /* Functions on nodes and relationships. */
   if( sqlite3_stricmp(zFn,"id")==0 && nArg(e)==1 ){
@@ -814,6 +849,27 @@ static int isCompareOp(int op){
   return op=='=' || op==1 || op=='<' || op==2 || op=='>' || op==3;
 }
 
+static int isBoolKind(CypherExpr *e);
+
+/* True if e is certainly not a node: a literal, an arithmetic or boolean
+** result, a path, a relationship. Such a variable cannot be used as a node
+** in a pattern. */
+static int exprNotNode(Translator *t, CypherExpr *e){
+  Var *v;
+  if( e==0 ) return 0;
+  switch( e->eOp ){
+    case CYPH_EXPR_INT: case CYPH_EXPR_FLOAT: case CYPH_EXPR_STRING:
+    case CYPH_EXPR_LIST: case CYPH_EXPR_MAP: case CYPH_EXPR_BINOP:
+    case CYPH_EXPR_UNARYOP: case CYPH_EXPR_POW: case CYPH_EXPR_LISTCOMP:
+    case CYPH_EXPR_MAPPROJ: case CYPH_EXPR_PATCOMP: case CYPH_EXPR_REDUCE:
+      return 1;
+    case CYPH_EXPR_VAR:
+      v = scopeLookup(t, e->zStr);
+      return v && (v->eKind==VK_REL || (v->eKind==VK_VALUE && v->bNotNode));
+  }
+  return isBoolKind(e);
+}
+
 /* Expressions whose value is a boolean. */
 static int isBoolKind(CypherExpr *e){
   if( e==0 ) return 0;
@@ -985,7 +1041,7 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
       Var *v;
       char *zLabels;
       int k = 0;
-      while( pBase->eOp==CYPH_EXPR_LABEL_TEST ) pBase = pBase->pLeft;
+      while( pBase->eOp==CYPH_EXPR_LABEL_TEST && pBase->pLeft ) pBase = pBase->pLeft;
       v = exprVar(t, pBase);
       if( v && v->eKind==VK_NODE ){
         zLabels = tPrintf(t, "%s.labels", v->zAlias);
@@ -993,9 +1049,13 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
         zLabels = tPrintf(t, "json_extract(%s,'$._labels')", exprSql(t, pBase));
       }
       cypherStrAppend(o, "(", 1);
-      for(pBase=e; pBase->eOp==CYPH_EXPR_LABEL_TEST; pBase=pBase->pLeft){
-        cypherStrAppendf(o, "%scypher_has_label(%s,'%s')", k++ ? " AND " : "",
-                         zLabels, pBase->zStr);
+      for(pBase=e; pBase->eOp==CYPH_EXPR_LABEL_TEST && pBase->pLeft; pBase=pBase->pLeft){
+        if( k++ ) cypherStrAppend(o, " AND ", 5);
+        if( pBase->pRight ){
+          labelExprSql(t, o, zLabels, pBase->pRight);
+        }else{
+          cypherStrAppendf(o, "cypher_has_label(%s,'%s')", zLabels, pBase->zStr);
+        }
       }
       cypherStrAppend(o, ")", 1);
       return;
@@ -1271,20 +1331,34 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       break;
     }
     case CYPH_EXPR_PATCOMP: {
-      /* [pattern WHERE pred | expr]: a correlated subquery over the matches */
+      /* [pattern WHERE pred | expr]: a correlated subquery over the matches;
+      ** COUNT { } counts the matches, COLLECT { } lists a value of each */
       CypherStr from0 = t->from, where0 = t->where;
       int nVar0 = t->nVar, iBlock0 = t->iBlock;
       CypherStr q;
       char *zProj;
+      CypherPattern **ap = &e->pPattern;
+      int nPat = 1;
+      if( e->iOp>=2 && e->pPattern==0 ){
+        nPat = e->pList ? e->pList->nExpr : 0;
+        ap = (CypherPattern**)cypherAlloc(t->p, sizeof(void*)*(nPat+1));
+        if( ap==0 ) return;
+        for(i=0; i<nPat; i++) ap[i] = e->pList->apExpr[i]->pPattern;
+      }
       cypherStrInit(&t->from);
       cypherStrInit(&t->where);
       t->iBlock = -1;
-      matchPatterns(t, &e->pPattern, 1, e->pRight);
-      zProj = exprSql(t, e->pList->apExpr[0]);
+      matchPatterns(t, ap, nPat, e->pRight);
       cypherStrInit(&q);
-      cypherStrAppendf(&q, "json((SELECT json_group_array(%s)", zProj);
+      if( e->iOp==2 ){
+        cypherStrAppend(&q, "(SELECT count(*)", -1);
+      }else{
+        zProj = exprSql(t, e->iOp==3 ? e->pLeft : e->pList->apExpr[0]);
+        cypherStrAppendf(&q, "json((SELECT json_group_array(%s%s)",
+                         e->iOp==3 && e->iVal ? "DISTINCT " : "", zProj);
+      }
       emitBlock(t, &q);
-      cypherStrAppend(&q, "))", 2);
+      cypherStrAppend(&q, e->iOp==2 ? ")" : "))", -1);
       cypherStrFree(&t->from);
       cypherStrFree(&t->where);
       t->from = from0;
@@ -1391,6 +1465,34 @@ static void emitTypeList(CypherStr *o, CypherRelPat *rel){
   cypherStrAppend(o, ")", 1);
 }
 
+/* SQL condition for a label expression over the JSON label array zLabels. */
+static void labelExprSql(Translator *t, CypherStr *o, const char *zLabels, CypherExpr *e){
+  if( e==0 ){ cypherStrAppend(o, "1", 1); return; }
+  switch( e->eOp ){
+    case CYPH_EXPR_LABEL_TEST:
+      cypherStrAppendf(o, "cypher_has_label(%s,", zLabels);
+      cypherStrAppendQuoted(o, e->zStr, -1);
+      cypherStrAppend(o, ")", 1);
+      return;
+    case CYPH_EXPR_STAR:
+      cypherStrAppendf(o, "(json_array_length(%s)>0)", zLabels);
+      return;
+    case CYPH_EXPR_NOT:
+      cypherStrAppend(o, "(NOT ", 5);
+      labelExprSql(t, o, zLabels, e->pLeft);
+      cypherStrAppend(o, ")", 1);
+      return;
+    case CYPH_EXPR_AND: case CYPH_EXPR_OR:
+      cypherStrAppend(o, "(", 1);
+      labelExprSql(t, o, zLabels, e->pLeft);
+      cypherStrAppend(o, e->eOp==CYPH_EXPR_AND ? " AND " : " OR ", -1);
+      labelExprSql(t, o, zLabels, e->pRight);
+      cypherStrAppend(o, ")", 1);
+      return;
+  }
+  cypherParseError(t->p, "invalid label expression");
+}
+
 /* SQL condition: the node zAlias has label zLabel. Through the label
 ** table, an index lookup, when the database has one. */
 static char *labelCond(Translator *t, const char *zAlias, const char *zLabel){
@@ -1408,6 +1510,12 @@ static void nodeConds(Translator *t, const char *zAlias, CypherNodePat *n){
   for(i=0; i<n->nLabel; i++){
     blkWhere(t, labelCond(t, zAlias, n->azLabels[i]));
   }
+  if( n->pLabelExpr ){
+    CypherStr s;
+    cypherStrInit(&s);
+    labelExprSql(t, &s, tPrintf(t, "%s.labels", zAlias), n->pLabelExpr);
+    blkWhere(t, strTake(t, &s));
+  }
   if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
     for(i=0; i<n->pProps->pList->nExpr; i++){
       blkWhere(t, propCond(t, 0, tPrintf(t, "%s.properties", zAlias), n->pProps->azKeys[i],
@@ -1420,6 +1528,22 @@ static void nodeConds(Translator *t, const char *zAlias, CypherNodePat *n){
 static const char *matchNode(Translator *t, CypherNodePat *n, int bAlone){
   Var *v = n->zVar ? scopeFind(t, n->zVar) : 0;
   const char *zAlias;
+  if( v && v->eKind==VK_VALUE && !v->bNotNode ){
+    /* A value that may hold a node (from UNWIND, a list, a map): match the
+    ** stored node it refers to. */
+    CypherExpr ve;
+    char *zv;
+    memset(&ve, 0, sizeof(ve));
+    ve.eOp = CYPH_EXPR_VAR;
+    ve.zStr = n->zVar;
+    zv = exprSql(t, &ve);
+    zAlias = newAlias(t, "n");
+    blkJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
+    blkWhere(t, tPrintf(t, "%s.id = (CASE WHEN json_valid(%s) AND json_type(%s,'$._labels')"
+                           " IS NOT NULL THEN json_extract(%s,'$._id') END)", zAlias, zv, zv, zv));
+    nodeConds(t, zAlias, n);
+    return zAlias;
+  }
   if( v ){
     if( v->eKind!=VK_NODE ){
       cypherParseError(t->p, "Variable `%s` already declared as a %s",
@@ -1511,7 +1635,7 @@ static char *seedCond(Translator *t, CypherNodePat *n, Var *vBound, const char *
 
 static const char *matchVarLength(Translator *t, CypherRelPat *rel,
                            const char *zPrev, const char *zNext,
-                           CypherNodePat *pPrevPat, Var *vPrevBound, int eShortest){
+                           CypherNodePat *pPrevPat, Var *vPrevBound, int eShortest){ Var *pRelList = 0;
   const char *zW = newAlias(t, "w");
   CypherStr flt, sub;
   int i, d;
@@ -1582,10 +1706,10 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
       return zW;
     }
     /* The relationships along the path, in order. */
-    scopeAdd(t, rel->zVar, tPrintf(t,
+    pRelList = scopeAdd(t, rel->zVar, tPrintf(t,
       "json((SELECT json_group_array(cypher_rel(e.id,e.type,e.src,e.dst,e.properties))"
       " FROM (SELECT e.* FROM json_each('['||trim(%s.path,',')||']') j"
-      " JOIN cypher_edges e ON e.id=j.value ORDER BY j.key) e))", zW), VK_VALUE);
+      " JOIN cypher_edges e ON e.id=j.value ORDER BY j.key) e))", zW), VK_VALUE); if( pRelList ) pRelList->bNotNode = 1;
   }
   return zW;
 }
@@ -1712,8 +1836,9 @@ static void matchPattern(Translator *t, CypherPattern *pat,
     if( scopeLookup(t, pat->zPathVar) ){
       cypherParseError(t->p, "Variable `%s` already declared", pat->zPathVar);
     }else{
-      scopeAdd(t, pat->zPathVar, pathValue(t, tPrintf(t, "%s.id", zFirst),
+      Var *pv = scopeAdd(t, pat->zPathVar, pathValue(t, tPrintf(t, "%s.id", zFirst),
                                            strZ(&nodeIds), strZ(&relIds)), VK_VALUE);
+      if( pv ) pv->bNotNode = 1;
     }
   }
   cypherStrFree(&nodeIds);
@@ -1841,6 +1966,7 @@ static void stageFrom(Translator *t, const char *zSelect, Col *aCol, int nCol){
       v->bHidden = aCol[i].bHidden;
       v->bShadow = aCol[i].bShadow;
       v->bOuter = aCol[i].bOuter;
+      v->bNotNode = aCol[i].bNotNode;
       v->iSlot = i;
       v->zSlot = tPrintf(t, "%s.c%d", zS, i);
     }
@@ -1861,6 +1987,7 @@ static int carriedCols(Translator *t, Col **paCol, Var ***papVar){
     aCol[n].bHidden = v->bHidden;
     aCol[n].bShadow = v->bShadow;
     aCol[n].bOuter = v->bOuter;
+    aCol[n].bNotNode = v->bNotNode;
     apVar[n] = v;
     n++;
   }
@@ -2169,10 +2296,12 @@ static void compileWith(Translator *t, CypherProjList *pj){
     if( a[i].pCarry ){
       aCol[i].eKind = a[i].pCarry->eKind;
       aCol[i].bHidden = a[i].pCarry->bHidden;
+      aCol[i].bNotNode = a[i].pCarry->bNotNode;
       aCol[i].bShadow = 1;
       aCol[i].bOuter = 1;
     }else{
       aCol[i].eKind = a[i].pVar ? a[i].pVar->eKind : VK_VALUE;
+      if( a[i].pVar==0 ) aCol[i].bNotNode = exprNotNode(t, a[i].pExpr);
       if( a[i].pVar && a[i].pVar->bOuter ) aCol[i].bOuter = 1;
     }
   }
@@ -2445,7 +2574,8 @@ static void createPatterns(Translator *t, CypherPattern **ap, int nPat,
       }
       cypherStrAppend(&nodes, ")", 1);
       cypherStrAppend(&rels, ")", 1);
-      scopeAdd(t, pat->zPathVar, pathValue(t, azA[0], strZ(&nodes), strZ(&rels)), VK_VALUE);
+      Var *pv = scopeAdd(t, pat->zPathVar, pathValue(t, azA[0], strZ(&nodes), strZ(&rels)), VK_VALUE);
+      if( pv ) pv->bNotNode = 1;
       cypherStrFree(&nodes);
       cypherStrFree(&rels);
     }

@@ -1061,6 +1061,214 @@ static void fnNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Types: valueType() and x IS :: TYPE                                  */
+/* ------------------------------------------------------------------ */
+
+/* The type name of a non-null value (without NOT NULL), in a fixed order
+** used for unions: see aTypeOrder. */
+static const char *const aTypeOrder[] = {
+  "BOOLEAN", "STRING", "INTEGER", "FLOAT", "DATE", "LOCAL TIME", "ZONED TIME",
+  "LOCAL DATETIME", "ZONED DATETIME", "DURATION", "POINT", "NODE", "RELATIONSHIP",
+  "MAP", "LIST", "PATH", 0
+};
+
+static int typeIndex(CVal *v){
+  switch( v->k ){
+    case K_BOOL: return 0;
+    case K_STRING: return 1;
+    case K_NUM: return v->bInt ? 2 : 3;
+    case K_TEMPORAL:
+      switch( cypherTemporalRank(v->pVal) ){
+        case 1: return 8; case 2: return 7; case 3: return 4;
+        case 4: return 6; case 5: return 5; default: return 9;
+      }
+    case K_NODE: return 11;
+    case K_REL: return 12;
+    case K_MAP: return 13;
+    case K_LIST: return 14;
+    case K_PATH: return 15;
+  }
+  return -1;
+}
+
+static void typeName(sqlite3_str *s, CVal *v, int bNotNull);
+
+typedef struct TypeAcc TypeAcc;
+struct TypeAcc { sqlite3_str *aSub[16]; int bNull; int nElem; };
+
+static int typeAccElem(void *pArg, const char *z, int n){
+  TypeAcc *a = (TypeAcc*)pArg;
+  CVal e;
+  int k;
+  cvFromJson(&e, z, n);
+  a->nElem++;
+  if( e.k==K_NULL ){ a->bNull = 1; return 0; }
+  k = typeIndex(&e);
+  if( k<0 ) return 0;
+  if( a->aSub[k]==0 ){
+    a->aSub[k] = sqlite3_str_new(0);
+    typeName(a->aSub[k], &e, 0);
+  }
+  return 0;
+}
+
+/* Append the type of v as valueType() names it; with bNotNull, followed
+** by NOT NULL (an element's NOT NULL is decided by its list). */
+static void typeName(sqlite3_str *s, CVal *v, int bNotNull){
+  int k = typeIndex(v);
+  if( v->k==K_NULL ){ sqlite3_str_appendall(s, "NULL"); return; }
+  if( v->k==K_LIST ){
+    TypeAcc a;
+    int i, nSub = 0;
+    memset(&a, 0, sizeof(a));
+    jArrayEach(v->z, v->z+v->n, typeAccElem, &a);
+    sqlite3_str_appendall(s, "LIST<");
+    for(i=0; i<16; i++){
+      if( a.aSub[i] ){
+        char *z = sqlite3_str_finish(a.aSub[i]);
+        if( nSub++ ) sqlite3_str_appendall(s, " | ");
+        sqlite3_str_appendall(s, z ? z : "");
+        sqlite3_free(z);
+      }
+    }
+    if( nSub==0 ) sqlite3_str_appendall(s, a.bNull ? "NULL" : "NOTHING");
+    else if( !a.bNull ) sqlite3_str_appendall(s, " NOT NULL");
+    sqlite3_str_appendall(s, bNotNull ? "> NOT NULL" : ">");
+    return;
+  }
+  sqlite3_str_appendall(s, k>=0 ? aTypeOrder[k] : "ANY");
+  if( bNotNull ) sqlite3_str_appendall(s, " NOT NULL");
+}
+
+static void fnValueType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  sqlite3_str *s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  char *z;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  typeName(s, &v, 1);
+  z = sqlite3_str_finish(s);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  sqlite3_result_text(ctx, z, -1, sqlite3_free);
+}
+
+/* Does v match the type spec z[0..n)? The spec, written by the parser, is
+** a '|'-separated list of names from aTypeOrder (or ANY, NOTHING, NULL,
+** PROPERTY VALUE, LIST<spec>), each followed by '!' if NOT NULL. */
+static int typeMatch(CVal *v, const char *z, int n);
+
+typedef struct ElemMatch ElemMatch;
+struct ElemMatch { const char *z; int n; int bOk; };
+static int elemMatch(void *pArg, const char *z, int n){
+  ElemMatch *m = (ElemMatch*)pArg;
+  CVal e;
+  cvFromJson(&e, z, n);
+  if( !typeMatch(&e, m->z, m->n) ){ m->bOk = 0; return 1; }
+  return 0;
+}
+
+static int isPropertyValue(CVal *v){
+  if( v->k==K_BOOL || v->k==K_STRING || v->k==K_NUM || v->k==K_TEMPORAL ) return 1;
+  if( v->k==K_LIST ){
+    TypeAcc a;
+    int i, nSub = 0, bOk = 1;
+    memset(&a, 0, sizeof(a));
+    jArrayEach(v->z, v->z+v->n, typeAccElem, &a);
+    for(i=0; i<16; i++){
+      if( a.aSub[i] ){
+        nSub++;
+        if( i>9 ) bOk = 0;
+        sqlite3_free(sqlite3_str_finish(a.aSub[i]));
+      }
+    }
+    return bOk && nSub<=1 && !a.bNull;
+  }
+  return 0;
+}
+
+static int typeMatch(CVal *v, const char *z, int n){
+  int i = 0;
+  while( i<n ){
+    int j = i, depth = 0, bNotNull, m;
+    const char *zA;
+    while( j<n && (depth>0 || z[j]!='|') ){
+      if( z[j]=='<' ) depth++;
+      if( z[j]=='>' ) depth--;
+      j++;
+    }
+    zA = z+i; m = j-i;
+    bNotNull = m>0 && zA[m-1]=='!';
+    if( bNotNull ) m--;
+    if( v->k==K_NULL ){
+      if( !bNotNull && !(m==7 && memcmp(zA, "NOTHING", 7)==0) ) return 1;
+    }else if( m==3 && memcmp(zA, "ANY", 3)==0 ){
+      return 1;
+    }else if( m==14 && memcmp(zA, "PROPERTY VALUE", 14)==0 ){
+      if( isPropertyValue(v) ) return 1;
+    }else if( m>5 && memcmp(zA, "LIST<", 5)==0 ){
+      if( v->k==K_LIST ){
+        ElemMatch em;
+        em.z = zA+5; em.n = m-6; em.bOk = 1;
+        jArrayEach(v->z, v->z+v->n, elemMatch, &em);
+        if( em.bOk ) return 1;
+      }
+    }else{
+      int k = typeIndex(v);
+      if( k>=0 && (int)strlen(aTypeOrder[k])==m && memcmp(zA, aTypeOrder[k], m)==0 ) return 1;
+    }
+    i = j+1;
+  }
+  return 0;
+}
+
+static void fnIsType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  const char *z = (const char*)sqlite3_value_text(argv[1]);
+  (void)argc;
+  if( z==0 ) return;
+  cvFromValue(&v, argv[0]);
+  resultBool(ctx, typeMatch(&v, z, (int)strlen(z)));
+}
+
+/* isEmpty(list | map | string) */
+static void fnIsEmpty(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  switch( v.k ){
+    case K_NULL: return;
+    case K_LIST: resultBool(ctx, jArrayEach(v.z, v.z+v.n, 0, 0)==0); return;
+    case K_MAP: {
+      const char *p = jWs(v.z+1, v.z+v.n);
+      resultBool(ctx, p<v.z+v.n && *p=='}');
+      return;
+    }
+    case K_STRING:
+      resultBool(ctx, v.bJsonStr ? v.n<=2 : v.n==0);
+      return;
+  }
+  typeError(ctx, "isEmpty() expects a list, a map or a string");
+}
+
+static void fnCot(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  double r;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( !numArgs(ctx, argv, 1, "cot()") ) return;
+  r = sqlite3_value_double(argv[0]);
+  sqlite3_result_double(ctx, cos(r)/sin(r));
+}
+
+static void fnIsNaN(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  double r;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( !numArgs(ctx, argv, 1, "isNaN()") ) return;
+  r = sqlite3_value_double(argv[0]);
+  resultBool(ctx, r!=r);
+}
+
 int cypherValuesRegister(sqlite3 *db){
   static const struct {
     const char *zName;
@@ -1092,6 +1300,11 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_div",      2, DET|SUB, fnDiv },
     { "cypher_mod",      2, DET, fnMod },
     { "cypher_neg",      1, DET, fnNeg },
+    { "cypher_valuetype", 1, DET|SQLITE_SUBTYPE, fnValueType },
+    { "cypher_istype",   2, DET|SUB, fnIsType },
+    { "cypher_isempty",  1, DET|SUB, fnIsEmpty },
+    { "cypher_cot",      1, DET, fnCot },
+    { "cypher_isnan",    1, DET|SQLITE_RESULT_SUBTYPE, fnIsNaN },
 #undef DET
 #undef SUB
   };

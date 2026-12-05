@@ -575,10 +575,16 @@ proc tck::evaluate {shell steps} {
       if {$err eq ""} {
         return [list FAIL "expected $etype ($detail), but the query succeeded"]
       }
+      # "an Error should be raised" accepts an error of any type.
+      if {$etype eq "Error"} continue
       # Cypherlite starts its error messages with the error's type.
       if {![regexp "(^|\\W)$etype:" $err]} {
         return [list FAIL "expected $etype ($detail), got: $err"]
       }
+      continue
+    }
+    if {[regexp {^the query should succeed} $text]} {
+      if {$err ne ""} { return [list FAIL "error: $err"] }
       continue
     }
     if {[regexp {^the result should be} $text]} {
@@ -639,10 +645,10 @@ proc tck::evaluate {shell steps} {
 }
 
 # Run every scenario of every feature file under DIR/features.
-proc tck::run {shell dir workdir {filter *}} {
+proc tck::run {shell dir workdir {filter *} {suite tck}} {
   set ::tck::dir $dir
   set ::tck::workdir $workdir
-  set files [lsort [glob -directory [file join $dir features] -types f */*/*.feature */*.feature]]
+  set files [lsort [glob -nocomplain -directory [file join $dir features] -types f */*/*.feature */*.feature *.feature]]
   foreach f $files {
     set rel [file join {*}[lrange [file split $f] end-2 end-1]]
     if {![string match $filter "$rel/[file tail $f]"]} continue
@@ -655,7 +661,7 @@ proc tck::run {shell dir workdir {filter *}} {
         lassign $pair suffix steps
         set id [format "%s-%02d%s" $short [expr {$num eq "" ? 0 : [scan $num %d]}] $suffix]
         lassign [tck::evaluate $shell $steps] status reason
-        report::add tck $id "$rel: $feature" $title $status $reason
+        report::add $suite $id "$rel: $feature" $title $status $reason
       }
     }
   }

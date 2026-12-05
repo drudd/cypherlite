@@ -63,7 +63,7 @@ CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC) \
             -I$(TOP)/sqlite/src
 
 .PHONY: all sqlite cypherlite amalgamation test check test-core test-tutorial \
-        test-opencypher9 test-tck test-bindings clean
+        test-opencypher9 test-tck test-corpus test-bindings clean
 
 all: sqlite cypherlite
 
@@ -141,6 +141,9 @@ test-tutorial: cypherlite
 
 test-tck: cypherlite
 	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite tck $(CYPHER_BLD)/cypherlite
+
+test-corpus: cypherlite
+	$(TCLSH) $(CYPHER_TEST)/all.tcl -suite corpus $(CYPHER_BLD)/cypherlite
 
 test-bindings: cypherlite
 	python3 $(TOP)/bindings/python/test_cypherlite.py

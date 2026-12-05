@@ -563,6 +563,30 @@ static void fnToBoolean(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   }
 }
 
+/* toIntegerOrNull() and friends: like the conversions, but null for a
+** value of a type they cannot convert, instead of an error. */
+static void fnToIntegerOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isBool(argv[0]) ){
+    sqlite3_result_int(ctx, sqlite3_stricmp((const char*)sqlite3_value_text(argv[0]), "true")==0);
+    return;
+  }
+  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) ) return;
+  fnToInteger(ctx, argc, argv);
+}
+static void fnToFloatOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) ) return;
+  fnToFloat(ctx, argc, argv);
+}
+static void fnToBooleanOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( sqlite3_value_type(argv[0])==SQLITE_FLOAT ) return;
+  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) && !isBool(argv[0]) ) return;
+  fnToBoolean(ctx, argc, argv);
+}
+static void fnToStringOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) && !isBool(argv[0]) ) return;
+  fnToString(ctx, argc, argv);
+}
+
 static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_int64 a, b, step = 1, i, n = 0;
   sqlite3_str *s;
@@ -662,6 +686,53 @@ static void fnSql(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       zTok = strstr(zTok+32, pConn->zExecToken);
     }
     sqlite3_result_text(ctx, zSql, -1, SQLITE_TRANSIENT);
+  }
+  sqlite3_free(zSql);
+  sqlite3_free(zErr);
+}
+
+/*
+** cypher_check(TEXT): NULL if Cypherlite accepts the Cypher TEXT (it
+** translates, and SQLite can prepare the SQL it translates to), otherwise
+** the error message. The statement is not run.
+**
+** cypher_check(TEXT, 'parse') only checks the syntax: it does not look for
+** undefined variables, unknown functions and other semantic errors.
+*/
+static void fnCheck(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3 *db = sqlite3_context_db_handle(ctx);
+  const char *z = (const char*)sqlite3_value_text(argv[0]);
+  char *zSql = 0, *zErr = 0;
+  int rc;
+  if( z==0 ) return;
+  if( argc>1 ){
+    const char *zMode = (const char*)sqlite3_value_text(argv[1]);
+    if( zMode==0 || sqlite3_stricmp(zMode, "parse")!=0 ){
+      sqlite3_result_error(ctx, "ArgumentError: cypher_check() mode must be 'parse'", -1);
+      return;
+    }
+    if( sqlite3CypherParseOnly(db, z, &zErr)!=SQLITE_OK ){
+      sqlite3_result_text(ctx, zErr ? zErr : "cannot parse", -1, SQLITE_TRANSIENT);
+    }
+    sqlite3_free(zErr);
+    return;
+  }
+  rc = sqlite3CypherTranslate(db, z, &zSql, &zErr);
+  if( rc!=SQLITE_OK ){
+    sqlite3_result_text(ctx, zErr ? zErr : "cannot translate", -1, SQLITE_TRANSIENT);
+  }else if( zSql ){
+    const char *zTail = zSql;
+    while( zTail && *zTail ){
+      sqlite3_stmt *pStmt = 0;
+      const char *zNext = 0;
+      if( sqlite3_prepare_v2(db, zTail, -1, &pStmt, &zNext)!=SQLITE_OK ){
+        sqlite3_result_text(ctx, sqlite3_errmsg(db), -1, SQLITE_TRANSIENT);
+        break;
+      }
+      sqlite3_finalize(pStmt);
+      if( zNext==zTail ) break;
+      zTail = zNext;
+    }
   }
   sqlite3_free(zSql);
   sqlite3_free(zErr);
@@ -819,11 +890,17 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_tointeger",     1, DET, fnToInteger },
     { "cypher_tofloat",       1, DET, fnToFloat },
     { "cypher_toboolean",     1, DET|SUB, fnToBoolean },
+    { "cypher_tointegerornull", 1, DET|SQLITE_SUBTYPE, fnToIntegerOrNull },
+    { "cypher_tofloatornull",   1, DET|SQLITE_SUBTYPE, fnToFloatOrNull },
+    { "cypher_tobooleanornull", 1, DET|SUB, fnToBooleanOrNull },
+    { "cypher_tostringornull",  1, DET|SQLITE_SUBTYPE, fnToStringOrNull },
     { "cypher_range",         2, DET|SQLITE_RESULT_SUBTYPE, fnRange },
     { "cypher_range",         3, DET|SQLITE_RESULT_SUBTYPE, fnRange },
     { "cypher_nonneg",        2, DET, fnNonNeg },
     { "cypher_raise",         1, SQLITE_UTF8|SQLITE_INNOCUOUS, fnRaise },
     { "cypher_sql",           1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnSql },
+    { "cypher_check",         1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnCheck },
+    { "cypher_check",         2, SQLITE_UTF8|SQLITE_DIRECTONLY, fnCheck },
     { "cypher_prop",          2, DET, fnProp },
     { "cypher_labels",        1, DET, fnPassthrough },
     { "cypher_type",          1, DET, fnPassthrough },

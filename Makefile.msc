@@ -14,7 +14,7 @@
 #   nmake /f Makefile.msc check        only the suites that must pass
 #                                      (core + tutorial)
 #   nmake /f Makefile.msc test-core    core tests only (also test-tutorial,
-#                                      test-opencypher9, test-tck)
+#                                      test-opencypher9, test-tck, test-corpus)
 #   nmake /f Makefile.msc test-bindings  test the Python and Node.js bindings
 #   nmake /f Makefile.msc clean        remove the build directory
 #
@@ -136,6 +136,9 @@ test-tutorial: cypherlite
 
 test-tck: cypherlite
 	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite tck $(CYPHER_BLD)\cypherlite.exe
+
+test-corpus: cypherlite
+	$(TCLSH_CMD) $(CYPHER_TEST)\all.tcl -suite corpus $(CYPHER_BLD)\cypherlite.exe
 
 test-bindings: cypherlite
 	python bindings\python\test_cypherlite.py

@@ -1,0 +1,208 @@
+# Shopify cypher-parser tests
+# https://github.com/Shopify/cypher-parser (MIT)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== cross_clause_pushdown.rs:115 ok
+MATCH (t:Class)-[:HAS_CHILD]->(c:Class) \
+     MATCH (c)-[:HAS_THING]->(x:Thing) \
+     WHERE t.name = 'Target' \
+     RETURN x.name AS name
+=== executor.rs:140 ok
+MATCH (c:Class {name: 'Dog'}) RETURN c.name
+=== executor.rs:151 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) WHERE c.name = 'Dog' RETURN p.name
+=== executor.rs:164 ok
+MATCH (p:Class)<-[:INHERITS]-(c:Class) WHERE p.name = 'Animal' RETURN c.name
+=== executor.rs:177 ok
+MATCH (n:Class|Module) WHERE n.name = 'Animal' OR n.name = 'Walkable' RETURN n.name
+=== executor.rs:190 ok
+MATCH (c:Class)-[:INHERITS*1..]->(a) WHERE c.name = 'Dog' RETURN a.name
+=== executor.rs:203 ok
+MATCH (c:Class)-[:INCLUDES]->(m) WHERE c.name = 'Dog' RETURN m.name
+=== executor.rs:214 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) WHERE p.name = 'Animal' RETURN p.name, count(c) AS subs
+=== executor.rs:226 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) RETURN DISTINCT p.name ORDER BY p.name LIMIT 1
+=== executor.rs:237 ok
+MATCH (a)-[:BOGUS]->(b) RETURN a
+=== executor.rs:247 ok
+MATCH (c:Class) WHERE c.name IN ['Dog', 'Cat'] RETURN c.name
+=== executor.rs:261 ok
+MATCH (c:Class) WHERE c.line IS NULL RETURN c.name
+=== executor.rs:270 ok
+MATCH (c:Class) WHERE c.name IS NULL RETURN c.name
+=== executor.rs:278 ok
+MATCH (c:Class) WHERE c.name IS NOT NULL RETURN c.name
+=== executor.rs:290 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) WHERE c.name = 'Dog' RETURN *
+=== executor.rs:301 ok
+MATCH () RETURN *
+=== executor.rs:313 ok
+MATCH (c:Class) WHERE toLower(c.name) = 'dog' RETURN c.name
+=== executor.rs:320 ok
+MATCH (c:Class {name: 'Dog'}) RETURN size(c.name)
+=== executor.rs:327 ok
+MATCH (c:Class {name: 'Dog'}) RETURN coalesce(c.nick, c.name)
+=== executor.rs:334 ok
+MATCH (c:Class {name: 'Dog'}) RETURN labels(c)
+=== executor.rs:344 ok
+MATCH (c:Class) RETURN bogus(c.name)
+=== executor.rs:352 ok
+MATCH (c:Class {name: 'Dog'}) RETURN c
+=== executor.rs:370 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) RETURN DISTINCT p
+=== executor.rs:383 ok
+MATCH (c:Class) RETURN DISTINCT c
+=== executor.rs:393 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) WITH p, count(c) AS subs WHERE subs > 1 RETURN p.name
+=== executor.rs:408 ok
+MATCH (c:Class {name: 'Dog'}) WITH c MATCH (c)-[:INHERITS]->(p) RETURN p.name
+=== executor.rs:420 ok
+MATCH (c:Class)-[:INHERITS]->(p:Class) WITH DISTINCT p RETURN p.name
+=== executor.rs:431 ok
+MATCH (c:Class) WITH c.name AS n ORDER BY n SKIP 1 LIMIT 1 RETURN n
+=== executor.rs:442 ok
+MATCH (c:Class) OPTIONAL MATCH (c)-[:INHERITS]->(p:Class) RETURN c.name, p.name
+=== executor.rs:468 ok
+MATCH (c:Class) OPTIONAL MATCH (c)-[:INHERITS]->(p) WITH c, p WHERE p IS NULL RETURN c.name
+=== executor.rs:482 ok
+MATCH (c:Class) WHERE NOT EXISTS { (c)-[:INHERITS]->() } RETURN c.name
+=== executor.rs:495 ok
+MATCH (c:Class) WHERE EXISTS { (c)-[:INHERITS]->(:Class) } RETURN c.name
+=== executor.rs:508 ok
+MATCH (c:Class) WHERE EXISTS { (c)-[:INHERITS]->(p) WHERE p.name = 'Animal' } RETURN c.name
+=== executor.rs:518 ok
+UNWIND [1, 2, 3] AS x RETURN x
+=== executor.rs:528 ok
+MATCH (c:Class) UNWIND [1, 2] AS n RETURN c.name, n
+=== executor.rs:537 ok
+MATCH (c:Class) RETURN c.name, CASE c.name WHEN 'Dog' THEN 'woof' ELSE '?' END
+=== executor.rs:562 ok
+MATCH (c:Class) // only dogs
+ WHERE c.name = 'Dog' /* comment */ RETURN c.name
+=== executor.rs:572 ok
+MATCH (c:Class {name: 'Dog'}) RETURN c { .name, kind: 'class' }
+=== executor.rs:586 ok
+UNWIND [-5, -1, 3] AS x WITH x WHERE x > -2 RETURN x
+=== executor.rs:596 ok
+UNWIND ['a', true, 1, null] AS x RETURN x ORDER BY x
+=== expand_in.rs:112 ok
+MATCH (c:Class)<-[:DECLARES]-(d) WHERE c.name = 'Shop' RETURN count(d)
+=== parser.rs:23 ok
+MATCH (c:Class) RETURN c.name
+=== parser.rs:38 ok
+MATCH (n:Class|Module) RETURN n
+=== parser.rs:47 ok
+MATCH (c:Class {name: 'Foo'}) RETURN c
+=== parser.rs:56 ok
+MATCH (a)-[:INHERITS]->(b) RETURN a
+=== parser.rs:66 ok
+MATCH (a)<-[:INHERITS]-(b) RETURN a
+=== parser.rs:72 ok
+MATCH (a)-[:INHERITS]-(b) RETURN a
+=== parser.rs:78 ok
+MATCH (a)-[:INHERITS*2..5]->(b) RETURN a
+=== parser.rs:83 ok
+MATCH (a)-[:OWNS*]->(b) RETURN a
+=== parser.rs:88 ok
+MATCH (a)-[:OWNS*3]->(b) RETURN a
+=== parser.rs:96 ok
+MATCH (c:Class) RETURN c.name, count(*) AS total
+=== parser.rs:111 ok
+MATCH (c:Class) WHERE c.name CONTAINS 'Service' RETURN c.name ORDER BY c.name DESC LIMIT 5
+=== parser.rs:125 ok
+MATCH (c:Class) WHERE c.name IN ['Dog', 'Cat'] RETURN c
+=== parser.rs:140 ok
+MATCH (c) WHERE c.name IN [] RETURN c
+=== parser.rs:149 ok
+MATCH (c) WHERE c.line IS NOT NULL RETURN c
+=== parser.rs:158 ok
+MATCH (c) WHERE c.missing IS NULL RETURN c
+=== parser.rs:170 ok
+MATCH (c)-[:INHERITS]->(p) RETURN *
+=== parser.rs:174 ok
+MATCH (c) RETURN DISTINCT *
+=== parser.rs:182 ok
+MATCH (c) WHERE toLower(c.name) CONTAINS 'service' RETURN size(c.name)
+=== parser.rs:201 ok
+MATCH (c) RETURN coalesce(c.nick, c.name, 'unknown')
+=== parser.rs:212 ok
+MATCH (c:Class) WITH c.name AS n, count(*) AS total WHERE total > 1 RETURN n
+=== parser.rs:230 ok
+MATCH (a:Class) OPTIONAL MATCH (a)-[:INHERITS]->(b) RETURN a
+=== parser.rs:248 ok
+MATCH (c) WHERE NOT EXISTS { (c)-[:INHERITS]->() } RETURN c
+=== parser.rs:264 ok
+MATCH (c) WHERE EXISTS { MATCH (c)-[:INHERITS]->(p) WHERE p.name = 'Animal' } RETURN c
+=== parser.rs:286 ok
+MATCH (c) RETURN CASE WHEN c.name = 'Dog' THEN 1 ELSE 0 END
+=== parser.rs:299 ok
+MATCH (c) RETURN CASE c.name WHEN 'Dog' THEN 1 END
+=== parser.rs:313 ok
+MATCH (c:Class) // find classes
+ WHERE c.name = 'Dog' /* inline */ RETURN c
+=== parser.rs:321 ok
+MATCH (c) RETURN c { .name, kind: 'x' }
+=== parser.rs:332 ok
+MATCH (c) WHERE c.line > -1 RETURN c
+=== parser.rs:339 ok
+MATCH (c {line: -5}) RETURN c
+=== parser.rs:343 ok
+UNWIND [-1, -2, 3] AS x RETURN x
+=== parser.rs:359 error
+MATCH (c:Class RETURN c
+=== parser.rs:360 error
+RETURN c
+=== parser.rs:361 error
+MATCH (c) RETURN
+=== parser.rs:362 error
+MATCH (a)<-[:INHERITS]->(b) RETURN a
+=== parser.rs:363 error
+MATCH (c) WHERE c.x IS RETURN c
+=== parser.rs:364 error
+MATCH (c) WHERE c.x IN ['a' RETURN c
+=== pushdown_optional_safety.rs:102 ok
+MATCH (c:Class) \
+                 OPTIONAL MATCH (c)-[:PARENT]->(t:Class) \
+                 MATCH (c)-[:HAS_THING]->(x:Thing) \
+                 WHERE t IS NULL \
+                 RETURN x.name AS name
+=== scale.rs:166 ok
+MATCH (d:Decl) WHERE NOT EXISTS { (x)-[:REFERENCES]->(d) } RETURN d.name
+=== scale.rs:171 ok
+MATCH (d:Decl) WHERE NOT EXISTS { (d)<-[:REFERENCES]-(x) } RETURN d.name
+=== scale.rs:192 ok
+MATCH (doc:Doc)-[:REFERENCES]->(u:Decl) \
+         WITH collect(DISTINCT u) AS used \
+         MATCH (d:Decl) WHERE NOT d IN used RETURN d.name
+=== scale.rs:206 ok
+MATCH (doc:Doc)-[:REFERENCES]->(u:Decl) RETURN count(DISTINCT u)
+=== scale.rs:219 ok
+MATCH (d:Decl) WHERE d.name = 'd1234' RETURN d.name
+=== tck.rs:217 ok
+MATCH (a:A)-[:KNOWS]->(b)-->(c) RETURN c.name
+=== tck.rs:310 ok
+MATCH (a:A)-[:LIKES{spec}]->(c) RETURN c.name
+=== tck.rs:327 ok
+MATCH (a:A)-[:KNOWS]->(b)-->(c) WHERE NOT EXISTS { (a)-[:KNOWS]->(c) } RETURN c.name
+=== tck.rs:347 ok
+UNWIND [true, false] AS bools RETURN bools ORDER BY bools
+=== tck.rs:352 ok
+UNWIND [true, false] AS bools RETURN bools ORDER BY bools DESC
+=== tck.rs:357 ok
+UNWIND ['.*', '', ' ', 'one'] AS strings RETURN strings ORDER BY strings
+=== tck.rs:362 ok
+UNWIND ['.*', '', ' ', 'one'] AS strings RETURN strings ORDER BY strings DESC
+=== tck.rs:367 ok
+UNWIND [1, 3, 2] AS ints RETURN ints ORDER BY ints
+=== tck.rs:372 ok
+UNWIND [1, 3, 2] AS ints RETURN ints ORDER BY ints DESC
+=== tck.rs:410 ok
+UNWIND [{value}] AS v RETURN {case} AS result
+=== tck.rs:425 ok
+UNWIND [[], ['a'], ['a', 1], [1], [1, 'a'], [1, null], [null, 1], [null, 2]] \
+                 AS lists RETURN lists ORDER BY lists
+=== tck.rs:461 ok
+MATCH (n) RETURN n
+=== tck.rs:476 ok
+MATCH (n), (m) RETURN n.num AS n, m.num AS m

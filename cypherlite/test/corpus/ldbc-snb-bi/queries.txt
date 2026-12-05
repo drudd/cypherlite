@@ -1,0 +1,884 @@
+# LDBC SNB Business Intelligence Cypher queries
+# https://github.com/ldbc/ldbc_snb_bi (Apache-2.0)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== neo4j/queries/bi-1.cypher ok
+// Q1. Posting summary
+
+MATCH (message:Message)
+WHERE message.creationDate < $datetime
+WITH count(message) AS totalMessageCountInt // this should be a subquery once Cypher supports it
+WITH toFloat(totalMessageCountInt) AS totalMessageCount
+MATCH (message:Message)
+WHERE message.creationDate < $datetime
+  AND message.content IS NOT NULL
+WITH
+  totalMessageCount,
+  message,
+  message.creationDate.year AS year
+WITH
+  totalMessageCount,
+  year,
+  message:Comment AS isComment,
+  CASE
+    WHEN message.length <  40 THEN 0
+    WHEN message.length <  80 THEN 1
+    WHEN message.length < 160 THEN 2
+    ELSE                           3
+  END AS lengthCategory,
+  count(message) AS messageCount,
+  sum(message.length) / toFloat(count(message)) AS averageMessageLength,
+  sum(message.length) AS sumMessageLength
+RETURN
+  year,
+  isComment,
+  lengthCategory,
+  messageCount,
+  averageMessageLength,
+  sumMessageLength,
+  messageCount / totalMessageCount AS percentageOfMessages
+ORDER BY
+  year DESC,
+  isComment ASC,
+  lengthCategory ASC
+=== neo4j/queries/bi-10.cypher ok
+// Q10. Experts in social circle
+// Requires the Neo4j APOC library
+
+MATCH (startPerson:Person {id: $personId})
+CALL apoc.path.subgraphNodes(startPerson, {
+	relationshipFilter: "KNOWS",
+    minLevel: 1,
+    maxLevel: $minPathDistance-1
+})
+YIELD node
+WITH startPerson, collect(DISTINCT node) AS nodesCloserThanMinPathDistance
+CALL apoc.path.subgraphNodes(startPerson, {
+	relationshipFilter: "KNOWS",
+    minLevel: 1,
+    maxLevel: $maxPathDistance
+})
+YIELD node
+WITH nodesCloserThanMinPathDistance, collect(DISTINCT node) AS nodesCloserThanMaxPathDistance
+// compute the difference of sets: nodesCloserThanMaxPathDistance - nodesCloserThanMinPathDistance
+WITH [n IN nodesCloserThanMaxPathDistance WHERE NOT n IN nodesCloserThanMinPathDistance] AS expertCandidatePersons
+UNWIND expertCandidatePersons AS expertCandidatePerson
+MATCH
+  (expertCandidatePerson)-[:IS_LOCATED_IN]->(:City)-[:IS_PART_OF]->(:Country {name: $country}),
+  (expertCandidatePerson)<-[:HAS_CREATOR]-(message:Message)-[:HAS_TAG]->(:Tag)-[:HAS_TYPE]->
+  (:TagClass {name: $tagClass})
+MATCH
+  (message)-[:HAS_TAG]->(tag:Tag)
+RETURN
+  expertCandidatePerson.id,
+  tag.name,
+  count(DISTINCT message) AS messageCount
+ORDER BY
+  messageCount DESC,
+  tag.name ASC,
+  expertCandidatePerson.id ASC
+LIMIT 100
+=== neo4j/queries/bi-11.cypher ok
+// Q11. Friend triangles
+
+MATCH (a:Person)-[:IS_LOCATED_IN]->(:City)-[:IS_PART_OF]->(country:Country {name: $country}),
+      (a)-[k1:KNOWS]-(b:Person)
+WHERE a.id < b.id
+  AND $startDate <= k1.creationDate AND k1.creationDate <= $endDate
+WITH DISTINCT country, a, b
+MATCH (b)-[:IS_LOCATED_IN]->(:City)-[:IS_PART_OF]->(country)
+WITH DISTINCT country, a, b
+MATCH (b)-[k2:KNOWS]-(c:Person),
+      (c)-[:IS_LOCATED_IN]->(:City)-[:IS_PART_OF]->(country)
+WHERE b.id < c.id
+  AND $startDate <= k2.creationDate AND k2.creationDate <= $endDate
+WITH DISTINCT a, b, c
+MATCH (c)-[k3:KNOWS]-(a)
+WHERE $startDate <= k3.creationDate AND k3.creationDate <= $endDate
+WITH DISTINCT a, b, c
+RETURN count(*) AS count
+=== neo4j/queries/bi-12.cypher ok
+// Q12. How many persons have a given number of posts
+
+MATCH (person:Person)
+OPTIONAL MATCH (person)<-[:HAS_CREATOR]-(message:Message)-[:REPLY_OF*0..]->(post:Post)
+WHERE message.content IS NOT NULL
+  AND message.length < $lengthThreshold
+  AND message.creationDate > $startDate
+  AND post.language IN $languages
+WITH
+  person,
+  count(message) AS messageCount
+RETURN
+  messageCount,
+  count(person) AS personCount
+ORDER BY
+  personCount DESC,
+  messageCount DESC
+=== neo4j/queries/bi-13.cypher ok
+// Q13. Zombies in a country
+
+MATCH (country:Country {name: $country})<-[:IS_PART_OF]-(:City)<-[:IS_LOCATED_IN]-(zombie:Person)
+WHERE zombie.creationDate < $endDate
+WITH country, zombie
+OPTIONAL MATCH (zombie)<-[:HAS_CREATOR]-(message:Message)
+WHERE message.creationDate < $endDate
+WITH
+  country,
+  zombie,
+  count(message) AS messageCount
+WITH
+  country,
+  zombie,
+  12 * ($endDate.year  - zombie.creationDate.year )
+     + ($endDate.month - zombie.creationDate.month)
+     + 1 AS months,
+  messageCount
+WHERE messageCount / months < 1
+WITH
+  country,
+  collect(zombie) AS zombies
+UNWIND zombies AS zombie
+OPTIONAL MATCH
+  (zombie)<-[:HAS_CREATOR]-(message:Message)<-[:LIKES]-(likerZombie:Person)
+WHERE likerZombie IN zombies
+WITH
+  zombie,
+  count(likerZombie) AS zombieLikeCount
+OPTIONAL MATCH
+  (zombie)<-[:HAS_CREATOR]-(message:Message)<-[:LIKES]-(likerPerson:Person)
+WHERE likerPerson.creationDate < $endDate
+WITH
+  zombie,
+  zombieLikeCount,
+  count(likerPerson) AS totalLikeCount
+RETURN
+  zombie.id,
+  zombieLikeCount,
+  totalLikeCount,
+  CASE totalLikeCount
+    WHEN 0 THEN 0.0
+    ELSE zombieLikeCount / toFloat(totalLikeCount)
+  END AS zombieScore
+ORDER BY
+  zombieScore DESC,
+  zombie.id ASC
+LIMIT 100
+=== neo4j/queries/bi-14.cypher ok
+// Q14. International dialog
+
+MATCH
+  (country1:Country {name: $country1})<-[:IS_PART_OF]-(city1:City)<-[:IS_LOCATED_IN]-(person1:Person),
+  (country2:Country {name: $country2})<-[:IS_PART_OF]-(city2:City)<-[:IS_LOCATED_IN]-(person2:Person),
+  (person1)-[:KNOWS]-(person2)
+WITH person1, person2, city1, 0 AS score
+// case 1
+OPTIONAL MATCH (person1)<-[:HAS_CREATOR]-(c:Comment)-[:REPLY_OF]->(:Message)-[:HAS_CREATOR]->(person2)
+WITH DISTINCT person1, person2, city1, score + (CASE WHEN c IS NULL THEN 0 ELSE  4 END) AS score
+// case 2
+OPTIONAL MATCH (person1)<-[:HAS_CREATOR]-(m:Message)<-[:REPLY_OF]-(:Comment)-[:HAS_CREATOR]->(person2)
+WITH DISTINCT person1, person2, city1, score + (CASE WHEN m IS NULL THEN 0 ELSE  1 END) AS score
+// case 3
+OPTIONAL MATCH (person1)-[:LIKES]->(m:Message)-[:HAS_CREATOR]->(person2)
+WITH DISTINCT person1, person2, city1, score + (CASE WHEN m IS NULL THEN 0 ELSE 10 END) AS score
+// case 4
+OPTIONAL MATCH (person1)<-[:HAS_CREATOR]-(m:Message)<-[:LIKES]-(person2)
+WITH DISTINCT person1, person2, city1, score + (CASE WHEN m IS NULL THEN 0 ELSE  1 END) AS score
+// preorder
+ORDER BY
+  city1.name ASC,
+  score DESC,
+  person1.id ASC,
+  person2.id ASC
+WITH city1, collect({score: score, person1Id: person1.id, person2Id: person2.id})[0] AS top
+RETURN
+  top.person1Id,
+  top.person2Id,
+  city1.name,
+  top.score
+ORDER BY
+  top.score DESC,
+  top.person1Id ASC,
+  top.person2Id ASC
+LIMIT 100
+=== neo4j/queries/bi-16.cypher ok
+// Q16. Fake news detection
+// These parameters return a 'false positive' as the maxKnowsLimit is set too high.
+
+UNWIND [
+    {letter: 'A', tag: $tagA, date: $dateA},
+    {letter: 'B', tag: $tagB, date: $dateB}
+  ] AS param
+WITH param.letter AS paramLetter, param.tag AS paramTagX, param.date AS paramDateX
+CALL {
+  WITH paramTagX, paramDateX
+  MATCH (person1:Person)<-[:HAS_CREATOR]-(message1:Message)-[:HAS_TAG]->(tag:Tag {name: paramTagX})
+  WHERE date(message1.creationDate) = date(paramDateX)
+  // filter out Persons with more than $maxKnowsLimit friends who created the same kind of Message
+  OPTIONAL MATCH (person1)-[:KNOWS]-(person2:Person)<-[:HAS_CREATOR]-(message2:Message)-[:HAS_TAG]->(tag)
+  WHERE date(message2.creationDate) = date(paramDateX)
+  WITH person1, count(DISTINCT message1) AS cm, count(DISTINCT person2) AS cp2
+  WHERE cp2 <= $maxKnowsLimit
+  // return count
+  RETURN person1, cm
+}
+WITH person1, collect({letter: paramLetter, messageCount: cm}) AS results
+WHERE size(results) = 2
+RETURN
+  person1.id,
+  [r IN results WHERE r.letter = 'A' | r.messageCount][0] AS messageCountA,
+  [r IN results WHERE r.letter = 'B' | r.messageCount][0] AS messageCountB
+ORDER BY messageCountA + messageCountB DESC, person1.id ASC
+LIMIT 20
+=== neo4j/queries/bi-17.cypher ok
+// Q17. Information propagation analysis
+
+MATCH
+  (tag:Tag {name: $tag}),
+  (person1:Person)<-[:HAS_CREATOR]-(message1:Message)-[:REPLY_OF*0..]->(post1:Post)<-[:CONTAINER_OF]-(forum1:Forum),
+  (message1)-[:HAS_TAG]->(tag),
+// Having two HAS_MEMBER edges in the same MATCH clause ensures that person2 and person3 are different
+// as Cypher's edge-isomorphic matching does not allow for such a match in a single MATCH clause.
+  (forum1)<-[:HAS_MEMBER]->(person2:Person)<-[:HAS_CREATOR]-(comment:Comment)-[:HAS_TAG]->(tag),
+  (forum1)<-[:HAS_MEMBER]->(person3:Person)<-[:HAS_CREATOR]-(message2:Message),
+  (comment)-[:REPLY_OF]->(message2)-[:REPLY_OF*0..]->(post2:Post)<-[:CONTAINER_OF]-(forum2:Forum)
+// The query allows message2 = post2. If this is the case, their HAS_TAG edges to tag overlap,
+// and Cypher's edge-isomorphic matching does not allow for such a match in a single MATCH clause.
+// To work around this, we add them in separate MATCH clauses.
+MATCH (comment)-[:HAS_TAG]->(tag)
+MATCH (message2)-[:HAS_TAG]->(tag)
+WHERE forum1 <> forum2
+  AND message2.creationDate > message1.creationDate + duration({hours: $delta})
+  AND NOT (forum2)-[:HAS_MEMBER]->(person1)
+RETURN person1.id, count(DISTINCT message2) AS messageCount
+ORDER BY messageCount DESC, person1.id ASC
+LIMIT 10
+=== neo4j/queries/bi-18.cypher ok
+// Q18. Friend recommendation
+
+MATCH (tag:Tag {name: $tag})<-[:HAS_INTEREST]-(person1:Person)-[:KNOWS]-(mutualFriend:Person)-[:KNOWS]-(person2:Person)-[:HAS_INTEREST]->(tag)
+WHERE person1 <> person2
+  AND NOT (person1)-[:KNOWS]-(person2)
+RETURN person1.id AS person1Id, person2.id AS person2Id, count(DISTINCT mutualFriend) AS mutualFriendCount
+ORDER BY mutualFriendCount DESC, person1Id ASC, person2Id ASC
+LIMIT 20
+=== neo4j/queries/bi-19-create-graph.cypher ok
+CALL gds.graph.project.cypher(
+    'bi19',
+    'MATCH (p:Person) RETURN id(p) AS id',
+    'MATCH
+      (personA:Person)-[:KNOWS]-(personB:Person),
+      (personA)<-[:HAS_CREATOR]-(:Message)-[replyOf:REPLY_OF]-(:Message)-[:HAS_CREATOR]->(personB)
+    WITH
+      id(personA) AS source,
+      id(personB) AS target,
+      count(replyOf) AS numInteractions
+    RETURN
+      source,
+      target,
+      CASE WHEN round(40-sqrt(numInteractions)) > 1 THEN round(40-sqrt(numInteractions)) ELSE 1 END AS weight'
+)
+=== neo4j/queries/bi-19-without-precomputation.cypher ok
+// Q19. Interaction path between cities
+// Requires the Neo4j Graph Data Science library
+
+MATCH
+  (person1:Person)-[:IS_LOCATED_IN]->(city1:City {id: $city1Id}),
+  (person2:Person)-[:IS_LOCATED_IN]->(city2:City {id: $city2Id})
+CALL gds.shortestPath.dijkstra.stream({
+  nodeQuery: 'MATCH (p:Person) RETURN id(p) AS id',
+  relationshipQuery:
+    'MATCH
+       (personA:Person)-[:KNOWS]-(personB:Person),
+       (personA)<-[:HAS_CREATOR]-(:Message)-[replyOf:REPLY_OF]-(:Message)-[:HAS_CREATOR]->(personB)
+     RETURN
+       id(personA) AS source,
+       id(personB) AS target,
+       1.0/count(replyOf) AS weight',
+  sourceNode: person1,
+  targetNode: person2,
+  relationshipWeightProperty: 'weight'
+})
+YIELD totalCost
+RETURN person1.id, person2.id, totalCost AS totalWeight
+ORDER BY totalWeight ASC, person1.id ASC, person2.id ASC
+LIMIT 20
+=== neo4j/queries/bi-19.cypher ok
+// Q19. Interaction path between cities
+// Requires the Neo4j Graph Data Science library
+
+MATCH
+  (person1:Person)-[:IS_LOCATED_IN]->(city1:City {id: $city1Id}),
+  (person2:Person)-[:IS_LOCATED_IN]->(city2:City {id: $city2Id})
+CALL gds.shortestPath.dijkstra.stream('bi19', {
+  sourceNode: person1,
+  targetNode: person2,
+  relationshipWeightProperty: 'weight'
+})
+YIELD totalCost
+WITH person1.id AS person1Id, person2.id AS person2Id, totalCost AS totalWeight
+ORDER BY totalWeight ASC, person1.id ASC, person2.id ASC
+WITH collect({person1Id: person1Id, person2Id: person2Id, totalWeight: totalWeight}) AS results
+UNWIND results AS result
+WITH result.person1Id AS person1Id, result.person2Id AS person2Id, result.totalWeight AS totalWeight
+WHERE totalWeight = results[0].totalWeight
+RETURN person1Id, person2Id, totalWeight
+ORDER BY person1Id, person2Id
+=== neo4j/queries/bi-2.cypher ok
+// Q2. Tag evolution
+
+MATCH (tag:Tag)-[:HAS_TYPE]->(:TagClass {name: $tagClass})
+// window 1
+OPTIONAL MATCH (message1:Message)-[:HAS_TAG]->(tag)
+  WHERE $date <= message1.creationDate
+    AND message1.creationDate < $date + duration({days: 100})
+WITH tag, count(message1) AS countWindow1
+// window 2
+OPTIONAL MATCH (message2:Message)-[:HAS_TAG]->(tag)
+  WHERE $date + duration({days: 100}) <= message2.creationDate
+    AND message2.creationDate < $date + duration({days: 200})
+WITH
+  tag,
+  countWindow1,
+  count(message2) AS countWindow2
+RETURN
+  tag.name,
+  countWindow1,
+  countWindow2,
+  abs(countWindow1 - countWindow2) AS diff
+ORDER BY
+  diff DESC,
+  tag.name ASC
+LIMIT 100
+=== neo4j/queries/bi-20-create-graph.cypher ok
+CALL gds.graph.project.cypher(
+    'bi20',
+    'MATCH (p:Person) RETURN id(p) AS id',
+    'MATCH
+      (personA:Person)-[:KNOWS]-(personB:Person),
+      (personA)-[saA:STUDY_AT]->(u:University)<-[saB:STUDY_AT]-(personB)
+    RETURN
+      id(personA) AS source,
+      id(personB) AS target,
+      min(abs(saA.classYear - saB.classYear)) + 1 AS weight'
+)
+=== neo4j/queries/bi-20-without-precomputation.cypher ok
+// Q20. Recruitment
+// Requires the Neo4j Graph Data Science library
+
+MATCH
+  (company:Company {name: $company})<-[:WORK_AT]-(person1:Person),
+  (person2:Person {id: $person2Id})
+CALL gds.shortestPath.dijkstra.stream({
+  nodeQuery: 'MATCH (p:Person) RETURN id(p) AS id',
+  relationshipQuery:
+    'MATCH
+       (personA:Person)-[:KNOWS]-(personB:Person),
+       (personA)-[saA:STUDY_AT]->(u:University)<-[saB:STUDY_AT]-(personB)
+     RETURN
+       id(personA) AS source,
+       id(personB) AS target,
+       min(abs(saA.classYear - saB.classYear)) + 1 AS weight',
+  sourceNode: person1,
+  targetNode: person2,
+  relationshipWeightProperty: 'weight'
+})
+YIELD totalCost
+WHERE person1.id <> $person2Id
+RETURN person1.id, totalCost AS totalWeight
+ORDER BY totalWeight ASC, person1.id ASC
+LIMIT 20
+=== neo4j/queries/bi-20.cypher ok
+// Q20. Recruitment
+// Requires the Neo4j Graph Data Science library
+
+MATCH
+  (company:Company {name: $company})<-[:WORK_AT]-(person1:Person),
+  (person2:Person {id: $person2Id})
+CALL gds.shortestPath.dijkstra.stream('bi20', {
+  sourceNode: person1,
+  targetNode: person2,
+  relationshipWeightProperty: 'weight'
+})
+YIELD totalCost
+WHERE person1.id <> $person2Id
+WITH person1.id AS person1Id, totalCost AS totalWeight
+ORDER BY totalWeight ASC
+WITH collect({person1Id: person1Id, totalWeight: totalWeight}) AS results
+UNWIND results AS result
+WITH result.person1Id AS person1Id, result.totalWeight AS totalWeight
+WHERE totalWeight = results[0].totalWeight
+RETURN person1Id, totalWeight
+ORDER BY person1Id ASC
+LIMIT 20
+=== neo4j/queries/bi-3.cypher ok
+// Q3. Popular topics in a country
+
+MATCH
+  (:Country {name: $country})<-[:IS_PART_OF]-(:City)<-[:IS_LOCATED_IN]-
+  (person:Person)<-[:HAS_MODERATOR]-(forum:Forum)-[:CONTAINER_OF]->
+  (post:Post)<-[:REPLY_OF*0..]-(message:Message)-[:HAS_TAG]->(:Tag)-[:HAS_TYPE]->(:TagClass {name: $tagClass})
+RETURN
+  forum.id,
+  forum.title,
+  forum.creationDate,
+  person.id,
+  count(DISTINCT message) AS messageCount
+ORDER BY
+  messageCount DESC,
+  forum.id ASC
+LIMIT 20
+=== neo4j/queries/bi-4.cypher ok
+// Q4. Top message creators in a country
+
+MATCH (country:Country)<-[:IS_PART_OF]-(:City)<-[:IS_LOCATED_IN]-(person:Person)<-[:HAS_MEMBER]-(forum:Forum)
+WHERE forum.creationDate > $date
+WITH country, forum, count(person) AS numberOfMembers
+ORDER BY numberOfMembers DESC, forum.id ASC, country.id
+WITH DISTINCT forum AS topForum
+LIMIT 100
+
+WITH collect(topForum) AS topForums
+
+CALL {
+  WITH topForums
+  UNWIND topForums AS topForum1
+  MATCH (topForum1)-[:CONTAINER_OF]->(post:Post)<-[:REPLY_OF*0..]-(message:Message)-[:HAS_CREATOR]->(person:Person)<-[:HAS_MEMBER]-(topForum2:Forum)
+  WITH person, message, topForum2
+  WHERE topForum2 IN topForums
+  RETURN person, count(DISTINCT message) AS messageCount
+UNION ALL
+  // Ensure that people who are members of top forums but have 0 messages are also returned.
+  // To this end, we return each person with a 0 messageCount
+  WITH topForums
+  UNWIND topForums AS topForum1
+  MATCH (person:Person)<-[:HAS_MEMBER]-(topForum1:Forum)
+  RETURN person, 0 AS messageCount
+}
+RETURN
+  person.id AS personId,
+  person.firstName AS personFirstName,
+  person.lastName AS personLastName,
+  person.creationDate AS personCreationDate,
+  sum(messageCount) AS messageCount
+ORDER BY
+  messageCount DESC,
+  person.id ASC
+LIMIT 100
+=== neo4j/queries/bi-5.cypher ok
+// Q5. Most active Posters of a given Topic
+
+MATCH (tag:Tag {name: $tag})<-[:HAS_TAG]-(message:Message)-[:HAS_CREATOR]->(person:Person)
+OPTIONAL MATCH (message)<-[likes:LIKES]-(:Person)
+WITH person, message, count(likes) AS likeCount
+OPTIONAL MATCH (message)<-[:REPLY_OF]-(reply:Comment)
+WITH person, message, likeCount, count(reply) AS replyCount
+WITH person, count(message) AS messageCount, sum(likeCount) AS likeCount, sum(replyCount) AS replyCount
+RETURN
+  person.id,
+  replyCount,
+  likeCount,
+  messageCount,
+  1*messageCount + 2*replyCount + 10*likeCount AS score
+ORDER BY
+  score DESC,
+  person.id ASC
+LIMIT 100
+=== neo4j/queries/bi-6.cypher ok
+// Q6. Most authoritative users on a given topic
+
+MATCH (tag:Tag {name: $tag})<-[:HAS_TAG]-(message1:Message)-[:HAS_CREATOR]->(person1:Person)
+OPTIONAL MATCH (message1)<-[:LIKES]-(person2:Person)
+OPTIONAL MATCH (person2)<-[:HAS_CREATOR]-(message2:Message)<-[like:LIKES]-(person3:Person)
+RETURN
+  person1.id,
+  // Using 'DISTINCT like' here ensures that each person2's popularity score is only added once for each person1
+  count(DISTINCT like) AS authorityScore
+ORDER BY
+  authorityScore DESC,
+  person1.id ASC
+LIMIT 100
+
+// We need to use a redundant computation due to the lack of composable graph queries in the currently supported Cypher version.
+// This might change in the future with new Cypher versions and GQL.
+=== neo4j/queries/bi-7.cypher ok
+// Q7. Related Topics
+
+MATCH
+  (tag:Tag {name: $tag})<-[:HAS_TAG]-(message:Message),
+  (message)<-[:REPLY_OF]-(comment:Comment)-[:HAS_TAG]->(relatedTag:Tag)
+WHERE NOT (comment)-[:HAS_TAG]->(tag)
+RETURN
+  relatedTag.name,
+  count(DISTINCT comment) AS count
+ORDER BY
+  count DESC,
+  relatedTag.name ASC
+LIMIT 100
+=== neo4j/queries/bi-8.cypher ok
+// Q8. Central Person for a Tag
+
+MATCH (tag:Tag {name: $tag})
+// score
+OPTIONAL MATCH (tag)<-[interest:HAS_INTEREST]-(person:Person)
+WITH tag, collect(person) AS interestedPersons
+OPTIONAL MATCH (tag)<-[:HAS_TAG]-(message:Message)-[:HAS_CREATOR]->(person:Person)
+         WHERE $startDate < message.creationDate
+           AND message.creationDate < $endDate
+WITH tag, interestedPersons, interestedPersons + collect(person) AS persons
+UNWIND persons AS person
+WITH DISTINCT tag, person
+WITH
+  tag,
+  person,
+  100 * size([(tag)<-[interest:HAS_INTEREST]-(person) | interest]) + size([(tag)<-[:HAS_TAG]-(message:Message)-[:HAS_CREATOR]->(person) WHERE $startDate < message.creationDate AND message.creationDate < $endDate | message])
+  AS score
+OPTIONAL MATCH (person)-[:KNOWS]-(friend)
+// We need to use a redundant computation due to the lack of composable graph queries in the currently supported Cypher version.
+// This might change in the future with new Cypher versions and GQL.
+WITH
+  person,
+  score,
+  100 * size([(tag)<-[interest:HAS_INTEREST]-(friend) | interest]) + size([(tag)<-[:HAS_TAG]-(message:Message)-[:HAS_CREATOR]->(friend) WHERE $startDate < message.creationDate AND message.creationDate < $endDate | message])
+  AS friendScore
+RETURN
+  person.id,
+  score,
+  sum(friendScore) AS friendsScore
+ORDER BY
+  score + friendsScore DESC,
+  person.id ASC
+LIMIT 100
+=== neo4j/queries/bi-9.cypher ok
+// Q9. Top thread initiators
+
+MATCH (person:Person)<-[:HAS_CREATOR]-(post:Post)<-[:REPLY_OF*0..]-(reply:Message)
+WHERE  post.creationDate >= $startDate
+  AND  post.creationDate <= $endDate
+  AND reply.creationDate >= $startDate
+  AND reply.creationDate <= $endDate
+RETURN
+  person.id,
+  person.firstName,
+  person.lastName,
+  count(DISTINCT post) AS threadCount,
+  count(DISTINCT reply) AS messageCount
+ORDER BY
+  messageCount DESC,
+  person.id ASC
+LIMIT 100
+=== neo4j/dml/del-Comment.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Comment/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH toInteger(row[1]) AS id
+MATCH (:Comment {id: id})<-[:REPLY_OF*0..]-(comment:Comment)
+DETACH DELETE comment
+RETURN count(*)
+=== neo4j/dml/del-Forum.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Forum/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH toInteger(row[1]) AS id
+MATCH (forum:Forum {id: id})
+OPTIONAL MATCH (forum)-[:CONTAINER_OF]->(:Post)<-[:REPLY_OF*0..]-(message:Message)
+DETACH DELETE forum, message
+RETURN count(*)
+=== neo4j/dml/del-Forum_hasMember_Person.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Forum_hasMember_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  toInteger(row[1]) AS forumId,
+  toInteger(row[2]) AS personId
+MATCH (:Forum {id: forumId})-[hasMember:HAS_MEMBER]->(:Person {id: personId})
+DELETE hasMember
+RETURN count(*)
+=== neo4j/dml/del-Person.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH toInteger(row[1]) AS id
+MATCH (person:Person {id: id})
+// DEL 6/7: Post/Comment
+OPTIONAL MATCH (person)<-[:HAS_CREATOR]-(:Message)<-[:REPLY_OF*0..]-(message1:Message)
+// DEL 4: Forum
+OPTIONAL MATCH (person)<-[:HAS_MODERATOR]-(forum:Forum)
+WHERE forum.title STARTS WITH 'Album '
+   OR forum.title STARTS WITH 'Wall '
+OPTIONAL MATCH (forum)-[:CONTAINER_OF]->(:Post)<-[:REPLY_OF*0..]-(message2:Message)
+DETACH DELETE person, forum, message1, message2
+RETURN count(*)
+=== neo4j/dml/del-Person_knows_Person.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Person_knows_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  toInteger(row[1]) AS person1Id,
+  toInteger(row[2]) AS person2Id
+MATCH (:Person {id: person1Id})-[knows:KNOWS]-(:Person {id: person2Id})
+DELETE knows
+RETURN count(*)
+=== neo4j/dml/del-Person_likes_Comment.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Person_likes_Comment/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS commentId
+MATCH (:Person {id: personId})-[likes:LIKES]->(:Comment {id: commentId})
+DELETE likes
+RETURN count(*)
+=== neo4j/dml/del-Person_likes_Post.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Person_likes_Post/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS postId
+MATCH (:Person {id: personId})-[likes:LIKES]->(:Post {id: postId})
+DELETE likes
+RETURN count(*)
+=== neo4j/dml/del-Post.cypher ok
+LOAD CSV FROM 'file:///deletes/dynamic/Post/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH toInteger(row[1]) AS id
+MATCH (:Post {id: id})<-[:REPLY_OF*0..]-(message:Message) // DEL 6/7
+DETACH DELETE message
+RETURN count(*)
+=== neo4j/dml/ins-Comment.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Comment/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS id,
+  row[2] AS locationIP,
+  row[3] AS browserUsed,
+  row[4] AS content,
+  toInteger(row[5]) AS length
+CREATE (c:Comment:Message {
+    creationDate: creationDate,
+    id: id,
+    locationIP: locationIP,
+    browserUsed: browserUsed,
+    content: content,
+    length: length
+  })
+RETURN count(*)
+=== neo4j/dml/ins-Comment_hasCreator_Person.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Comment_hasCreator_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS commentId,
+  toInteger(row[2]) AS personId
+MATCH (comment:Comment {id: commentId}), (person:Person {id: personId})
+CREATE (comment)-[:HAS_CREATOR {creationDate: creationDate}]->(person)
+RETURN count(*)
+=== neo4j/dml/ins-Comment_hasTag_Tag.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Comment_hasTag_Tag/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS commentId,
+  toInteger(row[2]) AS tagId
+MATCH (comment:Comment {id: commentId}), (tag:Tag {id: tagId})
+CREATE (comment)-[:HAS_TAG {creationDate: creationDate}]->(tag)
+RETURN count(*)
+=== neo4j/dml/ins-Comment_isLocatedIn_Country.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Comment_isLocatedIn_Country/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS commentId,
+  toInteger(row[2]) AS countryId
+MATCH (comment:Comment {id: commentId}), (country:Country {id: countryId})
+CREATE (comment)-[:IS_LOCATED_IN {creationDate: creationDate}]->(country)
+RETURN count(*)
+=== neo4j/dml/ins-Comment_replyOf_Comment.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Comment_replyOf_Comment/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS commentId,
+  toInteger(row[2]) AS parentCommentId
+MATCH (comment:Comment {id: commentId}), (parentComment:Comment {id: parentCommentId})
+CREATE (comment)-[:REPLY_OF {creationDate: creationDate}]->(parentComment)
+RETURN count(*)
+=== neo4j/dml/ins-Comment_replyOf_Post.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Comment_replyOf_Post/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS commentId,
+  toInteger(row[2]) AS postId
+MATCH (comment:Comment {id: commentId}), (post:Post {id: postId})
+CREATE (comment)-[:REPLY_OF {creationDate: creationDate}]->(post)
+RETURN count(*)
+=== neo4j/dml/ins-Forum.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Forum/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS id,
+  row[2] AS title
+CREATE (f:Forum {
+    creationDate: creationDate,
+    id: id,
+    title: title
+  })
+RETURN count(*)
+=== neo4j/dml/ins-Forum_containerOf_Post.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Forum_containerOf_Post/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS forumId,
+  toInteger(row[2]) AS postId
+MATCH (forum:Forum {id: forumId}), (post:Post {id: postId})
+CREATE (forum)-[:CONTAINER_OF {creationDate: creationDate}]->(post)
+RETURN count(*)
+=== neo4j/dml/ins-Forum_hasMember_Person.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Forum_hasMember_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS forumId,
+  toInteger(row[2]) AS personId
+MATCH (forum:Forum {id: forumId}), (person:Person {id: personId})
+CREATE (forum)-[:HAS_MEMBER {creationDate: creationDate}]->(person)
+RETURN count(*)
+=== neo4j/dml/ins-Forum_hasModerator_Person.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Forum_hasModerator_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS forumId,
+  toInteger(row[2]) AS personId
+MATCH (forum:Forum {id: forumId}), (person:Person {id: personId})
+CREATE (forum)-[:HAS_MODERATOR {creationDate: creationDate}]->(person)
+RETURN count(*)
+=== neo4j/dml/ins-Forum_hasTag_Tag.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Forum_hasTag_Tag/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS forumId,
+  toInteger(row[2]) AS tagId
+MATCH (forum:Forum {id: forumId}), (tag:Tag {id: tagId})
+CREATE (forum)-[:HAS_TAG {creationDate: creationDate}]->(tag)
+RETURN count(*)
+=== neo4j/dml/ins-Person.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS id,
+  row[2] AS firstName,
+  row[3] AS lastName,
+  row[4] AS gender,
+  date(row[5]) AS birthday,
+  row[6] AS locationIP,
+  row[7] AS browserUsed,
+  split(row[8], ';') AS speaks,
+  split(row[9], ';') AS email
+CREATE (p:Person {
+    creationDate: creationDate,
+    id: id,
+    firstName: firstName,
+    lastName: lastName,
+    gender: gender,
+    birthday: birthday,
+    locationIP: locationIP,
+    browserUsed: browserUsed,
+    speaks: speaks,
+    email: email
+  })
+RETURN count(*)
+=== neo4j/dml/ins-Person_hasInterest_Tag.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_hasInterest_Tag/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS tagId
+MATCH (person:Person {id: personId}), (tag:Tag {id: tagId})
+CREATE (person)-[:HAS_INTEREST {creationDate: creationDate}]->(tag)
+RETURN count(*)
+=== neo4j/dml/ins-Person_isLocatedIn_City.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_isLocatedIn_City/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS cityId
+MATCH (person:Person {id: personId}), (city:City {id: cityId})
+CREATE (person)-[:IS_LOCATED_IN {creationDate: creationDate}]->(city)
+RETURN count(*)
+=== neo4j/dml/ins-Person_knows_Person.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_knows_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS person1Id,
+  toInteger(row[2]) AS person2Id
+MATCH (person1:Person {id: person1Id}), (person2:Person {id: person2Id})
+CREATE (person1)-[:KNOWS {creationDate: creationDate}]->(person2)
+RETURN count(*)
+=== neo4j/dml/ins-Person_likes_Comment.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_likes_Comment/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS commentId
+MATCH (person:Person {id: personId}), (comment:Comment {id: commentId})
+CREATE (person)-[:LIKES {creationDate: creationDate}]->(comment)
+RETURN count(*)
+=== neo4j/dml/ins-Person_likes_Post.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_likes_Post/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS postId
+MATCH (person:Person {id: personId}), (post:Post {id: postId})
+CREATE (person)-[:LIKES {creationDate: creationDate}]->(post)
+RETURN count(*)
+=== neo4j/dml/ins-Person_studyAt_University.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_studyAt_University/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS universityId,
+  toInteger(row[3]) AS classYear
+MATCH (person:Person {id: personId}), (university:University {id: universityId})
+CREATE (person)-[:STUDY_AT {creationDate: creationDate, classYear: classYear}]->(university)
+RETURN count(*)
+=== neo4j/dml/ins-Person_workAt_Company.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Person_workAt_Company/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS personId,
+  toInteger(row[2]) AS companyId,
+  toInteger(row[3]) AS workFrom
+MATCH (person:Person {id: personId}), (company:Company {id: companyId})
+CREATE (person)-[:WORK_AT {creationDate: creationDate, workFrom: workFrom}]->(company)
+RETURN count(*)
+=== neo4j/dml/ins-Post.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Post/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS id,
+  row[2] AS imageFile,
+  row[3] AS locationIP,
+  row[4] AS browserUsed,
+  row[5] AS language,
+  row[6] AS content,
+  toInteger(row[7]) AS length
+CREATE (post:Post:Message {
+    creationDate: creationDate,
+    id: id,
+    imageFile: imageFile,
+    locationIP: locationIP,
+    browserUsed: browserUsed,
+    language: language,
+    content: content,
+    length: length
+  })
+RETURN count(*)
+=== neo4j/dml/ins-Post_hasCreator_Person.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Post_hasCreator_Person/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS postId,
+  toInteger(row[2]) AS personId
+MATCH (post:Post {id: postId}), (person:Person {id: personId})
+CREATE (post)-[:HAS_CREATOR {creationDate: creationDate}]->(person)
+RETURN count(*)
+=== neo4j/dml/ins-Post_hasTag_Tag.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Post_hasTag_Tag/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS postId,
+  toInteger(row[2]) AS tagId
+MATCH (post:Post {id: postId}), (tag:Tag {id: tagId})
+CREATE (post)-[:HAS_TAG {creationDate: creationDate}]->(tag)
+RETURN count(*)
+=== neo4j/dml/ins-Post_isLocatedIn_Country.cypher ok
+LOAD CSV FROM 'file:///inserts/dynamic/Post_isLocatedIn_Country/' + $batch + '/' + $csv_file AS row FIELDTERMINATOR '|'
+WITH
+  datetime(row[0]) AS creationDate,
+  toInteger(row[1]) AS postId,
+  toInteger(row[2]) AS countryId
+MATCH (post:Post {id: postId}), (country:Country {id: countryId})
+CREATE (post)-[:IS_LOCATED_IN {creationDate: creationDate}]->(country)
+RETURN count(*)

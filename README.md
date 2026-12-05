@@ -200,8 +200,8 @@ package instead, as the Python binding does.
 make test          # Windows: nmake /f Makefile.msc test
 ```
 
-There are four suites. Each prints one PASS/FAIL line per test and writes a
-Markdown report listing every test to `build/cypherlite/test-report.md`.
+There are five suites. Each prints one PASS/FAIL line per test and writes a
+Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
@@ -211,14 +211,15 @@ loader.
 | **tutorial** | Every `cypher`/`sql` example in [`docs/tutorial.md`](docs/tutorial.md) and this README, run in order and compared with the output shown. | Yes |
 | **opencypher9** (`cypherlite/test/opencypher9/`) | Every example query in the [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf), run on the reference's example graphs. | Only if fewer pass than in `baseline.txt` |
 | **tck** (`cypherlite/test/tck/`) | The [openCypher Technology Compatibility Kit](https://github.com/opencypher/openCypher/tree/master/tck), the official conformance suite: about 3,900 scenarios checking results, error types and side effects. | Only if fewer pass than in `baseline.txt` |
+| **corpus** (`cypherlite/test/corpus/`) | About 16,000 Cypher queries collected from 15 other projects: parser test suites, graph databases, benchmarks, the Neo4j Cypher Manual and a Text2Cypher dataset. See [Query corpus](#query-corpus). | Only if fewer pass than in `baseline.txt` |
 
 Run one suite with `make test-core`, `make test-tutorial`,
-`make test-opencypher9` or `make test-tck` (`nmake /f Makefile.msc ...` on
-Windows). GitHub Actions runs all suites on Linux and the core and tutorial
+`make test-opencypher9`, `make test-tck` or `make test-corpus`
+(`nmake /f Makefile.msc ...` on Windows). GitHub Actions runs all suites on Linux and the core and tutorial
 suites on Windows on every push, and puts the per-test report on the run's
 summary page.
 
-The opencypher9 and tck suites are a ratchet: `cypherlite/test/baseline.txt`
+The opencypher9, tck and corpus suites are a ratchet: `cypherlite/test/baseline.txt`
 records how many of their tests pass, and a run fails if fewer pass, so
 support can grow but not shrink. After an improvement, record the new counts
 with `tclsh cypherlite/test/all.tcl -update-baseline SHELL` and commit the
@@ -229,6 +230,65 @@ Cypherlite's error messages start with the error's type, as in openCypher
 `ConstraintVerificationFailed: ...`), and the tck suite checks that a scenario
 that expects an error gets one of the right type. The TCK is vendored
 unchanged from upstream; refresh it with `tclsh cypherlite/tool/update-tck.tcl`.
+
+### Query corpus
+
+To see how much of the Cypher people actually write Cypherlite handles, the
+corpus suite runs queries taken from other projects. Only projects whose
+license allows copying them (Apache 2.0, MIT, BSD) are used; each folder in
+[`cypherlite/test/corpus/`](cypherlite/test/corpus/) keeps the project's
+license and the commit the queries came from.
+
+The queries are checked without running them, with the new SQL function
+`cypher_check(query)`, which returns NULL if Cypherlite accepts the query or
+the error otherwise. Two numbers are given for each project:
+
+- **Parses**: Cypherlite reads the query's syntax (`cypher_check(q, 'parse')`).
+- **Compiles**: Cypherlite also resolves its variables and functions and
+  translates it to SQL that SQLite accepts, which is what running it needs.
+
+Parser test suites contain many queries that are well formed but not valid
+(`RETURN x` with nothing called `x`), which every database rejects, so for
+them "parses" is the fairer number. The Neo4j Cypher Manual's examples are
+run against the manual's example graphs instead, and must produce the
+results the manual shows. Results as of this commit:
+
+| Project | Queries | Parses | Compiles |
+|---|---:|---:|---:|
+| [Neo4j Text2Cypher 2024v1](https://huggingface.co/datasets/neo4j/text2cypher-2024v1), test split | 4,675 | 99.8% | 99.8% |
+| [LDBC SNB Interactive v1](https://github.com/ldbc/ldbc_snb_interactive_v1_impls) | 29 | 100% | 100% |
+| [LDBC SNB Interactive v2](https://github.com/ldbc/ldbc_snb_interactive_v2_impls) | 37 | 100% | 97.3% |
+| [LDBC SNB BI](https://github.com/ldbc/ldbc_snb_bi) | 54 | 42.6% | 27.8% |
+| [pycypher](https://github.com/Mizzlr/pycypher) tests | 109 | 96.3% | 89.0% |
+| [Shopify cypher-parser](https://github.com/Shopify/cypher-parser) tests | 96 | 91.7% | 90.6% |
+| [Microsoft openCypherTranspiler](https://github.com/microsoft/openCypherTranspiler) tests | 79 | 98.7% | 89.9% |
+| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.0% | 83.3% |
+| [Neo4j Cypher-DSL](https://github.com/neo4j/cypher-dsl) parser tests | 297 | 89.2% | 79.1% |
+| [Kuzu](https://github.com/kuzudb/kuzu) tests | 6,182 | 86.9% | 57.1% |
+| [ANTLR grammars-v4](https://github.com/antlr/grammars-v4/tree/master/cypher) examples | 63 | 81.0% | 66.7% |
+| [libcypher-parser](https://github.com/cleishm/libcypher-parser) tests | 101 | 82.2% | 45.5% |
+| [Neo4j Cypher language support](https://github.com/neo4j/cypher-language-support) formatter tests | 246 | 66.7% | 43.9% |
+| [openCypher front-end](https://github.com/opencypher/front-end) parser tests | 108 | 55.6% | 22.2% |
+| **All of the above** | **14,636** | **90.7%** | **76.0%** |
+
+| Project | Examples | Give the manual's result |
+|---|---:|---:|
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 41.5% |
+
+Most failures are features of one product rather than of Cypher itself:
+Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
+`::agtype`, `LOAD FROM`), procedures and APOC, `LOAD CSV` (most of the LDBC
+BI updates), and Neo4j's newest syntax (quantified path patterns
+`((a)-->(b)){1,3}`, `CALL { } IN TRANSACTIONS`, `LET`, `FILTER`, `SEARCH`).
+In the manual, `PROFILE` alone accounts for 166 examples, and named time
+zones, points and vectors for most of the rest. The TCK measures
+conformance; the corpus measures how much real-world Cypher runs.
+
+[`cypherlite/test/corpus/README.md`](cypherlite/test/corpus/README.md)
+lists the projects and what was left out (schema and admin commands,
+procedure calls, projects without a suitable license, such as Neo4j itself
+and FalkorDB), and how to refresh the queries with
+`cypherlite/tool/extract-corpus.py`.
 
 ## Updating SQLite
 
@@ -264,7 +324,13 @@ the design. The opencypher9 and tck suites measure exactly how much works, and
 the tutorial's
 [chapter 19](docs/tutorial.md#19-what-cypherlite-does-not-support-yet)
 lists the gaps: procedures (`CALL db.labels()`), named time zones, `NaN`,
-and some type errors.
+and some type errors. Beyond openCypher 9 it also reads the parts of Neo4j
+5's Cypher that the query corpus showed in common use: label expressions
+(`:A|B`, `:!A`, `:%`), `WHERE` inside patterns, quantified relationships
+(`-[:R]->{1,3}`), `||`, `COUNT { }` and `COLLECT { }`, `CALL (x) { }`, type
+predicates (`IS :: INTEGER`), `valueType()`, `isEmpty()`, the list
+conversions, `elementId()`, planner hints (ignored) and `RANGE`/`TEXT`
+indexes.
 
 Every query compiles to plain SQL over the graph tables, so SQLite's planner
 does the work: a property read is `cypher_get(properties, 'key')` on the

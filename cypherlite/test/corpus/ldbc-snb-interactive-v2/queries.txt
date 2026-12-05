@@ -1,0 +1,563 @@
+# LDBC SNB Interactive v2 Cypher queries
+# https://github.com/ldbc/ldbc_snb_interactive_v2_impls (Apache-2.0)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== cypher/queries/interactive-complex-1.cypher ok
+// Q1. Transitive friends with certain name
+
+MATCH (p:Person {id: $personId}), (friend:Person {firstName: $firstName})
+       WHERE NOT p=friend
+       WITH p, friend
+       MATCH path = shortestPath((p)-[:KNOWS*1..3]-(friend))
+       WITH min(length(path)) AS distance, friend
+ORDER BY
+    distance ASC,
+    friend.lastName ASC,
+    toInteger(friend.id) ASC
+LIMIT 20
+
+MATCH (friend)-[:IS_LOCATED_IN]->(friendCity:City)
+OPTIONAL MATCH (friend)-[studyAt:STUDY_AT]->(uni:University)-[:IS_LOCATED_IN]->(uniCity:City)
+WITH friend, collect(
+    CASE
+        WHEN uni IS NULL THEN null
+        ELSE [uni.name, studyAt.classYear, uniCity.name]
+    END ) AS unis, friendCity, distance
+
+OPTIONAL MATCH (friend)-[workAt:WORK_AT]->(company:Company)-[:IS_LOCATED_IN]->(companyCountry:Country)
+WITH friend, collect(
+    CASE
+        WHEN company IS NULL then null
+        ELSE [company.name, workAt.workFrom, companyCountry.name]
+    END ) AS companies, unis, friendCity, distance
+
+RETURN
+    friend.id AS friendId,
+    friend.lastName AS friendLastName,
+    distance AS distanceFromPerson,
+    friend.birthday AS friendBirthday,
+    friend.creationDate AS friendCreationDate,
+    friend.gender AS friendGender,
+    friend.browserUsed AS friendBrowserUsed,
+    friend.locationIP AS friendLocationIp,
+    friend.email AS friendEmails,
+    friend.speaks AS friendLanguages,
+    friendCity.name AS friendCityName,
+    unis AS friendUniversities,
+    companies AS friendCompanies
+ORDER BY
+    distanceFromPerson ASC,
+    friendLastName ASC,
+    toInteger(friendId) ASC
+LIMIT 20
+=== cypher/queries/interactive-complex-10.cypher ok
+// Q10. Friend recommendation
+
+MATCH (person:Person {id: $personId})-[:KNOWS*2..2]-(friend),
+       (friend)-[:IS_LOCATED_IN]->(city:City)
+WHERE NOT friend=person AND
+      NOT (friend)-[:KNOWS]-(person)
+WITH person, city, friend, datetime({epochMillis: friend.birthday}) as birthday
+WHERE  (birthday.month=$month AND birthday.day>=21) OR
+        (birthday.month=($month%12)+1 AND birthday.day<22)
+WITH DISTINCT friend, city, person
+OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)
+WITH friend, city, collect(post) AS posts, person
+WITH friend,
+     city,
+     size(posts) AS postCount,
+     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount
+RETURN friend.id AS personId,
+       friend.firstName AS personFirstName,
+       friend.lastName AS personLastName,
+       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,
+       friend.gender AS personGender,
+       city.name AS personCityName
+ORDER BY commonInterestScore DESC, personId ASC
+LIMIT 10
+=== cypher/queries/interactive-complex-11.cypher ok
+// Q11. Job referral
+
+MATCH (person:Person {id: $personId })-[:KNOWS*1..2]-(friend:Person)
+WHERE not(person=friend)
+WITH DISTINCT friend
+MATCH (friend)-[workAt:WORK_AT]->(company:Company)-[:IS_LOCATED_IN]->(:Country {name: $countryName })
+WHERE workAt.workFrom < $workFromYear
+RETURN
+        friend.id AS personId,
+        friend.firstName AS personFirstName,
+        friend.lastName AS personLastName,
+        company.name AS organizationName,
+        workAt.workFrom AS organizationWorkFromYear
+ORDER BY
+        organizationWorkFromYear ASC,
+        toInteger(personId) ASC,
+        organizationName DESC
+LIMIT 10
+=== cypher/queries/interactive-complex-12.cypher ok
+// Q12. Expert search
+
+MATCH (tag:Tag)-[:HAS_TYPE|IS_SUBCLASS_OF*0..]->(baseTagClass:TagClass)
+WHERE tag.name = $tagClassName OR baseTagClass.name = $tagClassName
+WITH collect(tag.id) as tags
+MATCH (:Person {id: $personId })-[:KNOWS]-(friend:Person)<-[:HAS_CREATOR]-(comment:Comment)-[:REPLY_OF]->(:Post)-[:HAS_TAG]->(tag:Tag)
+WHERE tag.id in tags
+RETURN
+    friend.id AS personId,
+    friend.firstName AS personFirstName,
+    friend.lastName AS personLastName,
+    collect(DISTINCT tag.name) AS tagNames,
+    count(DISTINCT comment) AS replyCount
+ORDER BY
+    replyCount DESC,
+    toInteger(personId) ASC
+LIMIT 20
+=== cypher/queries/interactive-complex-13.cypher ok
+// Q13. Single shortest path
+
+MATCH
+    (person1:Person {id: $person1Id}),
+    (person2:Person {id: $person2Id}),
+    path = shortestPath((person1)-[:KNOWS*]-(person2))
+RETURN
+    CASE path IS NULL
+        WHEN true THEN -1
+        ELSE length(path)
+    END AS shortestPathLength
+=== cypher/queries/interactive-complex-14.cypher ok
+// Q14. Trusted connection paths
+// Requires the Neo4j Graph Data Science library
+
+// Check whether a path exists -- if there is no path, the query will return an empty result
+MATCH
+    path = shortestPath((person1 {id: $person1Id})-[:KNOWS*]-(person2 {id: $person2Id}))
+
+// ----------------------------------------------------------------------------------------------------
+// the actual values are not important,
+// we are only interested in whether there is a row or not
+WITH 42 AS dummy
+// ----------------------------------------------------------------------------------------------------
+
+MATCH (person1:Person {id: $person1Id}), (person2:Person {id: $person2Id})
+CALL gds.graph.project.cypher(
+  apoc.create.uuidBase64(),
+  'MATCH (p:Person) RETURN id(p) AS id',
+  'MATCH
+      (pA:Person)-[knows:KNOWS]-(pB:Person),
+      (pA)<-[:HAS_CREATOR]-(m1:Message)-[r:REPLY_OF]-(m2:Message)-[:HAS_CREATOR]->(pB)
+    WITH
+      id(pA) AS source,
+      id(pB) AS target,
+      count(r) AS numInteractions
+    RETURN
+      source,
+      target,
+      CASE WHEN round(40-sqrt(numInteractions)) > 1 THEN round(40-sqrt(numInteractions)) ELSE 1 END AS weight
+  '
+)
+YIELD graphName
+
+// ----------------------------------------------------------------------------------------------------
+WITH person1, person2, graphName
+// ----------------------------------------------------------------------------------------------------
+
+CALL gds.shortestPath.dijkstra.stream(
+    graphName, {sourceNode: person1, targetNode: person2, relationshipWeightProperty: 'weight'}
+)
+YIELD index, sourceNode, targetNode, totalCost, nodeIds, costs, path
+
+WITH path, totalCost, graphName
+
+CALL gds.graph.drop(graphName, false)
+YIELD graphName as graphNameremoved
+
+RETURN [person IN nodes(path) | person.id] AS personIdsInPath, totalCost AS pathWeight
+LIMIT 1
+=== cypher/queries/interactive-complex-2.cypher ok
+// Q2. Recent messages by your friends
+
+MATCH (:Person {id: $personId })-[:KNOWS]-(friend:Person)<-[:HAS_CREATOR]-(message:Message)
+    WHERE message.creationDate < $maxDate
+    RETURN
+        friend.id AS personId,
+        friend.firstName AS personFirstName,
+        friend.lastName AS personLastName,
+        message.id AS postOrCommentId,
+        coalesce(message.content,message.imageFile) AS postOrCommentContent,
+        message.creationDate AS postOrCommentCreationDate
+    ORDER BY
+        postOrCommentCreationDate DESC,
+        toInteger(postOrCommentId) ASC
+    LIMIT 20
+=== cypher/queries/interactive-complex-3.cypher ok
+// Q3. Friends and friends of friends that have been to given countries
+
+MATCH (countryX:Country {name: $countryXName }),
+      (countryY:Country {name: $countryYName }),
+      (person:Person {id: $personId })
+WITH person, countryX, countryY
+LIMIT 1
+MATCH (city:City)-[:IS_PART_OF]->(country:Country)
+WHERE country IN [countryX, countryY]
+WITH person, countryX, countryY, collect(city) AS cities
+MATCH (person)-[:KNOWS*1..2]-(friend)-[:IS_LOCATED_IN]->(city)
+WHERE NOT person=friend AND NOT city IN cities
+WITH DISTINCT friend, countryX, countryY
+MATCH (friend)<-[:HAS_CREATOR]-(message),
+      (message)-[:IS_LOCATED_IN]->(country)
+WHERE $endDate > message.creationDate >= $startDate AND
+      country IN [countryX, countryY]
+WITH friend,
+     CASE WHEN country=countryX THEN 1 ELSE 0 END AS messageX,
+     CASE WHEN country=countryY THEN 1 ELSE 0 END AS messageY
+WITH friend, sum(messageX) AS xCount, sum(messageY) AS yCount
+WHERE xCount>0 AND yCount>0
+RETURN friend.id AS friendId,
+       friend.firstName AS friendFirstName,
+       friend.lastName AS friendLastName,
+       xCount,
+       yCount,
+       xCount + yCount AS xyCount
+ORDER BY xyCount DESC, friendId ASC
+LIMIT 20
+=== cypher/queries/interactive-complex-4.cypher ok
+// Q4. New topics
+
+MATCH (person:Person {id: $personId })-[:KNOWS]-(friend:Person),
+      (friend)<-[:HAS_CREATOR]-(post:Post)-[:HAS_TAG]->(tag)
+WITH DISTINCT tag, post
+WITH tag,
+     CASE
+       WHEN $endDate > post.creationDate >= $startDate THEN 1
+       ELSE 0
+     END AS valid,
+     CASE
+       WHEN $startDate > post.creationDate THEN 1
+       ELSE 0
+     END AS inValid
+WITH tag, sum(valid) AS postCount, sum(inValid) AS inValidPostCount
+WHERE postCount>0 AND inValidPostCount=0
+RETURN tag.name AS tagName, postCount
+ORDER BY postCount DESC, tagName ASC
+LIMIT 10
+=== cypher/queries/interactive-complex-5.cypher ok
+// Q5. New groups
+
+MATCH (person:Person { id: $personId })-[:KNOWS*1..2]-(otherPerson)
+WHERE
+    person <> otherPerson
+WITH DISTINCT otherPerson
+MATCH (otherPerson)<-[membership:HAS_MEMBER]-(forum)
+WHERE
+    membership.creationDate > $minDate
+WITH
+    forum,
+    collect(otherPerson) AS otherPersons
+OPTIONAL MATCH (otherPerson2)<-[:HAS_CREATOR]-(post)<-[:CONTAINER_OF]-(forum)
+WHERE
+    otherPerson2 IN otherPersons
+WITH
+    forum,
+    count(post) AS postCount
+RETURN
+    forum.title AS forumName,
+    postCount
+ORDER BY
+    postCount DESC,
+    forum.id ASC
+LIMIT 20
+=== cypher/queries/interactive-complex-6.cypher ok
+// Q6. Tag co-occurrence
+
+MATCH (knownTag:Tag { name: $tagName })
+WITH knownTag.id as knownTagId
+
+MATCH (person:Person { id: $personId })-[:KNOWS*1..2]-(friend)
+WHERE NOT person=friend
+WITH
+    knownTagId,
+    collect(distinct friend) as friends
+UNWIND friends as f
+    MATCH (f)<-[:HAS_CREATOR]-(post:Post),
+          (post)-[:HAS_TAG]->(t:Tag{id: knownTagId}),
+          (post)-[:HAS_TAG]->(tag:Tag)
+    WHERE NOT t = tag
+    WITH
+        tag.name as tagName,
+        count(post) as postCount
+RETURN
+    tagName,
+    postCount
+ORDER BY
+    postCount DESC,
+    tagName ASC
+LIMIT 10
+=== cypher/queries/interactive-complex-7.cypher ok
+// Q7. Recent likers
+
+MATCH (person:Person {id: $personId})<-[:HAS_CREATOR]-(message:Message)<-[like:LIKES]-(liker:Person)
+    WITH liker, message, like.creationDate AS likeTime, person
+    ORDER BY likeTime DESC, toInteger(message.id) ASC
+    WITH liker, head(collect({msg: message, likeTime: likeTime})) AS latestLike, person
+RETURN
+    liker.id AS personId,
+    liker.firstName AS personFirstName,
+    liker.lastName AS personLastName,
+    latestLike.likeTime AS likeCreationDate,
+    latestLike.msg.id AS commentOrPostId,
+    coalesce(latestLike.msg.content, latestLike.msg.imageFile) AS commentOrPostContent,
+    toInteger(floor(toFloat(latestLike.likeTime - latestLike.msg.creationDate)/1000.0)/60.0) AS minutesLatency,
+    not((liker)-[:KNOWS]-(person)) AS isNew
+ORDER BY
+    likeCreationDate DESC,
+    toInteger(personId) ASC
+LIMIT 20
+=== cypher/queries/interactive-complex-8.cypher ok
+// Q8. Recent replies
+
+MATCH (start:Person {id: $personId})<-[:HAS_CREATOR]-(:Message)<-[:REPLY_OF]-(comment:Comment)-[:HAS_CREATOR]->(person:Person)
+RETURN
+    person.id AS personId,
+    person.firstName AS personFirstName,
+    person.lastName AS personLastName,
+    comment.creationDate AS commentCreationDate,
+    comment.id AS commentId,
+    comment.content AS commentContent
+ORDER BY
+    commentCreationDate DESC,
+    commentId ASC
+LIMIT 20
+=== cypher/queries/interactive-complex-9.cypher ok
+// Q9. Recent messages by friends or friends of friends
+
+MATCH (root:Person {id: $personId })-[:KNOWS*1..2]-(friend:Person)
+WHERE NOT friend = root
+WITH collect(distinct friend) as friends
+UNWIND friends as friend
+    MATCH (friend)<-[:HAS_CREATOR]-(message:Message)
+    WHERE message.creationDate < $maxDate
+RETURN
+    friend.id AS personId,
+    friend.firstName AS personFirstName,
+    friend.lastName AS personLastName,
+    message.id AS commentOrPostId,
+    coalesce(message.content,message.imageFile) AS commentOrPostContent,
+    message.creationDate AS commentOrPostCreationDate
+ORDER BY
+    commentOrPostCreationDate DESC,
+    message.id ASC
+LIMIT 20
+=== cypher/queries/interactive-delete-1.cypher ok
+// DEL 1: Remove person and its personal forums and message (sub)threads
+MATCH (person:Person {id: $personId})
+// DEL 6/7: Post/Comment
+OPTIONAL MATCH (person)<-[:HAS_CREATOR]-(:Message)<-[:REPLY_OF*0..]-(message1:Message)
+// DEL 4: Forum
+OPTIONAL MATCH (person)<-[:HAS_MODERATOR]-(forum:Forum)
+WHERE forum.title STARTS WITH 'Album '
+   OR forum.title STARTS WITH 'Wall '
+OPTIONAL MATCH (forum)-[:CONTAINER_OF]->(:Post)<-[:REPLY_OF*0..]-(message2:Message)
+DETACH DELETE person, forum, message1, message2
+RETURN count(*)
+=== cypher/queries/interactive-delete-2.cypher ok
+// DEL 2: Remove post like
+MATCH (:Person {id: $personId})-[likes:LIKES]->(:Post {id: $postId})
+DELETE likes
+RETURN count(*)
+=== cypher/queries/interactive-delete-3.cypher ok
+// DEL 3: Remove comment like
+MATCH (:Person {id: $personId})-[likes:LIKES]->(:Comment {id: $commentId})
+DELETE likes
+RETURN count(*)
+=== cypher/queries/interactive-delete-4.cypher ok
+// DEL 4: Remove forum and its content
+MATCH (forum:Forum {id: $forumId})
+OPTIONAL MATCH (forum)-[:CONTAINER_OF]->(:Post)<-[:REPLY_OF*0..]-(message:Message)
+DETACH DELETE forum, message
+RETURN count(*)
+=== cypher/queries/interactive-delete-5.cypher ok
+// DEL 5: Remove forum membership
+MATCH (:Forum {id: $forumId})-[hasMember:HAS_MEMBER]->(:Person {id: $personId})
+DELETE hasMember
+RETURN count(*)
+=== cypher/queries/interactive-delete-6.cypher ok
+// DEL 6: Remove post thread
+MATCH (:Post {id: $postId})<-[:REPLY_OF*0..]-(message:Message) // DEL 6/7
+DETACH DELETE message
+RETURN count(*)
+=== cypher/queries/interactive-delete-7.cypher ok
+// DEL 7: Remove comment subthread
+MATCH (:Comment {id: $commentId})<-[:REPLY_OF*0..]-(comment:Comment)
+DETACH DELETE comment
+RETURN count(*)
+=== cypher/queries/interactive-delete-8.cypher ok
+// DEL 8: Remove friendship
+MATCH (:Person {id: $person1Id})-[knows:KNOWS]-(:Person {id: $person2Id})
+DELETE knows
+RETURN count(*)
+=== cypher/queries/interactive-short-1.cypher ok
+// IS1. Profile of a person
+
+MATCH (n:Person {id: $personId })-[:IS_LOCATED_IN]->(p:City)
+RETURN
+    n.firstName AS firstName,
+    n.lastName AS lastName,
+    n.birthday AS birthday,
+    n.locationIP AS locationIP,
+    n.browserUsed AS browserUsed,
+    p.id AS cityId,
+    n.gender AS gender,
+    n.creationDate AS creationDate
+=== cypher/queries/interactive-short-2.cypher ok
+// IS2. Recent messages of a person
+
+MATCH (:Person {id: $personId})<-[:HAS_CREATOR]-(message)
+WITH
+ message,
+ message.id AS messageId,
+ message.creationDate AS messageCreationDate
+ORDER BY messageCreationDate DESC, messageId ASC
+LIMIT 10
+MATCH (message)-[:REPLY_OF*0..]->(post:Post),
+      (post)-[:HAS_CREATOR]->(person)
+RETURN
+ messageId,
+ coalesce(message.imageFile,message.content) AS messageContent,
+ messageCreationDate,
+ post.id AS postId,
+ person.id AS personId,
+ person.firstName AS personFirstName,
+ person.lastName AS personLastName
+ORDER BY messageCreationDate DESC, messageId ASC
+=== cypher/queries/interactive-short-3.cypher ok
+// IS3. Friends of a person
+
+MATCH (n:Person {id: $personId })-[r:KNOWS]-(friend)
+RETURN
+    friend.id AS personId,
+    friend.firstName AS firstName,
+    friend.lastName AS lastName,
+    r.creationDate AS friendshipCreationDate
+ORDER BY
+    friendshipCreationDate DESC,
+    toInteger(personId) ASC
+=== cypher/queries/interactive-short-4.cypher ok
+// IS4. Content of a message
+
+MATCH (m:Message {id: $messageId })
+RETURN
+    m.creationDate as messageCreationDate,
+    coalesce(m.content, m.imageFile) as messageContent
+=== cypher/queries/interactive-short-5.cypher ok
+// IS5. Creator of a message
+
+MATCH (m:Message {id:  $messageId })-[:HAS_CREATOR]->(p:Person)
+RETURN
+    p.id AS personId,
+    p.firstName AS firstName,
+    p.lastName AS lastName
+=== cypher/queries/interactive-short-6.cypher ok
+// IS6. Forum of a message
+
+MATCH (m:Message {id: $messageId })-[:REPLY_OF*0..]->(p:Post)<-[:CONTAINER_OF]-(f:Forum)-[:HAS_MODERATOR]->(mod:Person)
+RETURN
+    f.id AS forumId,
+    f.title AS forumTitle,
+    mod.id AS moderatorId,
+    mod.firstName AS moderatorFirstName,
+    mod.lastName AS moderatorLastName
+=== cypher/queries/interactive-short-7.cypher ok
+// IS7. Replies of a message
+
+MATCH (m:Message {id: $messageId })<-[:REPLY_OF]-(c:Comment)-[:HAS_CREATOR]->(p:Person)
+    OPTIONAL MATCH (m)-[:HAS_CREATOR]->(a:Person)-[r:KNOWS]-(p)
+    RETURN c.id AS commentId,
+        c.content AS commentContent,
+        c.creationDate AS commentCreationDate,
+        p.id AS replyAuthorId,
+        p.firstName AS replyAuthorFirstName,
+        p.lastName AS replyAuthorLastName,
+        CASE
+            WHEN r IS NULL THEN false
+            ELSE true
+        END AS replyAuthorKnowsOriginalMessageAuthor
+    ORDER BY commentCreationDate DESC, replyAuthorId
+=== cypher/queries/interactive-update-1.cypher ok
+MATCH (c:City {id: $cityId})
+CREATE (p:Person {
+    id: $personId,
+    firstName: $personFirstName,
+    lastName: $personLastName,
+    gender: $gender,
+    birthday: $birthday,
+    creationDate: $creationDate,
+    locationIP: $locationIP,
+    browserUsed: $browserUsed,
+    speaks: $languages,
+    email: $emails
+  })-[:IS_LOCATED_IN]->(c)
+WITH p, count(*) AS dummy1
+UNWIND $tagIds AS tagId
+  MATCH (t:Tag {id: tagId})
+  CREATE (p)-[:HAS_INTEREST]->(t)
+WITH p, count(*) AS dummy2
+UNWIND $studyAt AS s
+  MATCH (u:University {id: s[0]})
+  CREATE (p)-[:STUDY_AT {classYear: s[1]}]->(u)
+WITH p, count(*) AS dummy3
+UNWIND $workAt AS w
+  MATCH (comp:Company {id: w[0]})
+  CREATE (p)-[:WORK_AT {workFrom: w[1]}]->(comp)
+=== cypher/queries/interactive-update-2.cypher ok
+MATCH (person:Person {id: $personId}), (post:Post {id: $postId})
+CREATE (person)-[:LIKES {creationDate: $creationDate}]->(post)
+=== cypher/queries/interactive-update-3.cypher ok
+MATCH (person:Person {id: $personId}), (comment:Comment {id: $commentId})
+CREATE (person)-[:LIKES {creationDate: $creationDate}]->(comment)
+=== cypher/queries/interactive-update-4.cypher ok
+MATCH (p:Person {id: $moderatorPersonId})
+CREATE (f:Forum {id: $forumId, title: $forumTitle, creationDate: $creationDate})-[:HAS_MODERATOR]->(p)
+WITH f
+UNWIND $tagIds AS tagId
+  MATCH (t:Tag {id: tagId})
+  CREATE (f)-[:HAS_TAG]->(t)
+=== cypher/queries/interactive-update-5.cypher ok
+MATCH (f:Forum {id: $forumId}), (p:Person {id: $personId})
+CREATE (f)-[:HAS_MEMBER {creationDate: $creationDate}]->(p)
+=== cypher/queries/interactive-update-6.cypher ok
+MATCH (author:Person {id: $authorPersonId}), (country:Country {id: $countryId}), (forum:Forum {id: $forumId})
+CREATE (author)<-[:HAS_CREATOR]-(p:Post:Message {
+    id: $postId,
+    creationDate: $creationDate,
+    locationIP: $locationIP,
+    browserUsed: $browserUsed,
+    language: $language,
+    content: CASE $content WHEN '' THEN NULL ELSE $content END,
+    imageFile: CASE $imageFile WHEN '' THEN NULL ELSE $imageFile END,
+    length: $length
+  })<-[:CONTAINER_OF]-(forum), (p)-[:IS_LOCATED_IN]->(country)
+WITH p
+UNWIND $tagIds AS tagId
+  MATCH (t:Tag {id: tagId})
+  CREATE (p)-[:HAS_TAG]->(t)
+=== cypher/queries/interactive-update-7.cypher ok
+MATCH
+  (author:Person {id: $authorPersonId}),
+  (country:Country {id: $countryId}),
+  (message:Message {id: $replyToPostId + $replyToCommentId})
+CREATE (author)<-[:HAS_CREATOR]-(c:Comment:Message {
+    id: $commentId,
+    creationDate: $creationDate,
+    locationIP: $locationIP,
+    browserUsed: $browserUsed,
+    content: $content,
+    length: $length
+  })-[:REPLY_OF]->(message),
+  (c)-[:IS_LOCATED_IN]->(country)
+WITH c
+UNWIND $tagIds AS tagId
+  MATCH (t:Tag {id: tagId})
+  CREATE (c)-[:HAS_TAG]->(t)
+=== cypher/queries/interactive-update-8.cypher ok
+MATCH (p1:Person {id: $person1Id}), (p2:Person {id: $person2Id})
+CREATE (p1)-[:KNOWS {creationDate: $creationDate}]->(p2)

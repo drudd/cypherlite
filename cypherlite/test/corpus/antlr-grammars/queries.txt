@@ -1,0 +1,178 @@
+# ANTLR grammars-v4 Cypher examples
+# https://github.com/antlr/grammars-v4/tree/master/cypher (BSD)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== boolean1.txt ok
+RETURN NOT NOT true, NOT NOT NOT false
+=== call1.txt ok
+CALL test.proc(  a  ,  b  ,  c  ) RETURN *
+=== call2.txt ok
+CALL test.proc() RETURN *
+=== create1.txt ok
+CREATE ()
+=== create2.txt ok
+CREATE (n:Person { name : 'Andres', title : 'Developer' })
+=== create3.txt ok
+CREATE ()-[v:R{prop:42}]->()
+=== list1.txt ok
+WITH [1, 2, 3] AS list
+RETURN [x IN list] AS y
+=== literal1.txt ok
+RETURN 'a string with spaces and a hyphen-in-it', "another string", 0x1A2b, 0o17, 007, 5-1
+=== match1.txt ok
+MATCH (node1:Label1)
+
+WHERE node1.propertyA = $value
+
+RETURN node2.propertyA, node2.propertyB
+=== match2.txt ok
+MATCH (tom:Person)-[:ACTED_IN]->(tomHanksMovies) RETURN tom
+=== match3.txt ok
+match(n)return n
+=== match4.txt ok
+MATCH (n)
+WHERE (n.name = 'Peter')
+RETURN 1
+=== match5.txt ok
+MATCH ()-[r:ACTED_IN*  ]-()
+RETURN r
+=== match6.txt ok
+MATCH ()-[r:ACTED_IN*  ..  ]-()
+RETURN r
+=== match7.txt ok
+RETURN -1
+=== match8.txt ok
+RETURN 0xd34db33f
+=== match9.txt ok
+RETURN -1.5e10
+=== match10.txt ok
+RETURN .5
+=== match11.txt ok
+MATCH (n1),(n2) RETURN n1, n2
+=== match12.txt ok
+RETURN toInteger()
+=== match13.txt ok
+MATCH (n) WITH n.prop AS p RETURN toInteger(DISTINCT p)
+=== match14.txt ok
+MATCH (a:A)
+RETURN a AS a
+UNION
+MATCH (b:B)
+RETURN b AS a
+=== match15.txt ok
+MATCH (a:A)
+RETURN a AS a
+UNION
+MATCH (b:B)
+RETURN b AS a
+UNION
+MATCH (c:C)
+RETURN c AS a
+=== match16.txt ok
+MATCH (a:A)
+RETURN a AS a
+UNION ALL
+MATCH (b:B)
+RETURN b AS a
+UNION ALL
+MATCH (c:C)
+RETURN c AS a
+=== match17.txt ok
+MATCH (s:Store) WHERE s.storeFormat = 'Open' RETURN DISTINCT s.storeFormat ORDER BY s.storeFormat DESCENDING LIMIT 5
+=== match18.txt ok
+RETURN '' AS n ORDER BY n    DESC
+=== match19.txt ok
+MATCH (other:Person) WHERE NOT other.age > 25 RETURN other.name
+=== match20.txt ok
+WITH 1 AS one WHERE one > 0 RETURN one
+=== match22.txt ok
+MATCH (a), (b), (c)
+DELETE a, b, c
+=== match23.txt ok
+RETURN [x IN [1, '', n] | toString(x) ] AS list
+=== match24.txt ok
+RETURN [  x   IN   [  1  ,   ''  ,   n  ]    |    toString(x)   +   '-string'  ] AS list
+=== match25.txt ok
+RETURN []
+=== match26.txt ok
+MATCH (n) SET n.prop=10
+=== match27.txt ok
+MATCH (n) SET n:Label
+=== match28.txt ok
+MATCH (n) SET n+=$param
+=== match29.txt ok
+RETURN [()-->()|1]
+=== match30.txt ok
+RETURN [(a)-->()WHERE a:Label|55 + a.prop]
+=== match31.txt ok
+RETURN [p=(a)-->()WHERE a:Label|55 + a.prop]
+=== match32.txt ok
+RETURN 1 // comment
+=== match33.txt ok
+RETURN 1 /* blockcomment */
+=== match34.txt ok
+MATCH (a)
+WHERE all(a IN []WHERE a.prop )
+RETURN 1
+=== match35.txt ok
+MATCH (a) CALL proc(   ) RETURN *
+=== match36.txt ok
+MATCH (p) WHERE {foo: p}.foo:Person:Teacher RETURN p
+=== match37.txt ok
+MATCH (n) CREATE () WITH n SET n.foo = 1 RETURN n.bar
+=== match38.txt ok
+MATCH (a), (b), (c)
+CREATE ()
+WITH *
+DELETE a
+RETURN a
+=== match39.txt ok
+MATCH ((a)-[r]->(b)){3} RETURN a
+=== match40.txt ok
+MATCH ((a)-[r]->(b)){1,3} RETURN a
+=== match41.txt ok
+MATCH (s) ((a)-[r]->(b)){1,3} (e) RETURN s, e
+=== match42.txt ok
+MATCH (s)-[x]->(t) ((a)-[r]->(b)){1,5} (e) RETURN s, e
+=== match43.txt ok
+MATCH (s) ((a)-[r]->(b))+ (e) RETURN s, e
+=== match44.txt ok
+MATCH (s) ((a)-[r]->(b))* (e) RETURN s, e
+=== match45.txt ok
+MATCH (s) ((a)-[r]->(b)){,3} (e) RETURN s, e
+=== match46.txt ok
+MATCH (s) ((a)-[r]->(b)){2,} (e) RETURN s, e
+=== match47.txt ok
+MATCH (s) ((a)-[r]->(b)){,} (e) RETURN s, e
+=== match48.txt ok
+MATCH (a)-[:LIKES*2]->(b)
+MATCH (a)-[:LIKES*1..3]->(c)
+MATCH (a)-[:LIKES*0]->(d)
+RETURN b, c, d
+=== match49.txt ok
+MATCH (start)-[r]->(end) RETURN start, end
+=== precedence1.txt ok
+RETURN 1 + 2 IS NOT NULL AS a, 3 IN [1, 2, 3][0..2] AS b
+=== remove1.txt ok
+REMOVE null.p
+=== remove2.txt ok
+DELETE a WITH 1 RETURN 2
+=== set1.txt ok
+SET null.p = 2
+=== with1.txt ok
+WITH *
+CREATE ()
+RETURN a
+=== with2.txt ok
+WITH *
+WITH *
+CREATE ()
+WITH *
+RETURN 1
+=== with3.txt ok
+WITH 1 AS a
+UNWIND [1, 2, 3] AS x
+WITH a, x
+MATCH (n)
+WITH n
+RETURN n

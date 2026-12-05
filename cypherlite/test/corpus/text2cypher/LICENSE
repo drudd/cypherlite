@@ -1,0 +1,4 @@
+The queries come from the test split of the Neo4j Text2Cypher 2024v1
+dataset (https://huggingface.co/datasets/neo4j/text2cypher-2024v1),
+published under the Apache License 2.0:
+https://www.apache.org/licenses/LICENSE-2.0

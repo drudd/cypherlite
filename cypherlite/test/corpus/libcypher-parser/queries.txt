@@ -1,0 +1,229 @@
+# libcypher-parser unit tests
+# https://github.com/cleishm/libcypher-parser (Apache-2.0)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== check_call.c:parse_simple_call ok
+CALL foo. bar.baz()
+=== check_case.c:parse_simple_case ok
+RETURN CASE x WHEN 1 THEN y WHEN 2 THEN z ELSE d END AS r
+=== check_case.c:parse_simple_case_without_default ok
+RETURN CASE x WHEN 1 THEN y WHEN 2 THEN z END AS r
+=== check_case.c:parse_generic_case ok
+RETURN CASE WHEN x=1 THEN y WHEN x=2 THEN z ELSE d END AS r
+=== check_case.c:parse_generic_case_without_default ok
+RETURN CASE WHEN x=1 THEN y WHEN x=2 THEN z END AS r
+=== check_create.c:parse_simple_create ok
+CREATE (n)-[:KNOWS]->(f)
+=== check_delete.c:parse_delete ok
+/*MATCH*/ DELETE n, CASE WHEN exists(n.foo) THEN m ELSE n END
+=== check_delete.c:parse_detach_delete ok
+/*MATCH*/ DETACH DELETE n, CASE WHEN exists(n.foo) THEN m ELSE n END
+=== check_eof.c:error_only error
+foo
+=== check_eof.c:single_statement ok
+return 1
+=== check_eof.c:mixed_ending_in_empty ok
+return 1
+=== ;
+return 2
+=== check_eof.c:mixed_ending_in_error error
+return 1
+=== ;
+return 2
+=== ;
+foo
+=== check_eof.c:mixed_ending_in_unterminated ok
+return 1
+=== ;
+return 2
+=== ;
+return 3
+=== check_errors.c:parse_unterminated_string error
+RETURN 'foo
+=== check_errors.c:parse_invalid_directive error
+RETURN 1
+=== ;
+[1,2,3]
+=== check_errors.c:parse_invalid_clause error
+MATCH (n)
+[1,2,3]
+RETURN n
+=== check_errors.c:parse_invalid_query_and_resync ok
+MATCH n
+=== ;
+MATCH (n) RETURN n
+=== check_errors.c:track_error_position_over_embedded_newline error
+RETURN "foo
+bar" MA TCH (n)
+=== check_errors.c:track_error_position_across_statements error
+match (n) return n
+=== ;
+m atch (n) return n
+=== ;
+match (d) return d
+=== ;
+match (bc e) return a
+=== check_expression.c:parse_simple_unary_operators ok
+RETURN -1, +1, NOT false
+=== check_expression.c:parse_simple_binary_operators ok
+RETURN a-1, 1 / b, c STARTS WITH 'foo', d =~ '.*', e = 1
+=== check_expression.c:parse_unary_and_binary_operators ok
+RETURN NOT 1 - 2 AND 3
+=== check_expression.c:parse_comparison_operators ok
+RETURN a < 1, 4 > b > 2, 2 <= c >= 5
+=== check_expression.c:parse_apply ok
+RETURN foo(bar, baz), sum(DISTINCT a), count(*), count(DISTINCT *)
+=== check_expression.c:parse_namespaced_apply ok
+RETURN fuz .foo(bar, baz)
+=== check_expression.c:parse_subscript ok
+RETURN foo[n]
+=== check_expression.c:parse_slice ok
+RETURN foo[1..5], bar[..n+5], baz[..]
+=== check_expression.c:parse_subscript_list_with_in_operator ok
+RETURN 3 IN [[1,2,3]][0] AS r
+=== check_foreach.c:parse_foreach ok
+/*MATCH*/ FOREACH (x IN [1,2,3] | SET n.foo = x REMOVE n.bar)
+=== check_list_comprehensions.c:parse_empty_list_comprehension ok
+RETURN [ x in list /* nothing */ ]
+=== check_list_comprehensions.c:parse_full_list_comprehension ok
+RETURN [x in list WHERE x.foo < 10 | x.bar ]
+=== check_list_comprehensions.c:parse_filter ok
+RETURN filter(x in list WHERE x.foo < 10)
+=== check_list_comprehensions.c:parse_extract ok
+RETURN extract(x in list | x.bar)
+=== check_list_comprehensions.c:parse_all ok
+RETURN all(x in list WHERE x.foo < 10)
+=== check_list_comprehensions.c:parse_any ok
+RETURN any(x in list WHERE x.foo < 10)
+=== check_list_comprehensions.c:parse_single ok
+RETURN single(x in list WHERE x.foo < 10)
+=== check_list_comprehensions.c:parse_none ok
+RETURN none(x in list WHERE x.foo < 10)
+=== check_load_csv.c:parse_load_csv ok
+LOAD CSV FROM 'file:///movies.csv' AS m RETURN m
+=== check_load_csv.c:parse_load_csv_with_headers ok
+LOAD CSV WITH HEADERS FROM {source} AS m RETURN m
+=== check_load_csv.c:parse_load_csv_with_field_terminator ok
+LOAD CSV FROM {source} AS m FIELDTERMINATOR '|' RETURN m
+=== check_map_projection.c:parse_map_project_none ok
+RETURN a{} AS x
+=== check_map_projection.c:parse_map_project_multiple_selectors ok
+RETURN map{x: 1, .y, z, .*}
+=== check_match.c:parse_simple_match ok
+MATCH (n)-[:KNOWS]->(f) RETURN f
+=== check_match.c:parse_simple_optional_match ok
+OPTIONAL MATCH (n) RETURN n
+=== check_match.c:parse_match_with_predicate ok
+MATCH (n) WHERE n:Foo RETURN n
+=== check_match.c:parse_match_with_using_index_hint ok
+MATCH (n:Foo) USING INDEX n:Foo(bar) RETURN n
+=== check_match.c:parse_match_with_using_join_hint ok
+MATCH (n), (m) USING JOIN ON n, m RETURN n
+=== check_match.c:parse_match_with_using_scan_hint ok
+MATCH (n:Foo) USING SCAN n:Foo RETURN n
+=== check_merge.c:parse_simple_merge ok
+MERGE (n)-[:KNOWS]->(f) RETURN f
+=== check_merge.c:parse_merge_with_on_match_action ok
+MERGE (n:Foo) ON MATCH SET n.bar = 'baz' RETURN n
+=== check_merge.c:parse_merge_with_on_create_action ok
+MERGE (n:Foo) ON CREATE SET n.bar = 'baz', n:Bar RETURN n
+=== check_merge.c:parse_merge_with_multiple_actions ok
+MERGE (n:Foo) ON CREATE SET n.bar = 'baz' ON MATCH SET n.bar = 'foo' RETURN n
+=== check_pattern.c:parse_single_node ok
+MATCH (n) RETURN n
+=== check_pattern.c:parse_labeled_node ok
+MATCH (n:Foo) RETURN n
+=== check_pattern.c:parse_multiple_labeled_node ok
+MATCH (n:Foo:Bar) RETURN n
+=== check_pattern.c:parse_node_with_map_props ok
+MATCH (n:Person {name: 'Hunter'}) RETURN n
+=== check_pattern.c:parse_node_with_param_props ok
+MATCH (n:Person {param}) RETURN n
+=== check_pattern.c:parse_single_rel ok
+MATCH (n)-[:Foo]->(m) RETURN n
+=== check_pattern.c:parse_varlength_rel ok
+MATCH (n)-[r:Foo*]-(m) RETURN n
+=== check_pattern.c:parse_varlength_rel_with_bounded_start ok
+MATCH (n)<-[r:Foo*5..]-(m) RETURN n
+=== check_pattern.c:parse_varlength_rel_with_bounded_end ok
+MATCH (n)<-[r:Foo*..9]->(m) RETURN n
+=== check_pattern.c:parse_varlength_rel_with_fixed_range ok
+MATCH (n)<-[r:Foo*7]->(m) RETURN n
+=== check_pattern.c:parse_rel_with_map_props ok
+RETURN (n)-[:Foo {start:1999, end:2000}]->(m) AS p
+=== check_pattern.c:parse_rel_with_param_props ok
+RETURN (n)-[:Foo {param}]->(m) AS p
+=== check_pattern.c:parse_named_path ok
+MATCH p = (n)-[:Foo]->(m) RETURN p
+=== check_pattern.c:parse_shortest_path ok
+MATCH p = shortestPath((n)-[:Foo]->(m)) RETURN n
+=== check_pattern.c:parse_all_shortest_paths ok
+RETURN allShortestPaths((n)-[:Foo]->(m)) AS p
+=== check_pattern_comprehension.c:parse_simple_pattern_comprehension ok
+RETURN [ (a)-->(b) | b.name ]
+=== check_reduce.c:parse_reduce ok
+RETURN reduce(a = 0, b in list | a + b)
+=== check_remove.c:parse_remove_label ok
+/*MATCH*/ REMOVE n:Foo, m:Bar:Baz
+=== check_remove.c:parse_remove_property ok
+/*MATCH*/ REMOVE n.foo, m.bar.baz
+=== check_return.c:parse_simple_return ok
+/* MATCH */ RETURN 1 AS x, 'bar' AS y
+=== check_return.c:parse_distinct_return ok
+/* MATCH */ RETURN DISTINCT 1 AS x, 'bar' AS y
+=== check_return.c:parse_return_including_existing ok
+/* MATCH */ RETURN *, 1 AS x, 'bar' AS y
+=== check_return.c:parse_return_and_order_by ok
+RETURN 1 AS x, 'bar' AS y ORDER BY x DESC, y ASC, z.prop + 10
+=== check_return.c:parse_return_and_skip ok
+RETURN *, 1 AS x, 'bar' AS y SKIP 10
+=== check_return.c:parse_return_and_skip_limit ok
+RETURN *, 1 AS x, 'bar' AS y SKIP 10 LIMIT 5
+=== check_set.c:parse_set_property ok
+/*MATCH*/ SET n.foo = bar
+=== check_set.c:parse_set_all_properties ok
+/*MATCH*/ SET n = {foo: bar}
+=== check_set.c:parse_set_nested_property ok
+/*MATCH*/ SET n.foo.bar = baz
+=== check_set.c:parse_set_expression_property ok
+/*MATCH*/ SET (n.foo).bar = baz
+=== check_set.c:parse_merge_properties ok
+/*MATCH*/ SET n += {foo: bar}
+=== check_set.c:parse_set_labels ok
+/*MATCH*/ SET n:Foo:Bar
+=== check_statement.c:parse_statement_with_no_options ok
+RETURN 1
+=== check_statement.c:parse_statement_with_cypher_option ok
+CYPHER RETURN 1
+=== check_statement.c:parse_statement_with_cypher_option_containing_version ok
+CYPHER 3.0 RETURN 1
+=== check_statement.c:parse_statement_with_cypher_option_containing_params ok
+CYPHER runtime=fast RETURN 1
+=== check_statement.c:parse_statement_with_cypher_option_containing_version_and_params ok
+CYPHER 2.3 runtime=fast planner=slow RETURN 1
+=== check_statement.c:parse_statement_with_explain_option ok
+EXPLAIN RETURN 1
+=== check_statement.c:parse_statement_with_profile_option ok
+PROFILE RETURN 1
+=== check_statement.c:parse_statement_with_multiple_options ok
+CYPHER 3.0 PROFILE RETURN 1
+=== check_union.c:parse_union ok
+RETURN 1 UNION RETURN 2
+=== check_union.c:parse_union_all ok
+MATCH (x:Foo) RETURN x UNION ALL MATCH (x:Bar) RETURN x
+=== check_unwind.c:parse_unwind ok
+UNWIND [1,2,3] AS x RETURN x
+=== check_with.c:parse_simple_with ok
+WITH 1 AS x, 'bar' AS y RETURN x, y
+=== check_with.c:parse_distinct_with ok
+WITH DISTINCT 1 AS x, 'bar' AS y RETURN x, y
+=== check_with.c:parse_with_including_existing ok
+WITH *, 1 AS x, 'bar' AS y RETURN x, y
+=== check_with.c:parse_with_and_order_by ok
+WITH 1 AS x, 'bar' AS y ORDER BY x DESC, y ASC, z.prop + 10
+=== check_with.c:parse_with_and_skip ok
+WITH *, 1 AS x, 'bar' AS y SKIP 10
+=== check_with.c:parse_with_and_skip_limit ok
+WITH *, 1 AS x, 'bar' AS y SKIP 10 LIMIT 5
+=== check_with.c:parse_with_and_predicate ok
+WITH * WHERE n.foo > 10

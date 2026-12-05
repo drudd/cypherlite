@@ -212,7 +212,10 @@ static int lexOne(CypherParse *p, CypherToken *pOut){
     case ',':  pOut->n=1; advance(p,1); return CYPH_TK_COMMA;
     case ':':  pOut->n=1; advance(p,1); return CYPH_TK_COLON;
     case ';':  pOut->n=1; advance(p,1); return CYPH_TK_SEMI;
-    case '|':  pOut->n=1; advance(p,1); return CYPH_TK_PIPE;
+    case '|':
+      if( c2=='|' ){ pOut->n=2; advance(p,2); return CYPH_TK_CONCAT; }
+      pOut->n=1; advance(p,1); return CYPH_TK_PIPE;
+    case '&':  pOut->n=1; advance(p,1); return CYPH_TK_AMP;
     case '*':  pOut->n=1; advance(p,1); return CYPH_TK_STAR;
     case '/':  pOut->n=1; advance(p,1); return CYPH_TK_SLASH;
     case '%':  pOut->n=1; advance(p,1); return CYPH_TK_PERCENT;
@@ -236,7 +239,7 @@ static int lexOne(CypherParse *p, CypherToken *pOut){
       pOut->n=1; advance(p,1); return CYPH_TK_GT;
     case '!':
       if( c2=='=' ){ pOut->n=2; advance(p,2); return CYPH_TK_NE; }
-      break;
+      pOut->n=1; advance(p,1); return CYPH_TK_BANG;
     case '+':
       if( c2=='=' ){ pOut->n=2; advance(p,2); return CYPH_TK_PLUSEQ; }
       pOut->n=1; advance(p,1); return CYPH_TK_PLUS;

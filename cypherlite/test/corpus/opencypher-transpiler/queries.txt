@@ -1,0 +1,363 @@
+# Microsoft openCypherTranspiler tests
+# https://github.com/microsoft/openCypherTranspiler (MIT)
+# Extracted by cypherlite/tool/extract-corpus.py; do not edit.
+# Each case starts with "=== ID ok|error"; "=== ;" separates statements.
+=== LogicalPlannerTest.cs:139 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+RETURN p.Name, m.Title
+=== LogicalPlannerTest.cs:151 ok
+MATCH (p:Person)-[r:REVIEWED]->(m:Movie)
+OPTIONAL MATCH (p)<-[:FOLLOWS]-(p2:Person)-[r2:REVIEWED]->(m)
+return p.Name as Name1, p2.Name as Name2, m.Title as Title, r.Rating as Rating1, r2.Rating as Rating2
+=== LogicalPlannerTest.cs:171 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p, m
+OPTIONAL MATCH (p)-[d:DIRECTED]->(m)
+RETURN p.Name, m.Title
+=== LogicalPlannerTest.cs:186 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie), (p)-[p2:PRODUCED]->(m)
+MATCH (p)-[p2:PRODUCED]->(m)
+OPTIONAL MATCH (p)-[d:DIRECTED]->(m)
+RETURN p.Name, m.Title
+=== LogicalPlannerTest.cs:201 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie), (p)-[p2:PRODUCED]->(m)
+WITH a.Roles as ActedRoles, p, m
+OPTIONAL MATCH (p)-[d:REVIEWED]->(m)
+WITH d.Summary as ReviewSummary, d.Rating as ReviewRating, p, m, ActedRoles
+RETURN p.Name, m.Title, ActedRoles, ReviewRating, ReviewSummary
+=== LogicalPlannerTest.cs:217 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p as m, m as p
+MATCH (m)-[a:DIRECTED]->(p)
+RETURN m.Name, p.Title
+=== LogicalPlannerTest.cs:231 ok
+MATCH (p:Person)-[:REVIEWED]->(m:Movie)
+MATCH (p2:Person)-[:REVIEWED]->(m2:Movie)
+MATCH (p:Person)-[:FOLLOWS]->(p2:Person)
+RETURN p.Name as Name1, m.Title as Title1, p2.Name as Name2, m2.Title as Title2
+=== LogicalPlannerTest.cs:245 ok
+MATCH (p:Person), (m:Movie)
+RETURN p.Name as Name1, m.Title as Title1
+=== LogicalPlannerTest.cs:257 ok
+MATCH (p:Person)-[:REVIEWED]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name
+=== LogicalPlannerTest.cs:270 ok
+MATCH (p:Person)
+OPTIONAL MATCH (p:Person)-[:REVIEWED]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name
+=== LogicalPlannerTest.cs:286 ok
+MATCH (p:Person)
+OPTIONAL MATCH (p:Person)-[:REVIEWED]->(m:Movie)
+WITH p, m
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name
+=== LogicalPlannerTest.cs:303 ok
+MATCH (p:Person)
+RETURN p.Name as Name
+LIMIT 5
+=== LogicalPlannerTest.cs:316 ok
+MATCH (p:Person)
+RETURN p.Name as Name2
+ORDER BY Name2
+=== LogicalPlannerTest.cs:330 ok
+MATCH (p:Person)
+RETURN p.Name as Name
+ORDER BY p.id
+=== LogicalPlannerTest.cs:343 ok
+MATCH (p:Person)
+RETURN p.Name as Name
+ORDER BY p.Name LIMIT 3
+=== LogicalPlannerTest.cs:363 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH toString(m.Released) as ReleasedStr, m.Released as ReleasedInt
+RETURN toInteger(ReleasedStr) as Released, toFloat(ReleasedStr) as ReleasedFloat, toFloat(ReleasedStr)/10.0 as ReleasedDouble, toBoolean("true") as ReleasedBool, toFloat(ReleasedStr)+ReleasedInt as ReleasedFloat2
+=== LogicalPlannerTest.cs:382 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p, m, toString(m.Released) as ReleasedStr
+WITH p, m, tointeger(ReleasedStr) as ReleasedInt
+WHERE ReleasedInt > 1998
+RETURN p.Name, m.Title, ReleasedInt, (ReleasedInt >= 1998) and (ReleasedInt <= 2000) as IsBetween98and00
+=== LogicalPlannerTest.cs:411 ok
+match (n: Person), (m: Movie)
+where n.Name = 'Tom Hanks'
+with n, m
+optional match(n)-[:ACTED_IN]-(m)
+with n, m
+match(n)-[:ACTED_IN]-(m)
+return distinct n.Name, m.Title
+=== LogicalPlannerTest.cs:429 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)<-[:ACTED_IN]-(p2:Person)
+RETURN p.Name AS Name, p2.Name as CoStarName
+=== LogicalPlannerTest.cs:455 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie), (p)-[p2:PRODUCED]->(m)
+MATCH (p)-[p2:PRODUCED]->(m)
+OPTIONAL MATCH (p)-[d:DIRECTED]->(m)
+RETURN p
+=== LogicalPlannerTest.cs:475 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie), (p2:Person)-[a:ACTED_IN]->(m2:Movie)
+RETURN p.Name, m.Title
+=== LogicalPlannerTest.cs:493 ok
+MATCH (p:Person)<-[a:ACTED_IN]-(m:Movie)
+RETURN p.Name, m.Title
+=== LogicalPlannerTest.cs:517 ok
+MATCH (p:Actor)
+RETURN p.Name
+=== LogicalPlannerTest.cs:531 ok
+MATCH (p:Person)-[:Performed]-(m:Movie)
+RETURN p.Name
+=== SQLRendererTest.cs:188 ok
+MATCH (n) DETACH DELETE n
+=== SQLRendererTest.cs:366 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name, m.Title as Title
+=== SQLRendererTest.cs:380 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie), (p2:Person)-[:ACTED_IN]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name, m.Title as Title, p2.Name as CoStarName
+=== SQLRendererTest.cs:395 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p.Name as PersonName, m.Title as MovieTitle, CASE WHEN p.Name = 'Tom Hanks' THEN 1 WHEN p.Name starts with 'Tom' THEN 2 WHEN p.Name starts with 'T' THEN 3 ELSE 0 END as NameFlag
+WHERE PersonName starts with 'T'
+RETURN PersonName, MovieTitle,NameFlag, 
+CASE WHEN PersonName = 'Tom Hanks' THEN 1 WHEN PersonName starts with 'Tom' THEN 2 WHEN PersonName starts with 'T' THEN 3 ELSE 0 END as NameFlag2
+=== SQLRendererTest.cs:407 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p as m, m as p
+MATCH (m)-[a:DIRECTED]->(p)
+RETURN m.Name as Name, p.Title as Title, Case when m.Name = 'Tom Hanks' then 'This is Tom Hanks' else 'This is not Tom Hanks' end as Flag
+=== SQLRendererTest.cs:419 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p as m, m as p
+MATCH (m)-[a:DIRECTED]->(p)
+RETURN m.Name as Name, p.Title as Title, 
+Case when m.Name = 'Tom Hanks' then 1.1 else 'This is not Tom Hanks' end as Flags
+=== SQLRendererTest.cs:443 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+OPTIONAL MATCH (p)-[d:DIRECTED]->(m)
+WITH p, a, m, d
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name, m.Title as Title, count(d) > 0 as IsDirector
+=== SQLRendererTest.cs:457 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+OPTIONAL MATCH (p)-[d:DIRECTED]->(m) WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name, m.Title as Title, count(d) > 0 as IsDirector
+=== SQLRendererTest.cs:467 ok
+match (p:Person) where p.Name = 'Tom Hanks' or p.Name = 'Meg Ryan'
+optional match (p:Person)-[:ACTED_IN]-(m:Movie) where p.Name = 'Meg Ryan'
+optional match (p:Person)-[:ACTED_IN]->(m) where p.Name = 'Tom Hanks'
+return p.Name as Name, m.Title as Title
+=== SQLRendererTest.cs:478 ok
+match (p:Person) where p.Name = 'Tom Hanks' or p.Name = 'Meg Ryan'
+optional match (p:Person)-[:ACTED_IN]-(m1:Movie) where p.Name = 'Meg Ryan'
+optional match (p:Person)-[:ACTED_IN]->(m2:Movie) where p.Name = 'Tom Hanks'
+return p.Name as Name, m1.Title as Title1, m2.Title as Title2
+=== SQLRendererTest.cs:494 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+RETURN DISTINCT p.Name as Name
+=== SQLRendererTest.cs:504 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH DISTINCT p
+RETURN p.Name as Name
+=== SQLRendererTest.cs:518 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+RETURN p.Name as Name, Count(Distinct m.Title) as TitleCount
+ORDER BY Name
+LIMIT 20
+=== SQLRendererTest.cs:529 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH DISTINCT m.Title as Title, p.Name as Name
+ORDER BY Title ASC, Name DESC
+LIMIT 20
+WHERE Title <> 'A'
+RETURN  Title, Name
+=== SQLRendererTest.cs:543 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH m.Title as Title, p.Name as Name 
+WHERE Title <> 'A'
+RETURN DISTINCT Title, Name
+ORDER BY Title, Name DESC
+LIMIT 20
+=== SQLRendererTest.cs:560 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH DISTINCT m.Title as Title, p.Name as Name
+WHERE a.Title <> 'A'
+RETURN Title, Name
+=== SQLRendererTest.cs:582 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH DISTINCT m.Title as Title, p.Name as Name
+WHERE TitleNotExist <> 'A'
+RETURN  Title, Name
+=== SQLRendererTest.cs:605 ok
+MATCH (p:Person)-[:ACTED_IN]-(m:Movie)
+WHERE p.Name in ['Tom Hanks', 'Meg Ryan'] and m.Released >= 1990
+RETURN p.Name as Name, p.Name in ['Tom Hanks', 'Meg Ryan'] as NameChecksOut, m.Title AS Title, m.Released % 100 as ReleasedYear2Digit, m.Released - 2000 as YearSinceY2k, m.Released * 1 / 1 ^ 1 AS TestReleasedYear
+=== SQLRendererTest.cs:629 ok
+MATCH (p:Person)
+WHERE p.Name contains 'Tom' OR left(p.Name, 3) = 'Meg' OR right(p.Name, 3) = 'nks'
+RETURN p.Name as Name, toLower(p.Name) as LName, toUpper(p.Name) as UName, size(p.Name) as NameSize, 
+        trim(' ' + p.Name + ' ') AS TrimmedName,
+        ltrim(' ' + p.Name + ' ') AS LTrimmedName,
+        rtrim(' ' + p.Name + ' ') AS RTrimmedName
+=== SQLRendererTest.cs:654 ok
+MATCH (p:Person)-[r:REVIEWED]->(m:Movie)
+return m.Title as Title, AVG(r.Rating) as AvgRating, MAX(r.Rating) as HighestRating, MIN(r.Rating) as LowestRating, COUNT(r.Rating) as NumberOfReviews, SUM(r.Rating) as TotalRating, COUNT(r.Rating) / SUM(r.Rating) as AvgRating2
+=== SQLRendererTest.cs:664 ok
+MATCH (p:Person)-[r:REVIEWED]->(m:Movie)
+return COUNT(r.Rating) as NumberOfRatings, COUNT(DISTINCT(r.Rating)) as NumberOfUniqueRatings, COUNT(DISTINCT(m)) as NumberOfUniqueMovies
+=== SQLRendererTest.cs:676 ok
+MATCH (p:Person)-[r:REVIEWED]->(m:Movie)
+WITH m.Title as Title, STDEV(r.Rating) as RatingStdDev, STDEVP(r.Rating) as RatingStdDevP, COUNT(DISTINCT(p)) AS PopSize
+WHERE PopSize > 1
+RETURN Title, RatingStdDev, RatingStdDevP, PopSize
+=== SQLRendererTest.cs:689 ok
+MATCH (p:Person)-[r:REVIEWED]->(m:Movie)
+return COUNT(MAX(r.Rating)) as CountOfMaxRatings
+=== SQLRendererTest.cs:712 ok
+MATCH (p:Person)-[:FOLLOWS]->(p2:Person)
+return p.Name as Name1, p2.Name as Name2
+=== SQLRendererTest.cs:721 ok
+MATCH (p:Person)<-[:FOLLOWS]-(p2:Person)
+return p.Name as Name1, p2.Name as Name2
+=== SQLRendererTest.cs:730 ok
+MATCH (p:Person)-[:DIRECTED]-(m:Movie)
+return p.Name as Name, m.Title as Title
+=== SQLRendererTest.cs:737 ok
+MATCH (m:Movie)-[:DIRECTED]-(p:Person)
+return p.Name as Name, m.Title as Title
+=== SQLRendererTest.cs:746 ok
+MATCH (p:Person)<-[:DIRECTED]-(m:Movie)
+return p.Name as Name, m.Title as Title
+=== SQLRendererTest.cs:763 ok
+MATCH (p:Person)-[:FOLLOWS]-(p2:Person)
+return p.Name as Name1, p2.Name as Name2
+=== SQLRendererTest.cs:782 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH  p.Name as Name, m.Title as Title
+ORDER BY Name
+LIMIT 11
+RETURN Name
+=== SQLRendererTest.cs:794 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)  
+RETURN p.Name as Name, m.Title as Title
+ORDER BY Name
+LIMIT 11
+=== SQLRendererTest.cs:805 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+WITH p.Name+"B" AS Name2, m.Title AS Title
+ORDER BY m.Tagline, Name2, m.Title ASC
+LIMIT 10
+Where p.Name starts with 'T' and Name2 starts with 'T'
+RETURN Name2, Title
+=== SQLRendererTest.cs:820 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+WITH p.Name AS Name2, m.Title AS Title
+RETURN Name2, Title
+ORDER BY Name2
+LIMIT 20
+=== SQLRendererTest.cs:833 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WHERE p.Name = 'Tom Hanks'
+RETURN p.Name as Name2 ,m.Title as Title
+ORDER BY Name2
+LIMIT 20
+=== SQLRendererTest.cs:850 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WHERE p.Name starts with 'M'
+WITH  p.Name as Name, m.Title as Title
+RETURN Name
+=== SQLRendererTest.cs:861 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH  p.Name as Name, m.Title as Title, m.Tagline as Tagline
+WHERE Name starts with 'Bill' and m.Title starts with 'A'
+RETURN Name, Title, Tagline
+=== SQLRendererTest.cs:874 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH  DISTINCT p.Name as Name, m.Title as Title, m.Tagline as Tagline, p
+WHERE p.Name starts with 'Bill' and Title starts with 'A'
+RETURN Name, Title, Tagline
+=== SQLRendererTest.cs:885 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH  p.Name as Name, COUNT(m.Title) as MovieCount
+WHERE Name starts with 'Bill' and MovieCount >= 3
+RETURN Name, MovieCount
+=== OpenCypherParserTest.cs:39 ok
+MATCH (person:Person)-[r:KNOWS]->(friend:Person)
+WITH toFloat(r.score + r.score_delta) AS score2, friend.Name, person.level AS number
+WHERE friend.Name='bnitta' OR (person.number >= 1 AND person.number <= 10)
+RETURN sum(score2), avg(score2+1) AS scoreShift1
+=== OpenCypherParserTest.cs:53 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE (p.Name = 'Meg Ryan' OR p.Name = 'Tom Hanks') AND m.Title = 'Apollo 13'
+RETURN m.Title AS Title, p.Name AS Name
+=== OpenCypherParserTest.cs:70 ok
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE (p.Name = 'Meg Ryan' OR p.Name = 'Tom Hanks') AND m.Title = 'Apollo 13'
+RETURN m.Title AS Title, p.Name AS Name
+ORDER BY m.Title
+LIMIT 5
+=== OpenCypherParserTest.cs:93 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+MATCH (p)-[d:DIRECTED]->(m)
+MATCH (p)-[a]->(m2:Movie)
+RETURN p.Name, m.Title
+=== OpenCypherParserTest.cs:106 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p, m
+MATCH (p)-[d:DIRECTED]->(m)
+RETURN p.Name, m.Title
+=== OpenCypherParserTest.cs:119 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+OPTIONAL MATCH (p)-[d:DIRECTED]->(m)
+RETURN p.Name, m.Title
+=== OpenCypherParserTest.cs:131 ok
+match (p:Person)
+where p.Name = 'Tom Hanks'
+optional match (p)-[:ACTED_IN]-(m:Movie)
+with p, m
+where p.Name = 'Tom Hanks'
+return p.Name, m.Title
+=== OpenCypherParserTest.cs:162 ok
+MATCH (p:Person)
+WHERE p.Name in ['Tom Hanks', 'Meg Ryan']
+RETURN p.Name as Name
+=== OpenCypherParserTest.cs:178 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WHERE p.Name STARTS WITH 'Tom' AND (m.Title CONTAINS '13' OR m.Title ENDS WITH 'Mail')
+RETURN toUpper(p.Name) as NameCapital, toLower(m.Title) as TitleLC
+=== OpenCypherParserTest.cs:206 ok
+MATCH (p)-[:ACTED_IN]-(m:Movie)
+RETURN p.Name AS Name, m.Title as Title
+=== OpenCypherParserTest.cs:224 ok
+MATCH (p:Person)-[somewhatlinkedto]-(m:Movie)
+RETURN p.Name AS Name, m.Title as Title
+=== OpenCypherParserTest.cs:246 ok
+MATCH (p:Person)-[a:ACTED_IN]->(m:Movie)
+WITH p, m.Title as ActedMovieTitle
+MATCH (p)-[d:DIRECTED]->(m:Movie)
+RETURN p.Name, m.Title AS DirectedMovieTitle, ActedMovieTitle
+=== OpenCypherParserTest.cs:266 ok
+MATCH (p:Person)
+RETURN p.Name, p.Name
+=== OpenCypherParserTest.cs:284 ok
+MATCH (person:Person {name:'jerrylia'})-[r:KNOWS]->(friend:Person)
+WITH toFloat(r.score + r.score_delta) AS score2
+WHERE friend.Name='bnitta'
+RETURN sum(score2), avg(score2+1) AS scoreShift1
+=== OpenCypherParserTest.cs:304 ok
+match (p:Person), (m:Movie)
+optional match (p)-[:ACTED_IN]->(m)
+match (p)-[:ACTED_IN]->(m)
+return p.Name, m.Title
+=== OpenCypherParserTest.cs:314 ok
+MATCH cannot follow OPTIONAL MATCH
+=== OpenCypherParserTest.cs:325 ok
+MATCH (person:Person)-[r:KNOWS]->(friend:Person)
+WITH toFloat(r.score + r.score_delta) AS score2, friend.Name, person.level AS number
+WHERE friend.Name='bnitta' OR (person.number >= 1 AND person.number <= 10)
+RETURN sum(score2), avg(score2+1) AS scoreShift1, 
+    case when friend.Name = 'bnitta' then 1 else 0 end as friendFlag

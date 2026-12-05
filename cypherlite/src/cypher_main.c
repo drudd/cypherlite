@@ -665,6 +665,30 @@ int sqlite3CypherTranslate(
   return rc;
 }
 
+/*
+** Parse zCypher without translating it: SQLITE_OK if it is valid Cypher
+** syntax that Cypherlite understands, else an error with *pzErrOut set.
+*/
+int sqlite3CypherParseOnly(sqlite3 *db, const char *zCypher, char **pzErrOut){
+  CypherParse parse;
+  CypherStr schemaSql;
+  int rc;
+  *pzErrOut = 0;
+  cypherParseInit(&parse, db, zCypher);
+  cypherStrInit(&schemaSql);
+  if( cypherParseSchema(&parse, &schemaSql) ){
+    rc = parse.rc;
+  }else{
+    rc = cypherParse(&parse);
+  }
+  if( rc!=SQLITE_OK && parse.zErrMsg ){
+    *pzErrOut = sqlite3_mprintf("%s", parse.zErrMsg);
+  }
+  cypherStrFree(&schemaSql);
+  cypherParseFree(&parse);
+  return rc;
+}
+
 /* ----------------------------------------------------------------- */
 /* Module init. Registers helper SQL functions and ensures the graph  */
 /* schema is reachable. Called from sqlite3BuiltinExtensions[].        */

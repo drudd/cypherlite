@@ -109,7 +109,13 @@ void cypherStrFree(CypherStr*);
 #define CYPH_EXPR_QUANT      34  /* all/any/none/single (iOp 0..3) (zStr IN pLeft WHERE pRight) */
 #define CYPH_EXPR_REDUCE     35  /* reduce(zStr = pLeft, azKeys[0] IN pList[0] | pList[1]) */
 #define CYPH_EXPR_MAPPROJ    36  /* pLeft {items}: azKeys[i] (".*" for all) and pList */
-#define CYPH_EXPR_PATCOMP    37  /* [pPattern WHERE pRight | pList[0]] */
+#define CYPH_EXPR_PATCOMP    37  /* [pPattern WHERE pRight | pList[0]]; iOp 1: EXISTS { },
+                                 ** 2: COUNT { }, 3: COLLECT { } (patterns in pPattern or
+                                 ** pList, WHERE in pRight, COLLECT's value in pLeft) */
+/* A label expression (n:A|B, (n:!A), n:%) is a tree of CYPH_EXPR_AND, OR
+** and NOT over CYPH_EXPR_LABEL_TEST leaves (zStr, no pLeft) and
+** CYPH_EXPR_STAR (any label). n:<expr> in an expression is a LABEL_TEST
+** with pLeft = n, zStr = NULL and the tree in pRight. */
 
 struct CypherExpr {
   int eOp;
@@ -138,6 +144,8 @@ struct CypherNodePat {
   int nLabel;
   char **azLabels;
   CypherExpr *pProps;  /* MAP expression, or NULL */
+  CypherExpr *pLabelExpr; /* label expression other than :A:B, or NULL */
+  CypherExpr *pWhere;  /* (n WHERE ...), until moved to the clause */
 };
 
 /*
@@ -153,6 +161,7 @@ struct CypherRelPat {
   int iMax;           /* -1 for unbounded */
   int bVarLen;        /* 1 if * was given */
   CypherExpr *pProps;
+  CypherExpr *pWhere;  /* -[r WHERE ...]-, until moved to the clause */
 };
 
 /*
@@ -311,6 +320,9 @@ void cypherParseError(CypherParse*, const char *zFmt, ...);
 #define CYPH_TK_PLUSEQ     31  /* += */
 #define CYPH_TK_REGEX      32  /* =~ */
 #define CYPH_TK_CARET      33  /* ^ */
+#define CYPH_TK_BANG       34  /* ! (label negation) */
+#define CYPH_TK_AMP        35  /* & (label conjunction) */
+#define CYPH_TK_CONCAT     36  /* || */
 
 /* keywords -- shared range; the lexer maps a known identifier to one of these */
 #define CYPH_KW_MATCH      100
@@ -366,6 +378,7 @@ int cypherIsCypherKeyword(const char *z, int n);
 ** success; on error sets p->zErrMsg and returns a non-zero code.
 */
 int cypherParse(CypherParse *p);
+int sqlite3CypherParseOnly(sqlite3*, const char *zCypher, char **pzErrOut);
 
 /*
 ** Schema commands (CREATE/DROP INDEX and CONSTRAINT). Returns 1 and writes

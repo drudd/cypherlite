@@ -16,6 +16,7 @@ namespace eval report {
 proc report::add {suite id chapter title status reason} {
   variable results
   lappend results [list $suite $id $chapter $title $status $reason]
+  if {[string match parse/* $suite]} return   ;# a second view of corpus/*
   set label [expr {$title ne "" ? "$chapter: $title" : $chapter}]
   puts [format "%-4s  %-28s %s" $status $id $label]
   if {$status ne "PASS" && $reason ne ""} {
@@ -42,13 +43,16 @@ proc report::MdEscape {s {max 300}} {
   return $s
 }
 
-proc report::markdown {suites {maxDetail 300}} {
+# Corpus suites list only their failures (they have thousands of tests);
+# with full 0, suites list no tests at all, only their counts.
+proc report::markdown {suites {maxDetail 300} {full 1}} {
   variable results
   set md "# Cypherlite test report\n\n"
-  append md "| Suite | Passed | Failed | Total |\n|---|---:|---:|---:|\n"
+  append md "| Suite | Passed | Failed | Total | Passing |\n|---|---:|---:|---:|---:|\n"
   foreach suite $suites {
     lassign [report::counts $suite] p f
-    append md "| $suite | $p | $f | [expr {$p + $f}] |\n"
+    set pct [expr {$p + $f ? 100.0 * $p / ($p + $f) : 0}]
+    append md "| $suite | $p | $f | [expr {$p + $f}] | [format %.1f $pct]% |\n"
   }
   append md "\n"
 
@@ -74,10 +78,14 @@ proc report::markdown {suites {maxDetail 300}} {
       append md "\n"
     }
 
+    if {!$full} continue
+    set failuresOnly [regexp {^(corpus|parse)/} $suite]
+    if {$failuresOnly} { append md "Failed tests:\n\n" }
     append md "| Result | Test | Chapter | Example | Details |\n|---|---|---|---|---|\n"
     foreach r $results {
       lassign $r s id ch title status reason
       if {$s ne $suite} continue
+      if {$failuresOnly && $status eq "PASS"} continue
       set mark [expr {$status eq "PASS" ? "✅ pass" : "❌ fail"}]
       append md "| $mark | `$id` | [report::MdEscape $ch] | [report::MdEscape $title] | [report::MdEscape $reason $maxDetail] |\n"
     }
