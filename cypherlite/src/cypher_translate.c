@@ -575,7 +575,7 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
       const char *zSub = zDot ? zDot+1 : 0;
       if( zSub==0 || sqlite3_stricmp(zSub,"statement")==0 || sqlite3_stricmp(zSub,"transaction")==0
        || sqlite3_stricmp(zSub,"realtime")==0 ){
-        int realtime = zSub && sqlite3_stricmp(zSub,"realtime")==0 && nArg(e)==0;
+        int realtime = zSub && sqlite3_stricmp(zSub,"realtime")==0;
         if( nArg(e)>1 ){ cypherParseError(t->p, "%s() takes at most one argument", zFn); return; }
         cypherStrAppendf(o, "%s('%s'", realtime ? "cypher_temporal_realtime" : "cypher_temporal", azType[k]);
         if( nArg(e)==1 ){ cypherStrAppend(o, ",", 1); emitExpr(t, o, a0); }
@@ -668,7 +668,7 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     return;
   }
   if( sqlite3_stricmp(zFn,"timestamp")==0 && nArg(e)==0 ){
-    cypherStrAppend(o, "CAST(unixepoch('subsec')*1000 AS INTEGER)", -1);
+    cypherStrAppend(o, "cypher_timestamp()", -1);   /* the statement's time */
     return;
   }
 

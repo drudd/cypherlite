@@ -1111,7 +1111,7 @@ static int procRowid(sqlite3_vtab_cursor *pCur, sqlite3_int64 *pRowid){
   return SQLITE_OK;
 }
 
-static sqlite3_module procModule = {
+static const sqlite3_module procModule = {
   0,               /* iVersion */
   procConnect,     /* xCreate */
   procConnect,     /* xConnect */
@@ -1256,7 +1256,7 @@ static void bindParams(sqlite3_stmt *pStmt, const char *zNames, int nVal, sqlite
 ** SAVEPOINT cannot be used here: SQLite does not allow one to be opened
 ** while a write statement is running.)
 */
-static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+static void execScript(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3 *db = sqlite3_context_db_handle(ctx);
   CypherConn *pConn = cypherConnGet(db);
   const char *zToken = argc>0 ? (const char*)sqlite3_value_text(argv[0]) : 0;
@@ -1326,6 +1326,23 @@ static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     return;
   }
   sqlite3_result_int(ctx, 0);
+}
+
+/* cypher_exec(token, script, final, names, params...): runs the script that
+** a query which writes compiles to (see cypher_translate.c). Its statements
+** share the outer statement's clock, so that datetime() and timestamp()
+** give one value for the whole Cypher statement. */
+static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CypherConn *pConn = cypherConnGet(sqlite3_context_db_handle(ctx));
+  sqlite3_int64 iSaved;
+  if( pConn==0 ){
+    sqlite3_result_error(ctx, "cypher_exec() is internal to Cypherlite", -1);
+    return;
+  }
+  iSaved = pConn->iExecTime;
+  if( iSaved==0 ) pConn->iExecTime = cypherClockMillis(ctx, 0);
+  execScript(ctx, argc, argv);
+  pConn->iExecTime = iSaved;
 }
 
 /* ------------------------------------------------------------------ */

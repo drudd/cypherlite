@@ -35,6 +35,13 @@ Each release's binaries for Windows and Linux are on the
   include existing nodes.
 - Repeated temporal constructors in a result row share SQLite's timestamp.
   The explicit `.realtime()` form reads the connection's clock on each call.
+- `datetime()`, the other temporal constructors and `timestamp()` give one value
+  for a whole Cypher statement, also in a query that writes, which runs as several
+  SQL statements. `.realtime()` keeps its meaning when it is given an argument.
+- A map with only a time zone, such as `datetime({timezone: '+01:00'})`, gives the
+  current time in that time zone instead of failing with "year is required".
+- A connection on which Cypherlite was not initialized (for example after
+  `sqlite3_reset_auto_extension()`) reports that instead of a schema error.
 - Queries with writes inside aggregating `CALL` subqueries work after a wider query
   has used the same connection. Graph state belongs to its SQLite connection, so
   opening and closing independent connections is safe across threads.

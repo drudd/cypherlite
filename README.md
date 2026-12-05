@@ -29,8 +29,9 @@ the design notes in [`plans/`](plans/).
 
 Prebuilt binaries for Windows (x64) and Linux (x86_64) are on the
 [releases page](https://github.com/faridani/cypherlite/releases). Each
-archive holds the `cypherlite` shell, the library (`cypherlite.dll` and
-`libcypherlite.lib`, or `libcypherlite.so` and `libcypherlite.a`),
+archive holds the `cypherlite` shell, the library (`cypherlite.dll` with its
+import library `cypherlite.lib` and the static `libcypherlite.lib`, or
+`libcypherlite.so` and `libcypherlite.a`),
 `sqlite3.h`, and the Python and Node.js bindings, which find the library
 next to them. What changed in each version is in
 [`CHANGELOG.md`](CHANGELOG.md); `SELECT cypherlite_version();` tells you
@@ -225,7 +226,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **411/411 tests (100%)**. The multigraph tests compare
+The core suite passes **414/414 tests (100%)**. The multigraph tests compare
 complete Cypher results with SQL joins on the same transit graph, including
 parallel tracks, self-loops and an isolated stop. [Multigraph tests](cypherlite/test/cypher_multigraph.test)
 

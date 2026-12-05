@@ -588,7 +588,14 @@ int sqlite3CypherTranslate(
   int rc = cypherEnsureSchema(db);
   if( rc!=SQLITE_OK ){
     if( pzErrOut ){
-      *pzErrOut = sqlite3_mprintf("cypher: cannot bootstrap graph schema (rc=%d)", rc);
+      if( cypherConnGet(db)==0 ){
+        /* sqlite3CypherInit() did not run for this connection, for example
+        ** because the application called sqlite3_reset_auto_extension() */
+        *pzErrOut = sqlite3_mprintf("Cypherlite is not initialized on this connection"
+            " (its auto-extension did not run; call sqlite3CypherInit())");
+      }else{
+        *pzErrOut = sqlite3_mprintf("cypher: cannot bootstrap graph schema (rc=%d)", rc);
+      }
     }
     return rc;
   }

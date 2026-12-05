@@ -125,6 +125,27 @@ do_execsql_test temporal-6.1 {
          datetime.realtime() IS :: ZONED DATETIME;
 } {PT0S true}
 
+# A query that writes runs as several SQL statements; they all see the time
+# of the one Cypher statement, for the constructors and for timestamp().
+do_execsql_test temporal-6.2 {
+  CREATE (a:Clock {t: localtime(), s: timestamp()})
+  WITH a UNWIND range(1, 300000) AS i WITH a, count(i) AS c
+  CREATE (b:Clock {t: localtime(), s: timestamp()})
+  RETURN a.t = b.t, a.s = b.s, c;
+} {true true 300000}
+
+# {timezone: tz} alone is the current time in that time zone.
+do_execsql_test temporal-6.3 {
+  RETURN datetime({timezone: '+01:00'}).offset, datetime({timezone: '+01:00'}) = datetime(),
+         time({timezone: '-05:00'}).offset, localtime({timezone: 'Z'}) = localtime(),
+         date({timezone: '-12:00'}) <= date({timezone: '+14:00'}),
+         datetime.realtime({timezone: '+02:00'}).offset;
+} {+01:00 true -05:00 true true +02:00}
+
+do_catchsql_test temporal-6.4 {
+  RETURN datetime({timezone: 'Europe/Berlin'});
+} {1 {ArgumentError: named time zones are not supported; give the offset, e.g. +01:00}}
+
 # A clause boundary can hold either a date or the same ISO text. DISTINCT
 # keeps both, including when a CASE chooses the type separately for each row.
 do_execsql_test temporal-7.0 {
