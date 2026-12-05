@@ -2,6 +2,13 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
 
+> [!IMPORTANT]
+> **openCypher 9 coverage: 86.9%.** 213 of the 245 example queries in the
+> [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
+> run in Cypherlite and give the reference's results. On the
+> [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
+> 3,520 of 3,897 scenarios pass (90.3%). See [Tests](#tests) for every suite.
+
 Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using Cypher graph language in addition to SQL langauge to extract records and update them (https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
 
 The same database file holds your SQL tables and your graph, so SQL and
