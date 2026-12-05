@@ -16,8 +16,13 @@
 **   cypher_nonneg(x, what)    x, or an error unless x is an integer >= 0
 **   cypher_raise(msg)         raises msg as an error
 **
+** cypherlite_version()       the version of Cypherlite, e.g. "0.1.0"
+**
 ** Internal:
 **   cypher_exec(token, script, final, names, params...)  see fnExec
+**
+** User-defined procedures: CREATE VIRTUAL TABLE "my.proc" USING
+** cypher_procedure(signature, select), see procConnect.
 **
 ** The openCypher 9 reference's example user-defined functions:
 **   org.opencypher.function.example.join(list [, delimiter])
@@ -720,6 +725,388 @@ static void longestFinal(sqlite3_context *ctx){
   p->z = 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* User-defined procedures: the cypher_procedure virtual table module    */
+/* ------------------------------------------------------------------ */
+/*
+**   CREATE VIRTUAL TABLE "my.proc" USING cypher_procedure(
+**     '(name :: STRING?, id :: INTEGER?) :: (city :: STRING?, code :: INTEGER?)',
+**     'SELECT city, code FROM cities WHERE name = :name AND id = :id');
+**
+** defines a procedure for CALL my.proc(...): its SELECT, with the
+** parameters :name and :id (or ?1, ?2) bound to the arguments, gives the
+** output rows. The signature may start with the procedure's name, and ends
+** with :: VOID or :: () for a procedure without outputs.
+**
+** The outputs are the table's columns and the inputs are HIDDEN columns,
+** so the table is a table-valued function: "my.proc"('Stefan', 1). Each
+** column's declared type is its Cypher type, which the translator reads
+** with pragma_table_xinfo() to check arguments and to read outputs.
+*/
+#define PROC_MAX_IN 32
+
+typedef struct ProcVtab ProcVtab;
+struct ProcVtab {
+  sqlite3_vtab base;
+  sqlite3 *db;
+  char *zBody;        /* the SELECT */
+  int nOut, nIn;
+  char **azIn;        /* input names, for binding :name */
+};
+
+typedef struct ProcCursor ProcCursor;
+struct ProcCursor {
+  sqlite3_vtab_cursor base;
+  sqlite3_stmt *pStmt;
+  sqlite3_value *apIn[PROC_MAX_IN];
+  int bEof;
+  sqlite3_int64 iRow;
+};
+
+/* A module argument as written, without its quotes: 'it''s' -> it's */
+static char *procDequote(const char *z){
+  int n = (int)strlen(z), i, j;
+  char *zOut, q;
+  while( n>0 && isspace((unsigned char)z[0]) ){ z++; n--; }
+  while( n>0 && isspace((unsigned char)z[n-1]) ) n--;
+  zOut = sqlite3_malloc(n+1);
+  if( zOut==0 ) return 0;
+  q = n>=2 ? z[0] : 0;
+  if( (q=='\'' || q=='"') && z[n-1]==q ){
+    for(i=1, j=0; i<n-1; i++){
+      zOut[j++] = z[i];
+      if( z[i]==q && z[i+1]==q ) i++;
+    }
+    zOut[j] = 0;
+  }else{
+    memcpy(zOut, z, n);
+    zOut[n] = 0;
+  }
+  return zOut;
+}
+
+/*
+** Parse "name :: TYPE, name :: TYPE = default, ..." from z[0..n) and append
+** "name" 'TYPE'[ HIDDEN], to pCols. Returns the number of entries, or -1.
+*/
+static int procParams(const char *z, int n, int bHidden, sqlite3_str *pCols,
+                      char **azName, int nMax, char **pzErr){
+  int i = 0, nItem = 0;
+  while( i<n ){
+    int s, e, ts, te, depth = 0;
+    while( i<n && (isspace((unsigned char)z[i]) || z[i]==',') ) i++;
+    if( i>=n ) break;
+    if( z[i]=='`' ){
+      s = ++i;
+      while( i<n && z[i]!='`' ) i++;
+      e = i;
+      if( i<n ) i++;
+    }else{
+      s = i;
+      while( i<n && (isalnum((unsigned char)z[i]) || z[i]=='_') ) i++;
+      e = i;
+    }
+    while( i<n && isspace((unsigned char)z[i]) ) i++;
+    if( e==s || i+1>=n || z[i]!=':' || z[i+1]!=':' ){
+      *pzErr = sqlite3_mprintf("expected name :: TYPE in a procedure signature");
+      return -1;
+    }
+    i += 2;
+    while( i<n && isspace((unsigned char)z[i]) ) i++;
+    ts = i;
+    while( i<n && !(depth==0 && (z[i]==',' || z[i]=='=')) ){
+      if( z[i]=='<' || z[i]=='(' ) depth++;
+      if( z[i]=='>' || z[i]==')' ) depth--;
+      i++;
+    }
+    te = i;
+    while( te>ts && isspace((unsigned char)z[te-1]) ) te--;
+    if( i<n && z[i]=='=' ){          /* a default: not used, skip it */
+      while( i<n && z[i]!=',' ) i++;
+    }
+    if( nItem>=nMax ){
+      *pzErr = sqlite3_mprintf("a procedure may have at most %d inputs", nMax);
+      return -1;
+    }
+    {
+      char *zN = sqlite3_mprintf("%.*s", e-s, z+s);
+      char *zT = sqlite3_mprintf("%.*s", te-ts, z+ts);
+      if( zN==0 || zT==0 ){
+        sqlite3_free(zN);
+        sqlite3_free(zT);
+        *pzErr = sqlite3_mprintf("out of memory");
+        return -1;
+      }
+      /* HIDDEN before the type: SQLite dequotes a whole declared type, so
+      ** 'INTEGER?' HIDDEN would lose the HIDDEN */
+      sqlite3_str_appendf(pCols, "%s\"%w\" %s'%q'", sqlite3_str_length(pCols)>0 ? ", " : "",
+                          zN, bHidden ? "HIDDEN " : "", zT);
+      if( azName ) azName[nItem] = zN; else sqlite3_free(zN);
+      sqlite3_free(zT);
+    }
+    nItem++;
+  }
+  return nItem;
+}
+
+static int procConnect(sqlite3 *db, void *pAux, int argc, const char *const *argv,
+                       sqlite3_vtab **ppVtab, char **pzErr){
+  ProcVtab *v = 0;
+  char *zSig = 0, *zSql = 0;
+  const char *p, *pInEnd, *pOut;
+  sqlite3_str *pOutCols = 0, *pInCols = 0;
+  sqlite3_stmt *pStmt = 0;
+  int rc = SQLITE_OK, nIn, nOut;
+  (void)pAux;
+  if( argc!=5 ){
+    *pzErr = sqlite3_mprintf("cypher_procedure(signature, select): expected 2 arguments");
+    return SQLITE_ERROR;
+  }
+  v = (ProcVtab*)sqlite3_malloc(sizeof(*v));
+  if( v==0 ) return SQLITE_NOMEM;
+  memset(v, 0, sizeof(*v));
+  v->db = db;
+  v->azIn = (char**)sqlite3_malloc(sizeof(char*)*PROC_MAX_IN);
+  zSig = procDequote(argv[3]);
+  v->zBody = procDequote(argv[4]);
+  if( v->azIn==0 || zSig==0 || v->zBody==0 ){ rc = SQLITE_NOMEM; goto proc_fail; }
+  memset(v->azIn, 0, sizeof(char*)*PROC_MAX_IN);
+
+  /* [name] ( inputs ) :: ( outputs ) | :: VOID */
+  p = strchr(zSig, '(');
+  pInEnd = p ? strchr(p, ')') : 0;
+  pOut = pInEnd ? strstr(pInEnd, "::") : 0;
+  if( p==0 || pInEnd==0 || pOut==0 ){
+    *pzErr = sqlite3_mprintf("expected a signature like (in :: INTEGER?) :: (out :: STRING?)");
+    rc = SQLITE_ERROR;
+    goto proc_fail;
+  }
+  pOutCols = sqlite3_str_new(db);
+  pInCols = sqlite3_str_new(db);
+  nIn = procParams(p+1, (int)(pInEnd-p-1), 1, pInCols, v->azIn, PROC_MAX_IN, pzErr);
+  pOut += 2;
+  while( isspace((unsigned char)*pOut) ) pOut++;
+  if( sqlite3_strnicmp(pOut, "VOID", 4)==0 ){
+    nOut = 0;
+  }else if( *pOut=='(' && strrchr(pOut, ')') ){
+    nOut = procParams(pOut+1, (int)(strrchr(pOut, ')')-pOut-1), 0, pOutCols, 0, 1000, pzErr);
+  }else{
+    *pzErr = sqlite3_mprintf("expected :: (outputs) or :: VOID in the signature");
+    nOut = -1;
+  }
+  if( nIn<0 || nOut<0 ){ rc = SQLITE_ERROR; goto proc_fail; }
+  v->nIn = nIn;
+  v->nOut = nOut;
+
+  /* The SELECT must compile, with as many columns as there are outputs. */
+  if( sqlite3_prepare_v2(db, v->zBody, -1, &pStmt, 0)!=SQLITE_OK ){
+    *pzErr = sqlite3_mprintf("procedure body: %s", sqlite3_errmsg(db));
+    rc = SQLITE_ERROR;
+    goto proc_fail;
+  }
+  if( nOut>0 && sqlite3_column_count(pStmt)<nOut ){
+    *pzErr = sqlite3_mprintf("the procedure body returns %d columns for %d outputs",
+                             sqlite3_column_count(pStmt), nOut);
+    rc = SQLITE_ERROR;
+    goto proc_fail;
+  }
+
+  zSql = sqlite3_mprintf("CREATE TABLE x(%s%s%s%s)",
+      sqlite3_str_value(pOutCols) ? sqlite3_str_value(pOutCols) : "",
+      sqlite3_str_length(pOutCols) && sqlite3_str_length(pInCols) ? ", " : "",
+      sqlite3_str_value(pInCols) ? sqlite3_str_value(pInCols) : "",
+      nIn+nOut==0 ? "\"_\" HIDDEN" : "");
+  if( zSql==0 ){ rc = SQLITE_NOMEM; goto proc_fail; }
+  rc = sqlite3_declare_vtab(db, zSql);
+  if( rc!=SQLITE_OK ){
+    *pzErr = sqlite3_mprintf("procedure signature: %s", sqlite3_errmsg(db));
+    goto proc_fail;
+  }
+  /* Not from triggers or views: the body runs with the caller's rights. */
+  sqlite3_vtab_config(db, SQLITE_VTAB_DIRECTONLY);
+  sqlite3_finalize(pStmt);
+  sqlite3_free(zSql);
+  sqlite3_free(zSig);
+  sqlite3_free(sqlite3_str_finish(pOutCols));
+  sqlite3_free(sqlite3_str_finish(pInCols));
+  *ppVtab = &v->base;
+  return SQLITE_OK;
+
+proc_fail:
+  sqlite3_finalize(pStmt);
+  sqlite3_free(zSql);
+  sqlite3_free(zSig);
+  if( pOutCols ) sqlite3_free(sqlite3_str_finish(pOutCols));
+  if( pInCols ) sqlite3_free(sqlite3_str_finish(pInCols));
+  if( v ){
+    int i;
+    for(i=0; v->azIn && i<PROC_MAX_IN; i++) sqlite3_free(v->azIn[i]);
+    sqlite3_free(v->azIn);
+    sqlite3_free(v->zBody);
+    sqlite3_free(v);
+  }
+  return rc;
+}
+
+static int procDisconnect(sqlite3_vtab *pVtab){
+  ProcVtab *v = (ProcVtab*)pVtab;
+  int i;
+  for(i=0; i<PROC_MAX_IN; i++) sqlite3_free(v->azIn[i]);
+  sqlite3_free(v->azIn);
+  sqlite3_free(v->zBody);
+  sqlite3_free(v);
+  return SQLITE_OK;
+}
+
+/* Every input given as an argument is an equality constraint on its
+** hidden column; an input that is not given is NULL. */
+static int procBestIndex(sqlite3_vtab *pVtab, sqlite3_index_info *p){
+  ProcVtab *v = (ProcVtab*)pVtab;
+  int aCons[PROC_MAX_IN], i, k, n = 0, mask = 0;
+  for(k=0; k<v->nIn; k++) aCons[k] = -1;
+  for(i=0; i<p->nConstraint; i++){
+    const struct sqlite3_index_constraint *c = &p->aConstraint[i];
+    k = c->iColumn - v->nOut;
+    if( k<0 || k>=v->nIn || c->op!=SQLITE_INDEX_CONSTRAINT_EQ ) continue;
+    if( !c->usable ) return SQLITE_CONSTRAINT;
+    aCons[k] = i;
+  }
+  for(k=0; k<v->nIn; k++){
+    if( aCons[k]<0 ) continue;
+    p->aConstraintUsage[aCons[k]].argvIndex = ++n;
+    p->aConstraintUsage[aCons[k]].omit = 1;
+    mask |= 1<<k;
+  }
+  p->idxNum = mask;
+  p->estimatedCost = 1000.0;
+  p->estimatedRows = 100;
+  return SQLITE_OK;
+}
+
+static int procOpen(sqlite3_vtab *pVtab, sqlite3_vtab_cursor **ppCur){
+  ProcCursor *c = (ProcCursor*)sqlite3_malloc(sizeof(*c));
+  (void)pVtab;
+  if( c==0 ) return SQLITE_NOMEM;
+  memset(c, 0, sizeof(*c));
+  *ppCur = &c->base;
+  return SQLITE_OK;
+}
+
+static void procClearInputs(ProcCursor *c){
+  int k;
+  for(k=0; k<PROC_MAX_IN; k++){
+    sqlite3_value_free(c->apIn[k]);
+    c->apIn[k] = 0;
+  }
+}
+
+static int procClose(sqlite3_vtab_cursor *pCur){
+  ProcCursor *c = (ProcCursor*)pCur;
+  sqlite3_finalize(c->pStmt);
+  procClearInputs(c);
+  sqlite3_free(c);
+  return SQLITE_OK;
+}
+
+static int procNext(sqlite3_vtab_cursor *pCur){
+  ProcCursor *c = (ProcCursor*)pCur;
+  int rc = sqlite3_step(c->pStmt);
+  c->iRow++;
+  if( rc==SQLITE_ROW ) return SQLITE_OK;
+  c->bEof = 1;
+  if( rc==SQLITE_DONE ) return SQLITE_OK;
+  {
+    ProcVtab *v = (ProcVtab*)pCur->pVtab;
+    sqlite3_free(v->base.zErrMsg);
+    v->base.zErrMsg = sqlite3_mprintf("%s", sqlite3_errmsg(v->db));
+  }
+  return rc;
+}
+
+static int procFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
+                      int argc, sqlite3_value **argv){
+  ProcCursor *c = (ProcCursor*)pCur;
+  ProcVtab *v = (ProcVtab*)pCur->pVtab;
+  int k, j = 0, nParam;
+  (void)idxStr;
+  procClearInputs(c);
+  for(k=0; k<v->nIn; k++){
+    if( (idxNum & (1<<k)) && j<argc ) c->apIn[k] = sqlite3_value_dup(argv[j++]);
+  }
+  if( c->pStmt ){
+    sqlite3_reset(c->pStmt);
+    sqlite3_clear_bindings(c->pStmt);
+  }else if( sqlite3_prepare_v2(v->db, v->zBody, -1, &c->pStmt, 0)!=SQLITE_OK ){
+    sqlite3_free(v->base.zErrMsg);
+    v->base.zErrMsg = sqlite3_mprintf("procedure body: %s", sqlite3_errmsg(v->db));
+    return SQLITE_ERROR;
+  }
+  /* :name, $name or @name binds the input of that name; ?N binds input N */
+  nParam = sqlite3_bind_parameter_count(c->pStmt);
+  for(j=1; j<=nParam; j++){
+    const char *zP = sqlite3_bind_parameter_name(c->pStmt, j);
+    int iIn = -1;
+    if( zP==0 || zP[0]=='?' ){
+      iIn = (zP && zP[1] ? atoi(zP+1) : j) - 1;
+    }else{
+      for(k=0; k<v->nIn; k++){
+        if( sqlite3_stricmp(zP+1, v->azIn[k])==0 ){ iIn = k; break; }
+      }
+    }
+    if( iIn>=0 && iIn<v->nIn && c->apIn[iIn] ){
+      sqlite3_bind_value(c->pStmt, j, c->apIn[iIn]);
+    }
+  }
+  c->bEof = 0;
+  c->iRow = 0;
+  return procNext(pCur);
+}
+
+static int procEof(sqlite3_vtab_cursor *pCur){
+  return ((ProcCursor*)pCur)->bEof;
+}
+
+static int procColumn(sqlite3_vtab_cursor *pCur, sqlite3_context *ctx, int i){
+  ProcCursor *c = (ProcCursor*)pCur;
+  ProcVtab *v = (ProcVtab*)pCur->pVtab;
+  if( i<v->nOut ){
+    if( i<sqlite3_column_count(c->pStmt) ){
+      sqlite3_result_value(ctx, sqlite3_column_value(c->pStmt, i));
+    }
+  }else if( i-v->nOut<v->nIn && c->apIn[i-v->nOut] ){
+    sqlite3_result_value(ctx, c->apIn[i-v->nOut]);
+  }
+  return SQLITE_OK;
+}
+
+static int procRowid(sqlite3_vtab_cursor *pCur, sqlite3_int64 *pRowid){
+  *pRowid = ((ProcCursor*)pCur)->iRow;
+  return SQLITE_OK;
+}
+
+static sqlite3_module procModule = {
+  0,               /* iVersion */
+  procConnect,     /* xCreate */
+  procConnect,     /* xConnect */
+  procBestIndex,
+  procDisconnect,  /* xDisconnect */
+  procDisconnect,  /* xDestroy */
+  procOpen,
+  procClose,
+  procFilter,
+  procNext,
+  procEof,
+  procColumn,
+  procRowid,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+
+/* cypherlite_version(): the version of Cypherlite, e.g. "0.1.0". */
+static void fnVersion(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc; (void)argv;
+  sqlite3_result_text(ctx, CYPHERLITE_VERSION, -1, SQLITE_STATIC);
+}
+
 /* cypher_sql(TEXT): the SQL that Cypherlite compiles the Cypher TEXT to. */
 static void fnSql(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *z = (const char*)sqlite3_value_text(argv[0]);
@@ -951,6 +1338,7 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_range",         3, DET|SQLITE_RESULT_SUBTYPE, fnRange },
     { "cypher_nonneg",        2, DET, fnNonNeg },
     { "cypher_raise",         1, SQLITE_UTF8|SQLITE_INNOCUOUS, fnRaise },
+    { "cypherlite_version",   0, DET, fnVersion },
     { "cypher_sql",           1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnSql },
     { "cypher_check",         1, SQLITE_UTF8|SQLITE_DIRECTONLY, fnCheck },
     { "cypher_check",         2, SQLITE_UTF8|SQLITE_DIRECTONLY, fnCheck },
@@ -971,6 +1359,8 @@ int cypherFuncsRegister(sqlite3 *db){
   }
   rc = sqlite3_create_function(db, "org.opencypher.function.example.longestString", 1,
                                SQLITE_UTF8|SQLITE_INNOCUOUS, 0, 0, longestStep, longestFinal);
+  if( rc!=SQLITE_OK ) return rc;
+  rc = sqlite3_create_module(db, "cypher_procedure", &procModule, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = cypherValuesRegister(db);
   if( rc!=SQLITE_OK ) return rc;

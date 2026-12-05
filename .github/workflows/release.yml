@@ -1,0 +1,152 @@
+name: Release
+
+# Builds the Windows and Linux binaries. On a pull request or a manual run
+# the archives are kept as workflow artifacts. A pushed tag vX.Y.Z, which
+# must match VERSION, publishes them as a GitHub release whose notes are
+# that version's section of CHANGELOG.md. See CONTRIBUTING.md.
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: v
+        name: VERSION, cypher.h, CHANGELOG.md and the tag agree
+        run: |
+          v=$(tr -d ' \r\n' < VERSION)
+          grep -q "^#define CYPHERLITE_VERSION \"$v\"" cypherlite/src/cypher.h \
+            || { echo "::error::cypherlite/src/cypher.h does not define CYPHERLITE_VERSION \"$v\""; exit 1; }
+          grep -q "^## \[$v\]" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match VERSION $v"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux x86_64
+    needs: version
+    # The oldest supported Ubuntu, so the binaries need an older glibc and
+    # run on more distributions.
+    runs-on: ubuntu-22.04
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tcl
+        run: sudo apt-get update && sudo apt-get install -y tcl
+
+      - name: Build
+        run: make -j"$(nproc)" cypherlite
+
+      - name: Smoke test
+        run: |
+          got=$(echo "RETURN cypherlite_version() AS v;" | build/cypherlite/cypherlite)
+          echo "cypherlite_version() = $got"
+          [ "$got" = "$V" ]
+          echo "CREATE (:T {x: 1}); MATCH (t:T) RETURN t.x;" | build/cypherlite/cypherlite
+
+      - name: Package
+        run: |
+          d=cypherlite-$V-linux-x86_64
+          mkdir "$d"
+          cp build/cypherlite/cypherlite build/cypherlite/libcypherlite.so \
+             build/cypherlite/libcypherlite.a build/cypherlite/sqlite3.h \
+             bindings/python/cypherlite.py bindings/node/cypherlite.js \
+             LICENSE README.md CHANGELOG.md "$d/"
+          strip "$d/cypherlite" "$d/libcypherlite.so"
+          tar czf "$d.tar.gz" "$d"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cypherlite-linux
+          path: cypherlite-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64
+    needs: version
+    runs-on: windows-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build
+        shell: cmd
+        # Git for Windows on the runner ships tclsh in mingw64\bin.
+        run: |
+          set "PATH=%PATH%;C:\Program Files\Git\mingw64\bin"
+          nmake /nologo /f Makefile.msc cypherlite
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $got = ("RETURN cypherlite_version() AS v;" | build\cypherlite\cypherlite.exe | Out-String).Trim()
+          Write-Output "cypherlite_version() = $got"
+          if ($got -ne $env:V) { exit 1 }
+          "CREATE (:T {x: 1}); MATCH (t:T) RETURN t.x;" | build\cypherlite\cypherlite.exe
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = "cypherlite-$env:V-windows-x64"
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item build\cypherlite\cypherlite.exe, build\cypherlite\cypherlite.dll, `
+                    build\cypherlite\libcypherlite.lib, build\cypherlite\sqlite3.h, `
+                    bindings\python\cypherlite.py, bindings\node\cypherlite.js, `
+                    LICENSE, README.md, CHANGELOG.md $d
+          Compress-Archive -Path $d -DestinationPath "$d.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cypherlite-windows
+          path: cypherlite-*-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: github.ref_type == 'tag'
+    needs: [version, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums and notes
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # this version's section: from its heading to the next heading or
+          # to the links at the bottom
+          awk -v v="$V" 'index($0, "## [" v "]")==1 {f=1; next} /^## \[/ || /^\[[^]]*\]: / {f=0} f' CHANGELOG.md > notes.md
+          cat notes.md
+
+      - name: Create the release
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Cypherlite $V" --notes-file notes.md --verify-tag

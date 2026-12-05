@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to Cypherlite are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Cypherlite uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): until 1.0.0, a
+minor version (0.x.0) may change the storage format or behaviour, and a
+patch version (0.x.y) only fixes bugs.
+
+Each release's binaries for Windows and Linux are on the
+[releases page](https://github.com/faridani/cypherlite/releases).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-05
+
+The first release: SQLite 3.54.0 with openCypher queries.
+
+### Added
+
+- **Cypher in SQLite.** A statement that starts with a Cypher clause
+  (`MATCH`, `CREATE`, `RETURN`, ...) is translated to SQL and run by SQLite,
+  so SQL and Cypher work on the same database file and share its
+  transactions. The graph is stored in the tables `cypher_nodes` and
+  `cypher_edges`. `sqlite/` is an unmodified copy of upstream SQLite.
+- **openCypher 9.** Every example query in the openCypher 9 reference passes
+  (245 of 245), and 3,570 of the 3,897 scenarios of the openCypher TCK:
+  - every clause, including `OPTIONAL MATCH`, `MANDATORY MATCH`, `UNION`
+    (also of queries that write), `CALL { }`, `MERGE` with `ON CREATE` and
+    `ON MATCH`, `FOREACH` and `DETACH DELETE`;
+  - named, variable-length and shortest paths, list and pattern
+    comprehensions, pattern expressions as lists of paths, map projections,
+    quantifiers, `reduce`, `EXISTS { }`;
+  - temporal values and durations, and the string, list, number,
+    statistics and conversion functions;
+  - `PROFILE` and the `CYPHER` version prefix.
+- **Procedures.** `CALL ... YIELD` with the built-in `db.labels()`,
+  `db.relationshipTypes()`, `db.propertyKeys()` and `dbms.procedures()`,
+  and your own procedures, each defined by an SQL `SELECT`:
+  `CREATE VIRTUAL TABLE "my.proc" USING cypher_procedure(signature, select)`.
+- **User-defined functions.** Any SQL function with a dotted name, such as
+  `org.example.join()`, can be called from Cypher, aggregates included.
+- **Parts of Neo4j 5's Cypher** that are common in practice: label
+  expressions (`:A|B`, `:!A`), `WHERE` inside patterns, quantified
+  relationships (`-[:R]->{1,3}`), `COUNT { }`, `COLLECT { }`, `CALL (x) { }`,
+  type predicates (`IS :: INTEGER`) and `valueType()`.
+- **Schema commands:** `CREATE INDEX ... FOR (n:Label) ON (n.prop)`,
+  `CREATE CONSTRAINT ... REQUIRE n.prop IS UNIQUE` and
+  `CREATE PROPERTY COLUMN`.
+- **SQL functions:** `cypher_sql(query)` shows the SQL a query compiles to,
+  `cypher_check(query)` checks a query without running it, and
+  `cypherlite_version()` returns the version.
+- **Bindings** for Python (ctypes) and Node.js, and a bulk loader,
+  `cypherlite/tool/cypher-import.py`.
+- **Tests:** Cypherlite's own tests, every example of the tutorial and the
+  README, the openCypher 9 examples, the openCypher TCK, and a corpus of
+  about 16,000 queries from 15 other projects, reported by query category.
+
+[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/faridani/cypherlite/releases/tag/v0.1.0

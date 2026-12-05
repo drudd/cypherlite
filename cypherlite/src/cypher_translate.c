@@ -38,6 +38,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <ctype.h>
 
 #define VK_NODE  0
 #define VK_REL   1
@@ -3066,37 +3067,48 @@ struct ProcDef {
   const char *zSignature;     /* as dbms.procedures() shows it */
   const char *zDescription;
   int nArg, nReq;             /* parameters, and how many have no default */
-  const char *azArg[3];
-  const char *azDefault[3];   /* SQL for an optional argument left out */
+  const char *const *azArg;
+  const char *const *azArgType;   /* Cypher types, or NULL: not checked */
+  const char *const *azDefault;   /* SQL for an optional argument left out */
   int nOut;
-  const char *azOut[3];       /* output fields */
+  const char *const *azOut;       /* output fields */
+  const char *const *azOutType;   /* or NULL */
+  int iBuiltin;               /* which built-in (see procSelect), or -1 */
   int bWrite;
 };
+
+static const char *const azNone[] = {0};
+static const char *const azLabelOut[] = {"label"};
+static const char *const azRelTypeOut[] = {"relationshipType"};
+static const char *const azPropKeyOut[] = {"propertyKey"};
+static const char *const azProcsOut[] = {"name", "signature", "description"};
+static const char *const azIndexArg[] = {"indexName", "node", "propKey"};
+static const char *const azIndexDefault[] = {0, 0, "'name'"};
 
 static const ProcDef aProc[] = {
   { "db.labels", "db.labels() :: (label :: STRING?)",
     "List all labels in the database.",
-    0, 0, {0}, {0}, 1, {"label"}, 0 },
+    0, 0, azNone, 0, azNone, 1, azLabelOut, 0, 0, 0 },
   { "db.relationshipTypes", "db.relationshipTypes() :: (relationshipType :: STRING?)",
     "List all relationship types in the database.",
-    0, 0, {0}, {0}, 1, {"relationshipType"}, 0 },
+    0, 0, azNone, 0, azNone, 1, azRelTypeOut, 0, 1, 0 },
   { "db.propertyKeys", "db.propertyKeys() :: (propertyKey :: STRING?)",
     "List all property keys in the database.",
-    0, 0, {0}, {0}, 1, {"propertyKey"}, 0 },
+    0, 0, azNone, 0, azNone, 1, azPropKeyOut, 0, 2, 0 },
   { "dbms.procedures",
     "dbms.procedures() :: (name :: STRING?, signature :: STRING?, description :: STRING?)",
     "List all procedures in the DBMS.",
-    0, 0, {0}, {0}, 3, {"name", "signature", "description"}, 0 },
+    0, 0, azNone, 0, azNone, 3, azProcsOut, 0, 3, 0 },
   { "org.opencypher.procedure.example.addNodeToIndex",
     "org.opencypher.procedure.example.addNodeToIndex(indexName :: STRING?, node :: NODE?,"
     " propKey = name :: STRING?) :: VOID",
     "Add a node to an index on one of its properties; the index is the SQL table"
     " cypher_node_index (the example procedure of the openCypher 9 reference).",
-    3, 2, {"indexName", "node", "propKey"}, {0, 0, "'name'"}, 0, {0}, 1 },
+    3, 2, azIndexArg, 0, azIndexDefault, 0, azNone, 0, 4, 1 },
 };
 #define N_PROC ((int)(sizeof(aProc)/sizeof(aProc[0])))
 
-static const ProcDef *findProc(const char *zName){
+static const ProcDef *findBuiltinProc(const char *zName){
   int i;
   for(i=0; zName && i<N_PROC; i++){
     if( strcmp(aProc[i].zName, zName)==0 ) return &aProc[i];
@@ -3105,15 +3117,94 @@ static const ProcDef *findProc(const char *zName){
 }
 
 static int procWrites(CypherClause *c){
-  const ProcDef *pd = c->eClause==CYPH_CLAUSE_CALL ? findProc(c->zProc) : 0;
+  const ProcDef *pd = c->eClause==CYPH_CLAUSE_CALL ? findBuiltinProc(c->zProc) : 0;
   return pd && pd->bWrite;
 }
 
-/* The SELECT of a procedure that reads: one column per output field. */
+/*
+** A procedure defined with CREATE VIRTUAL TABLE "name" USING
+** cypher_procedure(...) (see cypher_funcs.c): its inputs are the table's
+** HIDDEN columns, its outputs the others, each declared with its Cypher
+** type. Returns 0 if there is none.
+*/
+static const ProcDef *findUserProc(Translator *t, const char *zName){
+  sqlite3 *db = t->p->db;
+  sqlite3_stmt *pStmt = 0;
+  ProcDef *pd;
+  int bFound = 0, nCol = 0, i;
+  char **az, **azType;
+  CypherStr sig;
+  if( db==0 || zName==0 ) return 0;
+  if( sqlite3_prepare_v2(db,
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1"
+        " AND sql LIKE 'CREATE VIRTUAL TABLE%USING cypher_procedure%'"
+        " UNION ALL SELECT 1 FROM temp.sqlite_schema WHERE type='table' AND name=?1"
+        " AND sql LIKE 'CREATE VIRTUAL TABLE%USING cypher_procedure%'", -1, &pStmt, 0)==SQLITE_OK ){
+    sqlite3_bind_text(pStmt, 1, zName, -1, SQLITE_STATIC);
+    bFound = sqlite3_step(pStmt)==SQLITE_ROW;
+  }
+  sqlite3_finalize(pStmt);
+  if( !bFound ) return 0;
+  pd = (ProcDef*)cypherAlloc(t->p, sizeof(ProcDef));
+  az = (char**)cypherAlloc(t->p, sizeof(char*)*64);
+  azType = (char**)cypherAlloc(t->p, sizeof(char*)*64);
+  if( pd==0 || az==0 || azType==0 ) return 0;
+  pd->zName = cypherStrDup(t->p, zName, -1);
+  pd->iBuiltin = -1;
+  /* outputs first, then the inputs (columns 0..nOut-1, then hidden) */
+  if( sqlite3_prepare_v2(db, "SELECT name, type, hidden FROM pragma_table_xinfo(?1)"
+                             " WHERE name<>'_' ORDER BY hidden, cid", -1, &pStmt, 0)==SQLITE_OK ){
+    sqlite3_bind_text(pStmt, 1, zName, -1, SQLITE_STATIC);
+    while( sqlite3_step(pStmt)==SQLITE_ROW && nCol<64 ){
+      az[nCol] = cypherStrDup(t->p, (const char*)sqlite3_column_text(pStmt, 0), -1);
+      azType[nCol] = cypherStrDup(t->p, (const char*)sqlite3_column_text(pStmt, 1), -1);
+      if( azType[nCol] && azType[nCol][0]=='\'' ){
+        /* a hidden column's type keeps its quotes: 'INTEGER?' */
+        char *z = azType[nCol];
+        int n = (int)strlen(z);
+        if( n>=2 && z[n-1]=='\'' ){ z[n-1] = 0; azType[nCol] = z+1; }
+      }
+      if( sqlite3_column_int(pStmt, 2)==0 ) pd->nOut++; else pd->nArg++;
+      nCol++;
+    }
+  }
+  sqlite3_finalize(pStmt);
+  pd->nReq = pd->nArg;
+  pd->azOut = (const char *const*)az;
+  pd->azOutType = (const char *const*)azType;
+  pd->azArg = (const char *const*)(az + pd->nOut);
+  pd->azArgType = (const char *const*)(azType + pd->nOut);
+  pd->azDefault = 0;
+  cypherStrInit(&sig);
+  cypherStrAppendf(&sig, "%s(", zName);
+  for(i=0; i<pd->nArg; i++){
+    cypherStrAppendf(&sig, "%s%s :: %s", i ? ", " : "", pd->azArg[i], pd->azArgType[i]);
+  }
+  cypherStrAppend(&sig, ") :: ", -1);
+  if( pd->nOut==0 ){
+    cypherStrAppend(&sig, "VOID", -1);
+  }else{
+    cypherStrAppend(&sig, "(", 1);
+    for(i=0; i<pd->nOut; i++){
+      cypherStrAppendf(&sig, "%s%s :: %s", i ? ", " : "", pd->azOut[i], pd->azOutType[i]);
+    }
+    cypherStrAppend(&sig, ")", 1);
+  }
+  pd->zSignature = strTake(t, &sig);
+  pd->zDescription = "User-defined procedure (cypher_procedure).";
+  return pd;
+}
+
+static const ProcDef *findProc(Translator *t, const char *zName){
+  const ProcDef *pd = findBuiltinProc(zName);
+  return pd ? pd : findUserProc(t, zName);
+}
+
+/* The SELECT of a built-in procedure that reads: a column per output. */
 static char *procSelect(Translator *t, const ProcDef *pd){
-  int k = (int)(pd - aProc), i;
+  int i;
   CypherStr s;
-  switch( k ){
+  switch( pd->iBuiltin ){
     case 0:
       return "SELECT DISTINCT pj.value AS label FROM cypher_nodes pn, json_each(pn.labels) pj";
     case 1:
@@ -3121,7 +3212,8 @@ static char *procSelect(Translator *t, const ProcDef *pd){
     case 2:
       return "SELECT pj.key AS propertyKey FROM cypher_nodes pn, json_each(pn.properties) pj"
              " UNION SELECT pj.key FROM cypher_edges pe, json_each(pe.properties) pj";
-    case 3:
+    case 3: {
+      sqlite3_stmt *pStmt = 0;
       cypherStrInit(&s);
       cypherStrAppend(&s, "SELECT column1 AS name, column2 AS signature, column3 AS description"
                           " FROM (VALUES ", -1);
@@ -3131,10 +3223,86 @@ static char *procSelect(Translator *t, const ProcDef *pd){
         cypherStrAppend(&s, z, -1);
         sqlite3_free(z);
       }
+      /* and the user-defined ones */
+      if( sqlite3_prepare_v2(t->p->db,
+            "SELECT name FROM sqlite_schema WHERE type='table'"
+            " AND sql LIKE 'CREATE VIRTUAL TABLE%USING cypher_procedure%'"
+            " UNION SELECT name FROM temp.sqlite_schema WHERE type='table'"
+            " AND sql LIKE 'CREATE VIRTUAL TABLE%USING cypher_procedure%' ORDER BY 1",
+            -1, &pStmt, 0)==SQLITE_OK ){
+        char **azName = 0;
+        int nName = 0;
+        while( sqlite3_step(pStmt)==SQLITE_ROW ){
+          char **a = (char**)cypherAlloc(t->p, sizeof(char*)*(nName+1));
+          if( a==0 ) break;
+          if( azName ) memcpy(a, azName, sizeof(char*)*nName);
+          a[nName++] = cypherStrDup(t->p, (const char*)sqlite3_column_text(pStmt, 0), -1);
+          azName = a;
+        }
+        sqlite3_finalize(pStmt);
+        for(i=0; i<nName; i++){
+          const ProcDef *pu = findUserProc(t, azName[i]);
+          if( pu ){
+            char *z = sqlite3_mprintf(",(%Q,%Q,%Q)", pu->zName, pu->zSignature, pu->zDescription);
+            cypherStrAppend(&s, z, -1);
+            sqlite3_free(z);
+          }
+        }
+      }
       cypherStrAppend(&s, ")", 1);
       return strTake(t, &s);
+    }
   }
   return "SELECT 1 WHERE 0";
+}
+
+/* Can a literal argument a be passed for a parameter of Cypher type zType?
+** Only literals are checked; anything else is accepted. */
+static int argTypeOk(const char *zType, CypherExpr *a, const char **pzGot){
+  char zT[32];
+  int i, n, bNullable;
+  const char *zGot = 0;
+  switch( a->eOp ){
+    case CYPH_EXPR_INT:    zGot = "INTEGER"; break;
+    case CYPH_EXPR_FLOAT:  zGot = "FLOAT"; break;
+    case CYPH_EXPR_STRING: zGot = "STRING"; break;
+    case CYPH_EXPR_TRUE: case CYPH_EXPR_FALSE: zGot = "BOOLEAN"; break;
+    case CYPH_EXPR_LIST:   zGot = "LIST"; break;
+    case CYPH_EXPR_MAP:    zGot = "MAP"; break;
+    case CYPH_EXPR_NULL:   zGot = "NULL"; break;
+    default: return 1;
+  }
+  *pzGot = zGot;
+  if( zType==0 ) return 1;
+  n = (int)strlen(zType);
+  bNullable = n>0 && zType[n-1]=='?';
+  if( bNullable ) n--;
+  for(i=0; i<n && i<(int)sizeof(zT)-1; i++) zT[i] = (char)toupper((unsigned char)zType[i]);
+  zT[i] = 0;
+  if( strcmp(zGot, "NULL")==0 ) return bNullable || strstr(zT, "NOT NULL")==0;
+  if( strncmp(zT, "ANY", 3)==0 ) return 1;
+  if( strcmp(zT, "INTEGER")==0 ) return strcmp(zGot, "INTEGER")==0;
+  if( strcmp(zT, "FLOAT")==0 || strcmp(zT, "NUMBER")==0 ){
+    return strcmp(zGot, "INTEGER")==0 || strcmp(zGot, "FLOAT")==0;
+  }
+  if( strcmp(zT, "STRING")==0 ) return strcmp(zGot, "STRING")==0;
+  if( strcmp(zT, "BOOLEAN")==0 ) return strcmp(zGot, "BOOLEAN")==0;
+  if( strncmp(zT, "LIST", 4)==0 ) return strcmp(zGot, "LIST")==0;
+  if( strcmp(zT, "MAP")==0 ) return strcmp(zGot, "MAP")==0;
+  return 1;
+}
+
+/* An output of a user-defined procedure, read as a Cypher value of its
+** declared type (an SQL table loses JSON's subtype). */
+static char *procOutValue(Translator *t, const char *zCol, const char *zType){
+  if( zType && (sqlite3_strnicmp(zType, "LIST", 4)==0 || sqlite3_strnicmp(zType, "MAP", 3)==0) ){
+    return tPrintf(t, "cypher_value(%s)", zCol);
+  }
+  if( zType && sqlite3_strnicmp(zType, "BOOLEAN", 7)==0 ){
+    return tPrintf(t, "(CASE WHEN %s IS NULL THEN NULL ELSE cypher_bool(%s IN (1,'true')) END)",
+                   zCol, zCol);
+  }
+  return (char*)zCol;
 }
 
 static int ensureNodeIndexTable(Translator *t){
@@ -3150,49 +3318,74 @@ static int ensureNodeIndexTable(Translator *t){
 
 /*
 ** CALL name(args) [YIELD ...]. A procedure that reads is joined to the rows
-** like UNWIND, adding its yielded fields as variables. Without ( ), a
-** standalone CALL takes its arguments from the parameters of the same names.
+** like UNWIND, adding its yielded fields as variables; a user-defined one
+** is a table-valued function, so its arguments may use the row. Without
+** ( ), a standalone CALL takes its arguments from the parameters of the
+** same names. A procedure without outputs leaves the rows as they are.
 */
 static void compileProc(Translator *t, CypherClause *c, int bStandalone){
-  const ProcDef *pd = findProc(c->zProc);
-  char *azArg[3] = {0, 0, 0};
+  const ProcDef *pd = findProc(t, c->zProc);
+  char **azArg;
   int nGiven = c->pProcArgs ? c->pProcArgs->nExpr : 0, i;
   t->nProcOut = 0;
   if( pd==0 ){
     cypherParseError(t->p, "ProcedureError: There is no procedure with the name `%s`", c->zProc);
     return;
   }
+  azArg = (char**)cypherAlloc(t->p, sizeof(char*)*(pd->nArg+1));
+  if( azArg==0 ) return;
   if( pd->bWrite && t->bWrite ) ensureStored(t);   /* before the arguments refer to the rows */
   if( c->bProcArgs ){
     if( nGiven<pd->nReq || nGiven>pd->nArg ){
-      cypherParseError(t->p, "SyntaxError: Procedure call does not provide the required number"
-          " of arguments: got %d expected %s%d (%s)", nGiven,
+      cypherParseError(t->p, "SyntaxError: InvalidNumberOfArguments: Procedure call does not"
+          " provide the required number of arguments: got %d expected %s%d (%s)", nGiven,
           pd->nReq<pd->nArg ? "at least " : "", pd->nReq, pd->zSignature);
       return;
+    }
+    for(i=0; i<nGiven; i++){
+      CypherExpr *a = c->pProcArgs->apExpr[i];
+      const char *zGot = 0;
+      if( containsAgg(a) ){
+        cypherParseError(t->p, "SyntaxError: InvalidAggregation: a procedure argument cannot"
+            " use an aggregating function");
+        return;
+      }
+      if( pd->azArgType && !argTypeOk(pd->azArgType[i], a, &zGot) ){
+        cypherParseError(t->p, "SyntaxError: InvalidArgumentType: Type mismatch for `%s`:"
+            " expected %s but was %s", pd->azArg[i], pd->azArgType[i], zGot);
+        return;
+      }
     }
     for(i=0; i<pd->nArg; i++){
       azArg[i] = i<nGiven ? exprSql(t, c->pProcArgs->apExpr[i]) : (char*)pd->azDefault[i];
     }
   }else{
     if( pd->nArg>0 && !bStandalone ){
-      cypherParseError(t->p, "SyntaxError: Procedure call inside a query does not support"
-          " passing arguments implicitly (pass explicitly after procedure name)");
+      cypherParseError(t->p, "SyntaxError: InvalidArgumentPassingMode: Procedure call inside a"
+          " query does not support passing arguments implicitly (pass explicitly after"
+          " procedure name)");
       return;
     }
     for(i=0; i<pd->nArg; i++){
       noteParam(t, pd->azArg[i]);
-      azArg[i] = pd->azDefault[i] ? tPrintf(t, "coalesce($%s,%s)", pd->azArg[i], pd->azDefault[i])
-                                  : tPrintf(t, "$%s", pd->azArg[i]);
+      azArg[i] = (pd->azDefault && pd->azDefault[i])
+               ? tPrintf(t, "coalesce($%s,%s)", pd->azArg[i], pd->azDefault[i])
+               : tPrintf(t, "$%s", pd->azArg[i]);
     }
+  }
+  if( c->pProj && pd->nOut==0 ){
+    cypherParseError(t->p, "SyntaxError: Cannot yield value from void procedure.");
+    return;
+  }
+  if( c->pProj && c->pProj->bStar && !bStandalone ){
+    cypherParseError(t->p, "SyntaxError: UnexpectedSyntax: YIELD * is only allowed in a"
+        " standalone procedure call");
+    return;
   }
 
   if( pd->bWrite ){
     /* addNodeToIndex(indexName, node, propKey): node is a node or its id */
     CypherStr s;
-    if( c->pProj ){
-      cypherParseError(t->p, "SyntaxError: Cannot yield value from void procedure.");
-      return;
-    }
     if( !t->bWrite || ensureNodeIndexTable(t)!=SQLITE_OK ) return;
     cypherStrInit(&s);
     cypherStrAppendf(&s,
@@ -3217,25 +3410,42 @@ static void compileProc(Translator *t, CypherClause *c, int bStandalone){
     const char *zP = newAlias(t, "p");
     int bAll = c->pProj==0 || c->pProj->bStar;
     int n = bAll ? pd->nOut : c->pProj->nItem;
+    CypherStr args;
     t->azProcOut = (char**)cypherAlloc(t->p, sizeof(char*)*(n+1));
     if( t->azProcOut==0 ) return;
-    blkJoin(t, tPrintf(t, "(%s) %s", procSelect(t, pd), zP));
+    cypherStrInit(&args);
+    for(i=0; i<pd->nArg; i++) cypherStrAppendf(&args, "%s%s", i ? "," : "", azArg[i]);
+    if( pd->iBuiltin>=0 ){
+      blkJoin(t, tPrintf(t, "(%s) %s", procSelect(t, pd), zP));
+    }else if( pd->nOut>0 ){
+      blkJoin(t, tPrintf(t, "\"%w\"(%s) %s", pd->zName, strZ(&args), zP));
+    }else{
+      /* no outputs: run it for each row, keeping the row */
+      blkWhere(t, tPrintf(t, "(SELECT count(*) FROM \"%w\"(%s)) >= 0", pd->zName, strZ(&args)));
+    }
+    cypherStrFree(&args);
     if( t->bWrite ) t->bDirty = 1;
     for(i=0; i<n; i++){
       const char *zField = bAll ? pd->azOut[i] : c->pProj->apItem[i]->pExpr->zStr;
       const char *zName = (!bAll && c->pProj->apItem[i]->zAlias) ? c->pProj->apItem[i]->zAlias : zField;
+      const char *zType = 0;
       int k, bFound = 0;
       Var *v;
-      for(k=0; k<pd->nOut; k++) if( strcmp(pd->azOut[k], zField)==0 ) bFound = 1;
+      for(k=0; k<pd->nOut; k++){
+        if( strcmp(pd->azOut[k], zField)==0 ){
+          bFound = 1;
+          if( pd->azOutType ) zType = pd->azOutType[k];
+        }
+      }
       if( !bFound ){
         cypherParseError(t->p, "SyntaxError: Unknown procedure output: `%s`", zField);
         return;
       }
       if( scopeLookup(t, zName) ){
-        cypherParseError(t->p, "SyntaxError: Variable `%s` already declared", zName);
+        cypherParseError(t->p, "SyntaxError: VariableAlreadyBound: Variable `%s` already declared", zName);
         return;
       }
-      v = scopeAdd(t, zName, tPrintf(t, "%s.\"%w\"", zP, zField), VK_VALUE);
+      v = scopeAdd(t, zName, procOutValue(t, tPrintf(t, "%s.\"%w\"", zP, zField), zType), VK_VALUE);
       if( v ) v->bNotNode = 1;
       t->azProcOut[t->nProcOut++] = (char*)zName;
     }
@@ -3602,23 +3812,33 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
   if( zFinal[0]==0 && pFirst && pFirst->pNext==pEnd && pFirst->eClause==CYPH_CLAUSE_CALL
    && pFirst->zProc && !procWrites(pFirst) ){
     /* A standalone CALL returns the fields it yields. */
-    CypherProjList *pj = (CypherProjList*)cypherAlloc(t->p, sizeof(CypherProjList));
-    int k;
-    if( pj==0 ) return 0;
-    pj->apItem = (CypherProj**)cypherAlloc(t->p, sizeof(CypherProj*)*(t->nProcOut+1));
-    if( pj->apItem==0 ) return 0;
-    for(k=0; k<t->nProcOut; k++){
-      CypherProj *it = (CypherProj*)cypherAlloc(t->p, sizeof(CypherProj));
-      CypherExpr *e = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
-      if( it==0 || e==0 ) return 0;
-      e->eOp = CYPH_EXPR_VAR;
-      e->zStr = t->azProcOut[k];
-      it->pExpr = e;
-      it->zText = t->azProcOut[k];
-      pj->apItem[pj->nItem++] = it;
+    if( t->nProcOut==0 && !t->bWrite ){
+      /* a procedure without outputs: no rows */
+      CypherStr o;
+      cypherStrInit(&o);
+      cypherStrAppend(&o, "SELECT NULL AS \"\"", -1);
+      emitBlockFiltered(t, &o, "0");
+      zFinal = strTake(t, &o);
+      t->nOut = 0;
+    }else{
+      CypherProjList *pj = (CypherProjList*)cypherAlloc(t->p, sizeof(CypherProjList));
+      int k;
+      if( pj==0 ) return 0;
+      pj->apItem = (CypherProj**)cypherAlloc(t->p, sizeof(CypherProj*)*(t->nProcOut+1));
+      if( pj->apItem==0 ) return 0;
+      for(k=0; k<t->nProcOut; k++){
+        CypherProj *it = (CypherProj*)cypherAlloc(t->p, sizeof(CypherProj));
+        CypherExpr *e = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
+        if( it==0 || e==0 ) return 0;
+        e->eOp = CYPH_EXPR_VAR;
+        e->zStr = t->azProcOut[k];
+        it->pExpr = e;
+        it->zText = t->azProcOut[k];
+        pj->apItem[pj->nItem++] = it;
+      }
+      zFinal = compileReturn(t, pj);
+      if( zFinal==0 ) return 0;
     }
-    zFinal = compileReturn(t, pj);
-    if( zFinal==0 ) return 0;
   }
   if( !t->bWrite && zFinal[0]==0 ){
     cypherParseError(t->p, "Query cannot conclude with %s (must be RETURN or an update clause)",

@@ -17,8 +17,9 @@ None directly; booleans, lists, maps, nodes, relationships and paths
 (which Cypherlite returns as JSON text) are decoded, so a node is a dict
 with "_id", "_labels" and "_props".
 
-The library is found through the CYPHERLITE_LIB environment variable, or
-in build/cypherlite/ of the repository this file lives in.
+The library is found through the CYPHERLITE_LIB environment variable, next
+to this file (as in a release archive), or in build/cypherlite/ of the
+repository this file lives in.
 """
 
 import ctypes
@@ -46,10 +47,11 @@ def _find_library():
     build = os.path.join(here, "..", "..", "build", "cypherlite")
     names = {"win32": ["cypherlite.dll"], "darwin": ["libcypherlite.dylib"]}.get(
         sys.platform, ["libcypherlite.so"])
-    for name in names:
-        candidate = os.path.normpath(os.path.join(build, name))
-        if os.path.exists(candidate):
-            return candidate
+    for folder in (here, build):
+        for name in names:
+            candidate = os.path.normpath(os.path.join(folder, name))
+            if os.path.exists(candidate):
+                return candidate
     raise Error("cannot find the Cypherlite library; set CYPHERLITE_LIB")
 
 

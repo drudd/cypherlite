@@ -1549,6 +1549,37 @@ SELECT title FROM book_search WHERE book_search MATCH 'science' ORDER BY title;
 ╰─────────────╯
 ```
 
+### Your own procedures
+
+Cypher's `CALL` runs procedures. Besides the built-in ones (`CALL
+db.labels()` lists the labels), you can define your own with an SQL
+query: a `cypher_procedure` virtual table, named after the procedure, takes
+the procedure's signature and a `SELECT` whose parameters (`:member`) are
+the arguments.
+
+```sql
+CREATE VIRTUAL TABLE "club.loans" USING cypher_procedure(
+  '(member :: STRING?) :: (title :: STRING?, due :: STRING?)',
+  'SELECT title, due FROM loans WHERE member = :member ORDER BY due');
+```
+
+Now Cypher can call it, and its arguments can come from the graph. Which
+books do the people Ben knows have on loan?
+
+```cypher
+MATCH (:Person {name: 'Ben'})-[:KNOWS]->(friend)
+CALL club.loans(friend.name) YIELD title, due
+RETURN friend.name AS friend, title, due;
+```
+
+```text
+╭────────┬────────────┬────────────╮
+│ friend │   title    │    due     │
+╞════════╪════════════╪════════════╡
+│ Cleo   │ The Hobbit │ 2026-12-30 │
+╰────────┴────────────┴────────────╯
+```
+
 ## 17. Making queries fast
 
 To find `p.name = 'Ada'`, Cypherlite has to look at every node unless there
@@ -1741,7 +1772,7 @@ Notable gaps today:
 
 | Feature | Status |
 |---------|--------|
-| Procedures | only the built-in ones: `db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()`, `dbms.procedures()` and the reference's example `addNodeToIndex()`; you cannot define your own yet (a user-defined *function* is any SQL function with a dotted name) |
+| Procedures that change the graph | a procedure you define is a `SELECT` (see [Your own procedures](#your-own-procedures)), so it can read but not write; the only built-in one that writes is the reference's example `addNodeToIndex()` |
 | Named time zones (`datetime({timezone: 'Europe/Lisbon'})`) | not supported without an offset; use `+01:00` |
 | `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
