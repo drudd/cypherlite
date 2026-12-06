@@ -138,4 +138,21 @@ do_execsql_test write-checks-2.10 {
   MERGE (n:N {k: 5}) ON CREATE SET n.z = null RETURN n.k, n.z
 } {5 {}}
 
+# When only some rows delete, the other rows still read their entities.
+do_execsql_test write-checks-3.0 {
+  .open :memory:
+  CREATE (:P {num: 1}), (:P {num: 2});
+  MATCH (c:P) WITH c, c.num = 1 AS del
+  FOREACH (x IN CASE WHEN del THEN [1] ELSE [] END | DELETE c)
+  WITH c, del WHERE NOT del RETURN c.num;
+} {2}
+
+do_catchsql_test write-checks-3.1 {
+  .open :memory:
+  CREATE (:P {num: 1}), (:P {num: 2});
+  MATCH (c:P) WITH c, c.num = 1 AS del
+  FOREACH (x IN CASE WHEN del THEN [1] ELSE [] END | DELETE c)
+  RETURN c.num;
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
 finish_test
