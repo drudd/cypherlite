@@ -11,13 +11,6 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
-### Fixed
-
-- A write no longer stores values that the rest of the query does not use.
-  Deleting or updating nodes through a collected list that is not used after
-  `UNWIND` copied the whole list into every row, which took time and space
-  quadratic in its length: deleting 2,000 nodes that way took about a second,
-  and now takes a few milliseconds.
 ### Added
 
 - `DELETE` and `DETACH DELETE` accept any expression that holds a node, a
@@ -29,6 +22,11 @@ Each release's binaries for Windows and Linux are on the
 - `DELETE p` on a path variable, a list or a map deleted nothing and raised no
   error. A path is now deleted, and any value that is not a node, a
   relationship, a path or null raises a `TypeError`.
+- A write no longer stores values that the rest of the query does not use.
+  Deleting or updating nodes through a collected list that is not used after
+  `UNWIND` copied the whole list into every row, which took time and space
+  quadratic in its length: deleting 2,000 nodes that way took about a second,
+  and now takes a few milliseconds.
 
 ## [0.2.0] - 2026-12-05
 
