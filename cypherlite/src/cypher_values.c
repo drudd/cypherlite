@@ -1469,9 +1469,20 @@ static void sortKey(sqlite3_str *s, CVal *v){
       break;
     }
     case K_STRING:
-      /* sortKey is called on lists and their JSON elements. */
-      jAppendString(s, v->z, v->n, 1);
+      if( v->bJsonStr ){
+        jAppendString(s, v->z, v->n, 1);
+      }else{
+        int i;
+        for(i=0; i<v->n; i++){
+          sqlite3_str_appendchar(s, 1, v->z[i]);
+          if( v->z[i]==0 ) sqlite3_str_append(s, "\xff", 1);
+        }
+      }
       sqlite3_str_appendchar(s, 2, 0);
+      break;
+    case K_TEMPORAL:
+      if( v->pVal ) cypherTemporalSortKey(v->pVal, s);
+      sqlite3_str_appendchar(s, 1, 0);
       break;
     case K_BOOL:
       sqlite3_str_appendchar(s, 1, v->z[0]=='t' ? 1 : 0);
@@ -1518,6 +1529,53 @@ static void fnSortKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   z = sqlite3_str_finish(s);
   if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
   sqlite3_result_blob(ctx, z, n, sqlite3_free);
+}
+
+static void fnOrderKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  sqlite3_str *s;
+  int n;
+  char *z;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  if( v.k==K_NULL ) return;
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sortKey(s, &v);
+  n = sqlite3_str_length(s);
+  z = sqlite3_str_finish(s);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  sqlite3_result_blob(ctx, z, n, sqlite3_free);
+}
+
+static void fnProperties(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  if( v.k==K_NULL ) return;
+  if( v.k==K_STRING ){
+    const char *zEnd = v.z + v.n;
+    const char *z = jWs(v.z, zEnd);
+    if( z<zEnd && *z=='{' && jValidValue(z, zEnd, 0) && !jsonIsNaN(z, (int)(zEnd - z)) ){
+      v.z = z; v.n = (int)(zEnd - z);
+      v.k = jsonObjectKind(v.z, v.n);
+    }
+  }
+  if( v.k==K_NODE || v.k==K_REL ){
+    const char *z; int n;
+    if( jObjectGet(v.z, v.z+v.n, "_props", 6, &z, &n) ){
+      sqlite3_result_text(ctx, z, n, SQLITE_TRANSIENT);
+    }else{
+      sqlite3_result_text(ctx, "{}", 2, SQLITE_STATIC);
+    }
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  if( v.k==K_MAP ){
+    sqlite3_result_text(ctx, v.z, v.n, SQLITE_TRANSIENT);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  typeError(ctx, "properties() expects a node, relationship or map");
 }
 
 /* cypher_paths_disjoint(p1, p2): 1 if two ',id1,id2,' edge-id paths share
@@ -1631,6 +1689,49 @@ static void fnLength(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     }
     default:
       typeError(ctx, "length() expects a path, a list or a string");
+  }
+}
+
+typedef struct QuantCtx QuantCtx;
+struct QuantCtx {
+  int t;
+  int f;
+  int n;
+};
+static void quantStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  QuantCtx *c = (QuantCtx*)sqlite3_aggregate_context(ctx, (int)sizeof(QuantCtx));
+  (void)argc;
+  if( c==0 ) return;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ){
+    c->n++;
+  }else if( sqlite3_value_int(argv[0]) ){
+    c->t++;
+  }else{
+    c->f++;
+  }
+}
+static void quantFinal(sqlite3_context *ctx){
+  QuantCtx *c = (QuantCtx*)sqlite3_aggregate_context(ctx, 0);
+  int t = c ? c->t : 0;
+  int f = c ? c->f : 0;
+  int n = c ? c->n : 0;
+  switch( (int)(size_t)sqlite3_user_data(ctx) ){
+    case 0: /* all */
+      if( f>0 ) sqlite3_result_int(ctx, 0);
+      else if( n==0 ) sqlite3_result_int(ctx, 1);
+      break;
+    case 1: /* any */
+      if( t>0 ) sqlite3_result_int(ctx, 1);
+      else if( n==0 ) sqlite3_result_int(ctx, 0);
+      break;
+    case 2: /* none */
+      if( t>0 ) sqlite3_result_int(ctx, 0);
+      else if( n==0 ) sqlite3_result_int(ctx, 1);
+      break;
+    default: /* single */
+      if( t>1 ) sqlite3_result_int(ctx, 0);
+      else if( n==0 ) sqlite3_result_int(ctx, t==1);
+      break;
   }
 }
 
@@ -2488,6 +2589,8 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_typerank", 1, DET|SQLITE_SUBTYPE, fnTypeRank },
     { "cypher_eqkey",    1, DET|SQLITE_SUBTYPE, fnEqKey },
     { "cypher_sortkey",  1, DET|SQLITE_SUBTYPE, fnSortKey },
+    { "cypher_orderkey", 1, DET|SQLITE_SUBTYPE, fnOrderKey },
+    { "cypher_properties", 1, DET|SUB, fnProperties },
     { "cypher_idlist",   2, DET|SQLITE_RESULT_SUBTYPE, fnIdList },
     { "cypher_paths_disjoint", 2, DET, fnPathsDisjoint },
     { "cypher_length",   1, DET|SQLITE_SUBTYPE, fnLength },
@@ -2550,6 +2653,15 @@ int cypherValuesRegister(sqlite3 *db){
   if( rc==SQLITE_OK ){
     rc = sqlite3_create_function(db, "cypher_percentile_disc", 2,
           SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, pctStep, pctFinal);
+  }
+  if( rc==SQLITE_OK ){
+    static const char *const azQuant[] = {
+      "cypher_all", "cypher_any", "cypher_none", "cypher_single"
+    };
+    for(i=0; i<4 && rc==SQLITE_OK; i++){
+      rc = sqlite3_create_function(db, azQuant[i], 1,
+              SQLITE_UTF8|SQLITE_INNOCUOUS, (void*)(size_t)i, 0, quantStep, quantFinal);
+    }
   }
   if( rc==SQLITE_OK ){
     rc = sqlite3_create_module(db, "cypher_del_each", &delModule, 0);

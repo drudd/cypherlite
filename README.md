@@ -542,8 +542,11 @@ does the work: a property read is `cypher_get(properties, 'key')` on the
 node's row, which `CREATE INDEX FOR` indexes; a label is found through the
 `cypher_node_labels` table; and a variable-length pattern walks only from the
 nodes it can start at (see the tutorial's
-[chapter 17](docs/tutorial.md#17-making-queries-fast)). A query that writes
-runs as one statement, so it is atomic; it can end with `RETURN`.
+[chapter 17](docs/tutorial.md#17-making-queries-fast)). Translated SQL grows
+linearly with expression nesting (repeated operands are bound once rather than
+re-emitted) and honors SQLite's `SQLITE_LIMIT_SQL_LENGTH` limit during
+translation, failing with `SQLITE_TOOBIG` before allocating past it. A query
+that writes runs as one statement, so it is atomic; it can end with `RETURN`.
 
 ## Contributing
 

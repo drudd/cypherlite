@@ -42,7 +42,8 @@ struct CypherStr {
   char *z;
   int n;
   int nAlloc;
-  int oom;
+  int nMax;           /* maximum byte length (0 = unlimited) */
+  int oom;            /* 1 = OOM, 2 = exceeded nMax */
 };
 
 void cypherStrInit(CypherStr*);
@@ -288,6 +289,7 @@ struct CypherParse {
   const char *zPrevEnd;    /* end of the last token consumed */
   int nDepth;              /* current nesting, limited to CYPHER_MAX_DEPTH */
   int bTooDeep;            /* nDepth went past the limit */
+  int nMaxSql;             /* SQLITE_LIMIT_SQL_LENGTH cap for translated SQL */
 };
 
 /*

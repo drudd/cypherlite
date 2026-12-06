@@ -381,6 +381,59 @@ static int utf8Len(const unsigned char *z, int n){
   return len;
 }
 
+static void fnRight(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const unsigned char *z;
+  int nb, len, skip, i = 0;
+  sqlite3_int64 n;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL
+   || sqlite3_value_type(argv[1])==SQLITE_NULL ) return;
+  z = sqlite3_value_text(argv[0]);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  nb = sqlite3_value_bytes(argv[0]);
+  n = sqlite3_value_int64(argv[1]);
+  if( n<=0 ){ sqlite3_result_text(ctx, "", 0, SQLITE_STATIC); return; }
+  len = utf8Len(z, nb);
+  if( n>=len ){ sqlite3_result_text(ctx, (const char*)z, nb, SQLITE_TRANSIENT); return; }
+  skip = len - (int)n;
+  while( i<nb && skip>0 ){
+    i++;
+    while( i<nb && (z[i]&0xc0)==0x80 ) i++;
+    skip--;
+  }
+  sqlite3_result_text(ctx, (const char*)z + i, nb - i, SQLITE_TRANSIENT);
+}
+
+typedef struct CollectCtx CollectCtx;
+struct CollectCtx {
+  sqlite3_str *s;
+  int n;
+};
+static void collectStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CollectCtx *c;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  c = (CollectCtx*)sqlite3_aggregate_context(ctx, (int)sizeof(CollectCtx));
+  if( c==0 ) return;
+  if( c->s==0 ){
+    c->s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+    if( c->s==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_str_appendchar(c->s, 1, '[');
+  }
+  if( c->n++ ) sqlite3_str_appendchar(c->s, 1, ',');
+  jsonValue(c->s, argv[0]);
+}
+static void collectFinal(sqlite3_context *ctx){
+  CollectCtx *c = (CollectCtx*)sqlite3_aggregate_context(ctx, 0);
+  if( c==0 || c->s==0 ){
+    sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  sqlite3_str_appendchar(c->s, 1, ']');
+  resultJson(ctx, c->s);
+}
+
 static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   switch( sqlite3_value_type(argv[0]) ){
@@ -1546,6 +1599,7 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_contains",      2, DET|SQLITE_SUBTYPE, fnContains },
     { "cypher_list",          1, DET|SUB, fnList },
     { "cypher_size",          1, DET|SQLITE_SUBTYPE, fnSize },
+    { "cypher_right",         2, DET, fnRight },
     { "cypher_split",         2, DET|SQLITE_RESULT_SUBTYPE, fnSplit },
     { "cypher_reverse",       1, DET|SUB, fnReverse },
     { "cypher_tostring",      1, DET|SQLITE_SUBTYPE, fnToString },
@@ -1581,6 +1635,10 @@ int cypherFuncsRegister(sqlite3 *db){
   }
   rc = sqlite3_create_function(db, "org.opencypher.function.example.longestString", 1,
                                SQLITE_UTF8|SQLITE_INNOCUOUS, 0, 0, longestStep, longestFinal);
+  if( rc!=SQLITE_OK ) return rc;
+  rc = sqlite3_create_function(db, "cypher_collect", 1,
+                               SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE,
+                               0, 0, collectStep, collectFinal);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_module(db, "cypher_procedure", &procModule, 0);
   if( rc!=SQLITE_OK ) return rc;
