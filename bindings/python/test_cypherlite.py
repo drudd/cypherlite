@@ -1,5 +1,6 @@
 """Tests for the Python binding: python3 bindings/python/test_cypherlite.py"""
 
+import math
 import os
 import sqlite3
 import sys
@@ -34,6 +35,19 @@ class CypherliteTest(unittest.TestCase):
         self.assertEqual(row["l"], [1, "a", None])
         self.assertEqual(row["m"], {"k": 1.5})
         self.assertIsNone(row["n"])
+
+    def test_nan(self):
+        row = self.db.execute(
+            "RETURN 0.0/0.0 AS x, [1.0, 0.0/0.0] AS xs, {v: sqrt(-1)} AS m, isNaN(0.0/0.0) AS ok")[0]
+        self.assertTrue(math.isnan(row["x"]))
+        self.assertEqual(row["xs"][0], 1.0)
+        self.assertTrue(math.isnan(row["xs"][1]))
+        self.assertTrue(math.isnan(row["m"]["v"]))
+        self.assertIs(row["ok"], True)
+        self.db.execute("CREATE (:Metric {v: 0.0/0.0})")
+        saved = self.db.execute("MATCH (m:Metric) RETURN m.v AS v, isNaN(m.v) AS ok")[0]
+        self.assertTrue(math.isnan(saved["v"]))
+        self.assertIs(saved["ok"], True)
 
     def test_nodes(self):
         rows = self.db.execute("CREATE (n:City {name: 'Rome'}) RETURN n")

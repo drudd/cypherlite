@@ -108,6 +108,10 @@ static int isList(sqlite3_value *v){
 
 /* Append v as a JSON value. */
 static void jsonValue(sqlite3_str *s, sqlite3_value *v){
+  if( cypherIsNaN(v) ){
+    sqlite3_str_appendall(s, "{\"_nan\":1}");
+    return;
+  }
   switch( sqlite3_value_type(v) ){
     case SQLITE_NULL:    sqlite3_str_appendall(s, "null"); break;
     case SQLITE_INTEGER: sqlite3_str_appendf(s, "%lld", sqlite3_value_int64(v)); break;
@@ -213,6 +217,10 @@ static void fnRel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_str *s;
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){
+    sqlite3_result_error(ctx, "TypeError: reverse() expects a string or a list", -1);
+    return;
+  }
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
   sqlite3_str_appendf(s, "{\"_id\":%lld,\"_type\":", sqlite3_value_int64(argv[0]));
   jsonValue(s, argv[1]);
@@ -283,8 +291,11 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     resultJson(ctx, b.s);
     return;
   }
-  if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT) && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT) ){
-    if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
+  if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT || cypherIsNaN(argv[0]))
+   && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT || cypherIsNaN(argv[1])) ){
+    if( cypherIsNaN(argv[0]) || cypherIsNaN(argv[1]) ){
+      cypherResultNaN(ctx);
+    }else if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
       sqlite3_int64 a = sqlite3_value_int64(argv[0]);
       sqlite3_int64 b = sqlite3_value_int64(argv[1]);
       if( (b>0 && a>0x7fffffffffffffffLL-b) || (b<0 && a<(-0x7fffffffffffffffLL-1)-b) ){
@@ -293,7 +304,7 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       }
       sqlite3_result_int64(ctx, a+b);
     }else{
-      sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
+      cypherResultDouble(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
     }
     return;
   }
@@ -315,7 +326,9 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 /* For STARTS WITH, ENDS WITH, CONTAINS: NULL unless both are strings. */
 static int bothText(sqlite3_value **argv){
   return sqlite3_value_type(argv[0])==SQLITE_TEXT && sqlite3_value_type(argv[1])==SQLITE_TEXT
-      && !isJson(argv[0]) && !isJson(argv[1]);
+      && !isJson(argv[0]) && !isJson(argv[1])
+      && !cypherIsNaN(argv[0]) && !cypherIsNaN(argv[1])
+      && !cypherIsTemporal(argv[0]) && !cypherIsTemporal(argv[1]);
 }
 static void fnStartsWith(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int n0, n1;
@@ -377,7 +390,7 @@ static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
         int n = jsonEach((const char*)sqlite3_value_text(argv[0]), 0, 0);
         if( n>=0 ){ sqlite3_result_int(ctx, n); return; }
       }
-      if( isJson(argv[0]) ) break;
+      if( isJson(argv[0]) || cypherIsNaN(argv[0]) ) break;
       sqlite3_result_int(ctx, utf8Len(sqlite3_value_text(argv[0]), sqlite3_value_bytes(argv[0])));
       return;
     default: break;
@@ -442,6 +455,10 @@ static void fnReverse(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_str *s;
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){
+    sqlite3_result_error(ctx, "TypeError: reverse() expects a string or a list", -1);
+    return;
+  }
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
   if( isList(argv[0]) ){
     PieceList l;
@@ -535,6 +552,7 @@ static void fnToInteger(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     case SQLITE_INTEGER: sqlite3_result_value(ctx, argv[0]); return;
     case SQLITE_FLOAT: r = sqlite3_value_double(argv[0]); break;
     case SQLITE_TEXT:
+      if( cypherIsNaN(argv[0]) ) return;
       if( isBool(argv[0]) ){
         sqlite3_result_int(ctx, sqlite3_value_text(argv[0])[0]=='t');
         return;
@@ -563,15 +581,19 @@ static void fnToFloat(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   switch( sqlite3_value_type(argv[0]) ){
     case SQLITE_INTEGER:
-    case SQLITE_FLOAT: sqlite3_result_double(ctx, sqlite3_value_double(argv[0])); return;
+    case SQLITE_FLOAT: cypherResultDouble(ctx, sqlite3_value_double(argv[0])); return;
     case SQLITE_TEXT:
+      if( cypherIsNaN(argv[0]) ){
+        cypherResultNaN(ctx);
+        return;
+      }
       if( isJson(argv[0]) ){
         sqlite3_result_error(ctx, "TypeError: toFloat() expects a number or string", -1);
         return;
       }
       switch( parseNumber((const char*)sqlite3_value_text(argv[0]), &i, &r) ){
-        case 1: sqlite3_result_double(ctx, (double)i); return;
-        case 2: case 3: sqlite3_result_double(ctx, r); return;
+        case 1: cypherResultDouble(ctx, (double)i); return;
+        case 2: case 3: cypherResultDouble(ctx, r); return;
       }
       return;
   }
@@ -588,6 +610,10 @@ static void fnToBoolean(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     case SQLITE_INTEGER: resultBool(ctx, sqlite3_value_int64(argv[0])!=0); return;
     case SQLITE_TEXT: {
       const char *z = (const char*)sqlite3_value_text(argv[0]);
+      if( cypherIsNaN(argv[0]) ){
+        sqlite3_result_error(ctx, "TypeError: toBoolean() cannot convert a float", -1);
+        return;
+      }
       if( isJson(argv[0]) && !isBool(argv[0]) ){
         sqlite3_result_error(ctx, "TypeError: toBoolean() cannot convert a list or map", -1);
         return;
@@ -613,7 +639,7 @@ static void fnToFloatOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv
   fnToFloat(ctx, argc, argv);
 }
 static void fnToBooleanOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  if( sqlite3_value_type(argv[0])==SQLITE_FLOAT ) return;
+  if( sqlite3_value_type(argv[0])==SQLITE_FLOAT || cypherIsNaN(argv[0]) ) return;
   if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) && !isBool(argv[0]) ) return;
   fnToBoolean(ctx, argc, argv);
 }
@@ -1524,10 +1550,10 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_reverse",       1, DET|SUB, fnReverse },
     { "cypher_tostring",      1, DET|SQLITE_SUBTYPE, fnToString },
     { "cypher_tointeger",     1, DET|SQLITE_SUBTYPE, fnToInteger },
-    { "cypher_tofloat",       1, DET|SQLITE_SUBTYPE, fnToFloat },
+    { "cypher_tofloat",       1, DET|SUB, fnToFloat },
     { "cypher_toboolean",     1, DET|SUB, fnToBoolean },
     { "cypher_tointegerornull", 1, DET|SQLITE_SUBTYPE, fnToIntegerOrNull },
-    { "cypher_tofloatornull",   1, DET|SQLITE_SUBTYPE, fnToFloatOrNull },
+    { "cypher_tofloatornull",   1, DET|SUB, fnToFloatOrNull },
     { "cypher_tobooleanornull", 1, DET|SUB, fnToBooleanOrNull },
     { "cypher_tostringornull",  1, DET|SQLITE_SUBTYPE, fnToStringOrNull },
     { "cypher_range",         2, DET|SQLITE_RESULT_SUBTYPE, fnRange },

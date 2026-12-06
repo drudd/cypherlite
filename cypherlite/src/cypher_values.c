@@ -45,6 +45,29 @@
 
 #define JSON_SUBTYPE 74
 
+double cypherQuietNaN(void){
+  return nan("");
+}
+
+int cypherIsNaN(sqlite3_value *v){
+  return sqlite3_value_type(v)==SQLITE_TEXT
+      && sqlite3_value_subtype(v)==CYPHER_NAN_SUBTYPE;
+}
+
+void cypherResultNaN(sqlite3_context *ctx){
+  sqlite3_result_text(ctx, "NaN", 3, SQLITE_STATIC);
+  sqlite3_result_subtype(ctx, CYPHER_NAN_SUBTYPE);
+}
+
+void cypherResultDouble(sqlite3_context *ctx, double r){
+  if( r!=r ) cypherResultNaN(ctx);
+  else sqlite3_result_double(ctx, r);
+}
+
+static double argDouble(sqlite3_value *v){
+  return cypherIsNaN(v) ? cypherQuietNaN() : sqlite3_value_double(v);
+}
+
 /* ------------------------------------------------------------------ */
 /* JSON scanning                                                        */
 /* ------------------------------------------------------------------ */
@@ -301,6 +324,27 @@ static int cvTooDeep(CVal *v){
   return v->iDepth>=CYPHER_JSON_MAX_DEPTH && (v->k==K_LIST || v->k==K_MAP || v->k==K_PATH);
 }
 
+/* True iff the JSON object z[0..n) is Cypherlite's NaN sentinel {"_nan":1}. */
+static int jsonIsNaN(const char *z, int n){
+  const char *p, *zEnd, *zVal;
+  int nVal;
+  if( n==10 && memcmp(z, "{\"_nan\":1}", 10)==0 ) return 1;
+  if( n<10 || z[0]!='{' ) return 0;
+  zEnd = z + n;
+  p = jWs(z+1, zEnd);
+  if( p>=zEnd || *p!='"' ) return 0;
+  if( !jObjectGet(z, zEnd, "_nan", 4, &zVal, &nVal) || nVal!=1 || zVal[0]!='1' ) return 0;
+  /* Must be the only key so a user map {_nan: 1, other: 2} stays a MAP. */
+  p = jSkip(p, zEnd);
+  if( p==0 ) return 0;
+  p = jWs(p, zEnd);
+  if( p>=zEnd || *p!=':' ) return 0;
+  p = jSkip(jWs(p+1, zEnd), zEnd);
+  if( p==0 ) return 0;
+  p = jWs(p, zEnd);
+  return p<zEnd && *p=='}';
+}
+
 static int jsonObjectKind(const char *z, int n){
   const char *v; int nv;
   if( jObjectGet(z, z+n, "_id", 3, &v, &nv) ){
@@ -324,7 +368,13 @@ static void cvFromJson(CVal *p, const char *z, int n){
     case 't': case 'f': p->k = K_BOOL; return;
     case '"': p->k = K_STRING; p->bJsonStr = 1; return;
     case '[': p->k = K_LIST; return;
-    case '{': p->k = jsonObjectKind(z, n); return;
+    case '{':
+      if( jsonIsNaN(z, n) ){
+        p->k = K_NUM; p->bInt = 0; p->r = cypherQuietNaN();
+        return;
+      }
+      p->k = jsonObjectKind(z, n);
+      return;
     default:
       p->k = K_NUM;
       p->bInt = cypherJsonNumber(z, n, &p->i, &p->r);
@@ -346,6 +396,10 @@ static void cvFromValue(CVal *p, sqlite3_value *v){
       p->z = z; p->n = n;
       if( sqlite3_value_subtype(v)==JSON_SUBTYPE ){
         cvFromJson(p, z, n);
+        return;
+      }
+      if( cypherIsNaN(v) ){
+        p->k = K_NUM; p->bInt = 0; p->r = cypherQuietNaN();
         return;
       }
       if( cypherIsTemporal(v) ){
@@ -480,7 +534,9 @@ static int cvEq(CVal *a, CVal *b){
   switch( a->k ){
     case K_TEMPORAL:
       return a->pVal && b->pVal && cypherTemporalCmp(a->pVal, b->pVal, 1)==0;
-    case K_NUM:  return cvNumCmp(a, b)==0;
+    case K_NUM:
+      if( (!a->bInt && a->r!=a->r) || (!b->bInt && b->r!=b->r) ) return 0;
+      return cvNumCmp(a, b)==0;
     case K_BOOL: return a->z[0]==b->z[0];
     case K_STRING: return cvStrCmp(a, b)==0;
     case K_NODE: case K_REL: {
@@ -554,7 +610,8 @@ static int cvEq(CVal *a, CVal *b){
   return 0;
 }
 
-/* Ordering comparison: -1, 0, 1, or -2 if not comparable (null). */
+/* Ordering comparison: -1, 0, 1, -3 for NaN vs number (all <,<=,>,>= false),
+** or -2 if not comparable (null). */
 static int cvCmp(CVal *a, CVal *b){
   if( a->k==K_NULL || b->k==K_NULL ) return -2;
   if( a->k!=b->k ) return -2;
@@ -563,7 +620,7 @@ static int cvCmp(CVal *a, CVal *b){
     case K_TEMPORAL:
       return a->pVal && b->pVal ? cypherTemporalCmp(a->pVal, b->pVal, 0) : -2;
     case K_NUM:
-      if( (!a->bInt && a->r!=a->r) || (!b->bInt && b->r!=b->r) ) return -2;  /* NaN */
+      if( (!a->bInt && a->r!=a->r) || (!b->bInt && b->r!=b->r) ) return -3;  /* NaN */
       return cvNumCmp(a, b);
     case K_STRING: return cvStrCmp(a, b);
     case K_BOOL: return a->z[0]==b->z[0] ? 0 : a->z[0]=='f' ? -1 : 1;
@@ -576,6 +633,10 @@ static int cvCmp(CVal *a, CVal *b){
 static void resultFromJson(sqlite3_context *ctx, const char *z, int n){
   CVal v;
   while( n>0 && (z[0]==' '||z[0]=='\n'||z[0]=='\t'||z[0]=='\r') ){ z++; n--; }
+  if( n>0 && z[0]=='{' && jsonIsNaN(z, n) ){
+    cypherResultNaN(ctx);
+    return;
+  }
   if( n>0 && (z[0]=='[' || z[0]=='{') ){
     sqlite3_result_text(ctx, z, n, SQLITE_TRANSIENT);
     sqlite3_result_subtype(ctx, JSON_SUBTYPE);
@@ -724,13 +785,17 @@ static void fnValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 
 /* Scratch columns carry native numbers and nulls, or JSON for compound
 ** values and booleans. Prefix strings and temporals with distinct bytes
-** that cannot start a JSON value. This also preserves embedded NULs. */
+** that cannot start a JSON value, and encode NaN as 'N'. */
 static void fnPack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_value *v = argv[0];
   const char *z;
   char *out;
   int n;
   (void)argc;
+  if( cypherIsNaN(v) ){
+    sqlite3_result_text(ctx, "N", 1, SQLITE_STATIC);
+    return;
+  }
   if( sqlite3_value_type(v)!=SQLITE_TEXT || sqlite3_value_subtype(v)==JSON_SUBTYPE ){
     sqlite3_result_value(ctx, v);
     return;
@@ -751,6 +816,10 @@ static void fnUnpack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     const char *z = (const char*)sqlite3_value_text(argv[0]);
     int n = sqlite3_value_bytes(argv[0]);
     if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    if( n==1 && z[0]=='N' ){
+      cypherResultNaN(ctx);
+      return;
+    }
     if( n>0 && (z[0]=='[' || z[0]=='{') ){
       sqlite3_result_value(ctx, argv[0]);
       sqlite3_result_subtype(ctx, JSON_SUBTYPE);
@@ -767,11 +836,34 @@ static void fnUnpack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   fnValue(ctx, argc, argv);
 }
 
+/* Encode NaN as JSON sentinel {"_nan":1} for json_array/json_object/json_group_array,
+** passing every other value and its subtype through unchanged. */
+static void fnJval(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  unsigned int sub;
+  (void)argc;
+  if( cypherIsNaN(argv[0]) ){
+    sqlite3_result_text(ctx, "{\"_nan\":1}", 10, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  sqlite3_result_value(ctx, argv[0]);
+  sub = sqlite3_value_subtype(argv[0]);
+  if( sub ) sqlite3_result_subtype(ctx, sub);
+}
+
 static void fnElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *zType = (const char*)sqlite3_value_text(argv[0]);
   (void)argc;
   if( zType && strcmp(zType,"true")==0 ){ resultBool(ctx, 1); return; }
   if( zType && strcmp(zType,"false")==0 ){ resultBool(ctx, 0); return; }
+  if( zType && strcmp(zType,"object")==0 && sqlite3_value_type(argv[1])==SQLITE_TEXT ){
+    const char *z = (const char*)sqlite3_value_text(argv[1]);
+    int n = sqlite3_value_bytes(argv[1]);
+    if( z && jsonIsNaN(z, n) ){
+      cypherResultNaN(ctx);
+      return;
+    }
+  }
   sqlite3_result_value(ctx, argv[1]);
   if( zType && (strcmp(zType,"array")==0 || strcmp(zType,"object")==0) ){
     sqlite3_result_subtype(ctx, JSON_SUBTYPE);
@@ -1218,18 +1310,28 @@ static void fnEq(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static void fnCmp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   CVal a, b;
   int r;
-  (void)argc;
   cvFromValue(&a, argv[0]);
   cvFromValue(&b, argv[1]);
   r = cvCmp(&a, &b);
-  if( r!=-2 ) sqlite3_result_int(ctx, r);
+  if( argc==3 ){
+    const char *zOp = (const char*)sqlite3_value_text(argv[2]);
+    if( r==-2 || zOp==0 ) return;
+    if( r==-3 ){ sqlite3_result_int(ctx, 0); return; }
+    if( zOp[0]=='<' ){
+      sqlite3_result_int(ctx, zOp[1]=='=' ? r<=0 : r<0);
+    }else if( zOp[0]=='>' ){
+      sqlite3_result_int(ctx, zOp[1]=='=' ? r>=0 : r>0);
+    }
+    return;
+  }
+  if( r>=-1 ) sqlite3_result_int(ctx, r);
 }
 
 static void fnIsNum(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int t = sqlite3_value_type(argv[0]);
-  (void)argc;
   if( t==SQLITE_NULL ) return;
-  sqlite3_result_int(ctx, t==SQLITE_INTEGER || t==SQLITE_FLOAT);
+  if( t==SQLITE_INTEGER || t==SQLITE_FLOAT ){ sqlite3_result_int(ctx, 1); return; }
+  sqlite3_result_int(ctx, (argc==2 && cypherIsNaN(argv[0])) ? 2 : 0);
 }
 
 static void fnIsStr(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -1237,7 +1339,7 @@ static void fnIsStr(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   if( t==SQLITE_NULL ) return;
   sqlite3_result_int(ctx, t==SQLITE_TEXT && sqlite3_value_subtype(argv[0])!=JSON_SUBTYPE
-                          && !cypherIsTemporal(argv[0]));
+                          && !cypherIsTemporal(argv[0]) && !cypherIsNaN(argv[0]));
 }
 
 typedef struct InArg InArg;
@@ -1276,6 +1378,10 @@ static void fnTypeRank(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   cvFromValue(&v, argv[0]);
   if( v.k==K_NULL ) return;
+  if( v.k==K_NUM && !v.bInt && v.r!=v.r ){
+    sqlite3_result_int(ctx, K_NUM + 1);
+    return;
+  }
   sqlite3_result_int(ctx, v.k);
 }
 
@@ -1335,6 +1441,10 @@ static void fnEqKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 ** a NUL-escaped string, a boolean byte, or a nested list.
 */
 static void sortKey(sqlite3_str *s, CVal *v){
+  if( v->k==K_NUM && !v->bInt && v->r!=v->r ){
+    sqlite3_str_appendchar(s, 1, (char)(0x10 + K_NUM + 1));
+    return;
+  }
   sqlite3_str_appendchar(s, 1, (char)(v->k==K_NULL ? 0x7f : 0x10+v->k));
   switch( v->k ){
     case K_NUM: {
@@ -1530,7 +1640,7 @@ static void fnFraction(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   double r = sqlite3_value_double(argv[0]);
   (void)argc;
   if( t==SQLITE_NULL ) return;
-  if( (t!=SQLITE_INTEGER && t!=SQLITE_FLOAT) || r<0.0 || r>1.0 ){
+  if( (t!=SQLITE_INTEGER && t!=SQLITE_FLOAT) || cypherIsNaN(argv[0]) || r<0.0 || r>1.0 ){
     sqlite3_result_error(ctx, "ArgumentError: the percentile must be a number from 0.0 to 1.0", -1);
     return;
   }
@@ -1550,10 +1660,10 @@ static int orderCmp(CVal *a, CVal *b){
     if( na || nb ) return na==nb ? 0 : na ? 1 : -1;
   }
   c = cvCmp(a, b);
-  return c==-2 ? 0 : c;
+  return c<=-2 ? 0 : c;
 }
 typedef struct MinMaxCtx MinMaxCtx;
-struct MinMaxCtx { sqlite3_value *pBest; };
+struct MinMaxCtx { sqlite3_value *pBest; unsigned int iSub; };
 static void minMaxStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   MinMaxCtx *p = (MinMaxCtx*)sqlite3_aggregate_context(ctx, sizeof(MinMaxCtx));
   int bMax = sqlite3_user_data(ctx)!=0;
@@ -1564,31 +1674,41 @@ static void minMaxStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( a.k==K_NULL ) return;
   if( p->pBest ){
     int c;
-    cvFromValue(&b, p->pBest);
+    if( p->iSub==CYPHER_NAN_SUBTYPE ){
+      memset(&b, 0, sizeof(b));
+      b.k = K_NUM; b.r = cypherQuietNaN();
+    }else{
+      cvFromValue(&b, p->pBest);
+      if( p->iSub==CYPHER_TEMPORAL_SUBTYPE ){ b.k = K_TEMPORAL; b.pVal = p->pBest; }
+    }
     c = orderCmp(&a, &b);
     if( bMax ? c<=0 : c>=0 ) return;
     sqlite3_value_free(p->pBest);
   }
   p->pBest = sqlite3_value_dup(argv[0]);
+  p->iSub = sqlite3_value_subtype(argv[0]);
   if( p->pBest==0 ) sqlite3_result_error_nomem(ctx);
 }
 static void minMaxFinal(sqlite3_context *ctx){
   MinMaxCtx *p = (MinMaxCtx*)sqlite3_aggregate_context(ctx, 0);
   if( p==0 || p->pBest==0 ) return;
   sqlite3_result_value(ctx, p->pBest);
+  if( p->iSub ) sqlite3_result_subtype(ctx, p->iSub);
   sqlite3_value_free(p->pBest);
   p->pBest = 0;
+  p->iSub = 0;
 }
 
 /* stDev (sample) and stDevP (population), with Welford's algorithm. */
 typedef struct StdevCtx StdevCtx;
-struct StdevCtx { sqlite3_int64 n; double mean; double m2; };
+struct StdevCtx { sqlite3_int64 n; double mean; double m2; int bNaN; };
 static void stdevStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   StdevCtx *p = (StdevCtx*)sqlite3_aggregate_context(ctx, sizeof(StdevCtx));
   int t = sqlite3_value_type(argv[0]);
   double x, d;
   (void)argc;
   if( p==0 || t==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){ p->n++; p->bNaN = 1; return; }
   if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT ){
     typeError(ctx, "stDev() expects numbers");
     return;
@@ -1602,23 +1722,32 @@ static void stdevStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static void stdevFinal(sqlite3_context *ctx){
   StdevCtx *p = (StdevCtx*)sqlite3_aggregate_context(ctx, 0);
   int bPop = sqlite3_user_data(ctx)!=0;
-  if( p==0 || p->n==0 || (!bPop && p->n<2) ){ sqlite3_result_double(ctx, 0.0); return; }
-  sqlite3_result_double(ctx, sqrt(p->m2 / (double)(bPop ? p->n : p->n-1)));
+  if( p==0 || p->n==0 || (!bPop && p->n<2) ){
+    if( p && p->bNaN && (bPop || p->n>=2) ) cypherResultNaN(ctx);
+    else sqlite3_result_double(ctx, 0.0);
+    return;
+  }
+  if( p->bNaN ){ cypherResultNaN(ctx); return; }
+  cypherResultDouble(ctx, sqrt(p->m2 / (double)(bPop ? p->n : p->n-1)));
 }
 
 /* percentileDisc(x, p): the input value at rank ceil(p*n) (nearest rank),
 ** keeping its type. */
 typedef struct PctCtx PctCtx;
-struct PctCtx { sqlite3_value **a; int n, nAlloc; double p; int bBad; };
+struct PctCtx { sqlite3_value **a; int n, nAlloc; double p; int bBad; int nNaN; };
 static void pctStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   PctCtx *c = (PctCtx*)sqlite3_aggregate_context(ctx, sizeof(PctCtx));
   int t = sqlite3_value_type(argv[0]);
   double p = sqlite3_value_double(argv[1]);
   (void)argc;
   if( c==0 ) return;
-  if( sqlite3_value_type(argv[1])==SQLITE_NULL || p<0.0 || p>1.0 ){ c->bBad = 1; return; }
+  if( sqlite3_value_type(argv[1])==SQLITE_NULL || cypherIsNaN(argv[1]) || p<0.0 || p>1.0 ){
+    c->bBad = 1;
+    return;
+  }
   c->p = p;
   if( t==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){ c->nNaN++; return; }
   if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT ){ c->bBad = 2; return; }
   if( c->n>=c->nAlloc ){
     int nNew = c->nAlloc ? c->nAlloc*2 : 16;
@@ -1636,17 +1765,22 @@ static int pctCmp(const void *x, const void *y){
 }
 static void pctFinal(sqlite3_context *ctx){
   PctCtx *c = (PctCtx*)sqlite3_aggregate_context(ctx, 0);
-  int i;
+  int i, nTot;
   if( c==0 ) return;
+  nTot = c->n + c->nNaN;
   if( c->bBad==1 ){
     sqlite3_result_error(ctx, "ArgumentError: the percentile must be a number from 0.0 to 1.0", -1);
   }else if( c->bBad==2 ){
     typeError(ctx, "percentileDisc() expects numbers");
-  }else if( c->n>0 ){
-    int k = (int)ceil(c->p * c->n) - 1;
+  }else if( nTot>0 ){
+    int k = (int)ceil(c->p * nTot) - 1;
     if( k<0 ) k = 0;
-    qsort(c->a, c->n, sizeof(void*), pctCmp);
-    sqlite3_result_value(ctx, c->a[k]);
+    if( k>=c->n ){
+      cypherResultNaN(ctx);
+    }else{
+      qsort(c->a, c->n, sizeof(void*), pctCmp);
+      sqlite3_result_value(ctx, c->a[k]);
+    }
   }
   for(i=0; i<c->n; i++) sqlite3_value_free(c->a[i]);
   sqlite3_free(c->a);
@@ -1659,7 +1793,7 @@ static int numArgs(sqlite3_context *ctx, sqlite3_value **argv, int n, const char
   for(i=0; i<n; i++){
     int t = sqlite3_value_type(argv[i]);
     if( t==SQLITE_NULL ) return 0;
-    if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT ){
+    if( t!=SQLITE_INTEGER && t!=SQLITE_FLOAT && !cypherIsNaN(argv[i]) ){
       char *z = sqlite3_mprintf("%s expects numbers", zOp);
       typeError(ctx, z ? z : "expected a number");
       sqlite3_free(z);
@@ -1686,7 +1820,7 @@ static void fnSub(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     }
     sqlite3_result_int64(ctx, a-b);
   }else{
-    sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) - sqlite3_value_double(argv[1]));
+    cypherResultDouble(ctx, argDouble(argv[0]) - argDouble(argv[1]));
   }
 }
 
@@ -1702,7 +1836,7 @@ static void fnMul(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     }
     sqlite3_result_int64(ctx, a*b);
   }else{
-    sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) * sqlite3_value_double(argv[1]));
+    cypherResultDouble(ctx, argDouble(argv[0]) * argDouble(argv[1]));
   }
 }
 
@@ -1716,8 +1850,8 @@ static void fnDiv(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     if( b==-1 && a==(-0x7fffffffffffffffLL-1) ){ overflow(ctx); return; }
     sqlite3_result_int64(ctx, a/b);
   }else{
-    double b = sqlite3_value_double(argv[1]);
-    sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) / b);
+    double b = argDouble(argv[1]);
+    cypherResultDouble(ctx, argDouble(argv[0]) / b);
   }
 }
 
@@ -1730,7 +1864,7 @@ static void fnMod(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     if( b==-1 ){ sqlite3_result_int64(ctx, 0); return; }
     sqlite3_result_int64(ctx, a%b);
   }else{
-    sqlite3_result_double(ctx, fmod(sqlite3_value_double(argv[0]), sqlite3_value_double(argv[1])));
+    cypherResultDouble(ctx, fmod(argDouble(argv[0]), argDouble(argv[1])));
   }
 }
 
@@ -1742,8 +1876,95 @@ static void fnNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     if( a==(-0x7fffffffffffffffLL-1) ){ overflow(ctx); return; }
     sqlite3_result_int64(ctx, -a);
   }else{
-    sqlite3_result_double(ctx, -sqlite3_value_double(argv[0]));
+    cypherResultDouble(ctx, -argDouble(argv[0]));
   }
+}
+
+/* NaN-preserving math wrappers. Non-numeric arguments yield NULL, matching
+** SQLite's built-in math functions. */
+static int isMathNum(sqlite3_value *v){
+  int t = sqlite3_value_type(v);
+  return t==SQLITE_INTEGER || t==SQLITE_FLOAT || cypherIsNaN(v);
+}
+
+static void fnAbs(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !isMathNum(argv[0]) ) return;
+  if( sqlite3_value_type(argv[0])==SQLITE_INTEGER ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]);
+    if( a==(-0x7fffffffffffffffLL-1) ){ overflow(ctx); return; }
+    sqlite3_result_int64(ctx, a<0 ? -a : a);
+  }else{
+    cypherResultDouble(ctx, fabs(argDouble(argv[0])));
+  }
+}
+
+static void fnSign(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !isMathNum(argv[0]) ) return;
+  if( cypherIsNaN(argv[0]) ){ cypherResultNaN(ctx); return; }
+  if( sqlite3_value_type(argv[0])==SQLITE_INTEGER ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]);
+    sqlite3_result_int64(ctx, a<0 ? -1 : a>0 ? 1 : 0);
+  }else{
+    double r = sqlite3_value_double(argv[0]);
+    sqlite3_result_int64(ctx, r<0.0 ? -1 : r>0.0 ? 1 : 0);
+  }
+}
+
+static void fnPow(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !isMathNum(argv[0]) || !isMathNum(argv[1]) ) return;
+  cypherResultDouble(ctx, pow(argDouble(argv[0]), argDouble(argv[1])));
+}
+
+static void fnAtan2(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  if( !isMathNum(argv[0]) || !isMathNum(argv[1]) ) return;
+  cypherResultDouble(ctx, atan2(argDouble(argv[0]), argDouble(argv[1])));
+}
+
+static void fnRound(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  double r;
+  if( !isMathNum(argv[0]) || (argc==2 && !isMathNum(argv[1])) ) return;
+  r = argDouble(argv[0]);
+  if( r!=r ){ cypherResultNaN(ctx); return; }
+  if( argc==2 ){
+    double p = argDouble(argv[1]);
+    if( p!=p ){ cypherResultNaN(ctx); return; }
+    if( p!=0.0 ){
+      double s = pow(10.0, p);
+      cypherResultDouble(ctx, round(r * s) / s);
+      return;
+    }
+  }
+  cypherResultDouble(ctx, round(r));
+}
+
+static void fnMath1(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int op = (int)(size_t)sqlite3_user_data(ctx);
+  double r;
+  (void)argc;
+  if( !isMathNum(argv[0]) ) return;
+  r = argDouble(argv[0]);
+  if( r!=r ){ cypherResultNaN(ctx); return; }
+  switch( op ){
+    case 1: r = sqrt(r); break;
+    case 2: r = exp(r); break;
+    case 3: r = log(r); break;
+    case 4: r = log10(r); break;
+    case 5: r = sin(r); break;
+    case 6: r = cos(r); break;
+    case 7: r = tan(r); break;
+    case 8: r = asin(r); break;
+    case 9: r = acos(r); break;
+    case 10: r = atan(r); break;
+    case 11: r = r * (180.0 / 3.14159265358979323846); break;
+    case 12: r = r * (3.14159265358979323846 / 180.0); break;
+    case 13: r = ceil(r); break;
+    case 14: r = floor(r); break;
+  }
+  cypherResultDouble(ctx, r);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1929,7 +2150,7 @@ static void fnIsType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static int isJsonObject(void *pArg, const char *z, int n){
   const char *zEnd = z+n;
   z = jWs(z, zEnd);
-  if( z<zEnd && *z=='{' ){ (*(int*)pArg)++; return 1; }
+  if( z<zEnd && *z=='{' && !jsonIsNaN(z, (int)(zEnd - z)) ){ (*(int*)pArg)++; return 1; }
   return 0;
 }
 
@@ -1939,6 +2160,11 @@ static void fnPropValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   CVal v;
   int nObj = 0;
   (void)argc;
+  if( cypherIsNaN(argv[0]) ){
+    sqlite3_result_text(ctx, "{\"_nan\":1}", 10, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
   cvFromValue(&v, argv[0]);
   if( v.k==K_LIST ) jArrayEach(v.z, v.z+v.n, isJsonObject, &nObj);
   if( nObj ){
@@ -1946,6 +2172,9 @@ static void fnPropValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     return;
   }
   sqlite3_result_value(ctx, argv[0]);
+  if( sqlite3_value_subtype(argv[0]) ){
+    sqlite3_result_subtype(ctx, sqlite3_value_subtype(argv[0]));
+  }
 }
 
 /* isEmpty(list | map | string) */
@@ -1973,14 +2202,15 @@ static void fnCot(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
   if( !numArgs(ctx, argv, 1, "cot()") ) return;
-  r = sqlite3_value_double(argv[0]);
-  sqlite3_result_double(ctx, cos(r)/sin(r));
+  r = argDouble(argv[0]);
+  cypherResultDouble(ctx, cos(r)/sin(r));
 }
 
 static void fnIsNaN(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   double r;
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){ resultBool(ctx, 1); return; }
   if( !numArgs(ctx, argv, 1, "isNaN()") ) return;
   r = sqlite3_value_double(argv[0]);
   resultBool(ctx, r!=r);
@@ -2123,6 +2353,7 @@ static int delFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
     const char *zs;
     int ns;
     if( z==0 ) return SQLITE_NOMEM;
+    if( n==1 && z[0]=='N' ) return delTypeError(v, "FLOAT NOT NULL");
     if( n>0 && z[0]=='S' ) return delTypeError(v, "STRING NOT NULL");
     if( n>0 && z[0]=='T' ){
       static const char *const azTRank[] = {
@@ -2135,7 +2366,9 @@ static int delFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
     zs = z; ns = n;
     while( ns>0 && (zs[0]==' '||zs[0]=='\n'||zs[0]=='\t'||zs[0]=='\r') ){ zs++; ns--; }
     if( ns>0 && zs[0]=='{' ){
-      int k = jsonObjectKind(zs, ns);
+      int k;
+      if( jsonIsNaN(zs, ns) ) return delTypeError(v, "FLOAT NOT NULL");
+      k = jsonObjectKind(zs, ns);
       if( k==K_NODE || k==K_REL ){
         const char *zv; int nv;
         if( jObjectGet(zs, zs+ns, "_id", 3, &zv, &nv) ){
@@ -2233,6 +2466,7 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_value",    1, DET|SQLITE_RESULT_SUBTYPE, fnValue },
     { "cypher_pack",     1, DET|SQLITE_SUBTYPE, fnPack },
     { "cypher_unpack",   1, DET|SQLITE_RESULT_SUBTYPE, fnUnpack },
+    { "cypher_jval",     1, DET|SUB, fnJval },
     { "cypher_elem",     2, DET|SUB, fnElem },
     { "cypher_getv",     2, DET|SUB, fnGetv },
     { "cypher_labels_of", 1, DET|SUB, fnNodeLabels },
@@ -2246,7 +2480,9 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_truthy",   1, DET, fnTruthy },
     { "cypher_eq",       2, DET|SQLITE_SUBTYPE, fnEq },
     { "cypher_cmp",      2, DET|SQLITE_SUBTYPE, fnCmp },
-    { "cypher_isnum",    1, DET, fnIsNum },
+    { "cypher_cmp",      3, DET|SQLITE_SUBTYPE, fnCmp },
+    { "cypher_isnum",    1, DET|SQLITE_SUBTYPE, fnIsNum },
+    { "cypher_isnum",    2, DET|SQLITE_SUBTYPE, fnIsNum },
     { "cypher_isstr",    1, DET|SQLITE_SUBTYPE, fnIsStr },
     { "cypher_in",       2, DET|SQLITE_SUBTYPE, fnIn },
     { "cypher_typerank", 1, DET|SQLITE_SUBTYPE, fnTypeRank },
@@ -2255,25 +2491,47 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_idlist",   2, DET|SQLITE_RESULT_SUBTYPE, fnIdList },
     { "cypher_paths_disjoint", 2, DET, fnPathsDisjoint },
     { "cypher_length",   1, DET|SQLITE_SUBTYPE, fnLength },
-    { "cypher_fraction", 1, DET, fnFraction },
+    { "cypher_fraction", 1, DET|SQLITE_SUBTYPE, fnFraction },
     { "cypher_sub",      2, DET|SUB, fnSub },
     { "cypher_mul",      2, DET|SUB, fnMul },
     { "cypher_div",      2, DET|SUB, fnDiv },
-    { "cypher_mod",      2, DET, fnMod },
-    { "cypher_neg",      1, DET, fnNeg },
+    { "cypher_mod",      2, DET|SUB, fnMod },
+    { "cypher_neg",      1, DET|SUB, fnNeg },
+    { "cypher_abs",      1, DET|SUB, fnAbs },
+    { "cypher_sign",     1, DET|SUB, fnSign },
+    { "cypher_pow",      2, DET|SUB, fnPow },
+    { "cypher_atan2",    2, DET|SUB, fnAtan2 },
+    { "cypher_round",    1, DET|SUB, fnRound },
+    { "cypher_round",    2, DET|SUB, fnRound },
     { "cypher_valuetype", 1, DET|SQLITE_SUBTYPE, fnValueType },
     { "cypher_istype",   2, DET|SUB, fnIsType },
     { "cypher_isempty",  1, DET|SUB, fnIsEmpty },
     { "cypher_propvalue", 1, DET|SUB, fnPropValue },
-    { "cypher_cot",      1, DET, fnCot },
-    { "cypher_isnan",    1, DET|SQLITE_RESULT_SUBTYPE, fnIsNaN },
+    { "cypher_cot",      1, DET|SUB, fnCot },
+    { "cypher_isnan",    1, DET|SUB, fnIsNaN },
 #undef DET
 #undef SUB
+  };
+  static const struct {
+    const char *zName;
+    int op;
+  } aMath1[] = {
+    { "cypher_sqrt",    1 }, { "cypher_exp",     2 }, { "cypher_ln",      3 },
+    { "cypher_log10",   4 }, { "cypher_sin",     5 }, { "cypher_cos",     6 },
+    { "cypher_tan",     7 }, { "cypher_asin",    8 }, { "cypher_acos",    9 },
+    { "cypher_atan",   10 }, { "cypher_degrees", 11 }, { "cypher_radians", 12 },
+    { "cypher_ceil",   13 }, { "cypher_floor",  14 },
   };
   int i, rc;
   for(i=0; i<(int)(sizeof(aFunc)/sizeof(aFunc[0])); i++){
     rc = sqlite3_create_function(db, aFunc[i].zName, aFunc[i].nArg, aFunc[i].flags,
                                  0, aFunc[i].x, 0, 0);
+    if( rc!=SQLITE_OK ) return rc;
+  }
+  for(i=0; i<(int)(sizeof(aMath1)/sizeof(aMath1[0])); i++){
+    rc = sqlite3_create_function(db, aMath1[i].zName, 1,
+            SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE,
+            (void*)(size_t)aMath1[i].op, fnMath1, 0, 0);
     if( rc!=SQLITE_OK ) return rc;
   }
   rc = sqlite3_create_function(db, "cypher_min", 1,
@@ -2283,15 +2541,15 @@ int cypherValuesRegister(sqlite3 *db){
           SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, (void*)1, 0, minMaxStep, minMaxFinal);
   }
   if( rc!=SQLITE_OK ) return rc;
-  rc = sqlite3_create_function(db, "cypher_stdev", 1, SQLITE_UTF8|SQLITE_INNOCUOUS,
-                               0, 0, stdevStep, stdevFinal);
+  rc = sqlite3_create_function(db, "cypher_stdev", 1,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, stdevStep, stdevFinal);
   if( rc==SQLITE_OK ){
-    rc = sqlite3_create_function(db, "cypher_stdevp", 1, SQLITE_UTF8|SQLITE_INNOCUOUS,
-                                 (void*)1, 0, stdevStep, stdevFinal);
+    rc = sqlite3_create_function(db, "cypher_stdevp", 1,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, (void*)1, 0, stdevStep, stdevFinal);
   }
   if( rc==SQLITE_OK ){
-    rc = sqlite3_create_function(db, "cypher_percentile_disc", 2, SQLITE_UTF8|SQLITE_INNOCUOUS,
-                                 0, 0, pctStep, pctFinal);
+    rc = sqlite3_create_function(db, "cypher_percentile_disc", 2,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, pctStep, pctFinal);
   }
   if( rc==SQLITE_OK ){
     rc = sqlite3_create_module(db, "cypher_del_each", &delModule, 0);

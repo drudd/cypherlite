@@ -476,6 +476,11 @@ CypherConn *cypherConnGet(sqlite3 *db);
 
 /* Temporal values (cypher_temporal.c). */
 #define CYPHER_TEMPORAL_SUBTYPE 84  /* 'T' */
+#define CYPHER_NAN_SUBTYPE      78  /* 'N' */
+int cypherIsNaN(sqlite3_value *v);
+void cypherResultNaN(sqlite3_context *ctx);
+void cypherResultDouble(sqlite3_context *ctx, double r);
+double cypherQuietNaN(void);
 int cypherTemporalRegister(sqlite3 *db);
 sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);

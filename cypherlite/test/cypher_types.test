@@ -559,4 +559,128 @@ do_catchsql_test types-14.14 "
   SELECT cypher_slice('[string repeat {[} 1005][string repeat {]} 1005]', 0, 1);
 " {1 {TypeError: list slicing expects a list}}
 
+# --- IEEE-754 NaN support (tagged NaN) --------------------------------------
+# SQLite converts raw IEEE-754 NaN floats to NULL; Cypherlite tags NaN values
+# at runtime and uses {"_nan":1} inside JSON lists, maps and properties.
+
+do_execsql_test types-15.0 {
+  RETURN isNaN(0.0 / 0.0), isNaN(0 / 0.0), isNaN(1.0 % 0.0),
+         isNaN(sqrt(-1)), isNaN(log(-1)), isNaN(acos(2)),
+         isNaN((-1.0) ^ 0.5), isNaN(toFloat('NaN')),
+         isNaN(0.0 / 0.0 + 1), isNaN(1 - 0.0 / 0.0),
+         isNaN((0.0 / 0.0) * 0), isNaN(-(0.0 / 0.0)),
+         isNaN(abs(0.0 / 0.0)), isNaN(sign(0.0 / 0.0)),
+         isNaN(round(0.0 / 0.0)), isNaN(ceil(0.0 / 0.0)),
+         isNaN(floor(0.0 / 0.0)), isNaN(cot(0.0 / 0.0)),
+         isNaN(1.0), isNaN(0), isNaN(null);
+} {true true true true true true true true true true true true true true true true true true false false {}}
+
+do_execsql_test types-15.1 {
+  WITH 0.0 / 0.0 AS n
+  RETURN valueType(n),
+         n IS :: FLOAT,
+         n IS :: FLOAT NOT NULL,
+         n IS :: STRING,
+         n IS :: PROPERTY VALUE,
+         valueType([1.5, n]),
+         [1.5, n] IS :: LIST<FLOAT NOT NULL>,
+         toString(n),
+         toInteger(n),
+         toBooleanOrNull(n),
+         toFloat(n);
+} {{FLOAT NOT NULL} true true false true {LIST<FLOAT NOT NULL> NOT NULL} true NaN {} {} NaN}
+
+do_execsql_test types-15.2 {
+  WITH 0.0 / 0.0 AS n
+  RETURN n = 1, n <> 1,
+         n = 1.0, n <> 1.0,
+         n = n, n <> n,
+         n = 'NaN', n <> 'NaN',
+         n = 'a', n <> 'a',
+         n = null, n <> null,
+         n IN [1, 2], n IN ['NaN'], 'NaN' IN ['NaN'], n IN [n, 1];
+} {false true false true false true false true false true {} {} false false true false}
+
+do_execsql_test types-15.3 {
+  WITH 0.0 / 0.0 AS n
+  RETURN n > 1, n >= 1, n < 1, n <= 1,
+         n > 1.0, n >= 1.0, n < 1.0, n <= 1.0,
+         n > n, n >= n, n < n, n <= n,
+         n > 'a', n >= 'a', n < 'a', n <= 'a',
+         n > null, n < null;
+} {false false false false false false false false false false false false {} {} {} {} {} {}}
+
+do_execsql_test types-15.4 {
+  WITH 0.0 / 0.0 AS n
+  RETURN n STARTS WITH 'N', n ENDS WITH 'N', n CONTAINS 'a',
+         n =~ 'NaN', 'x' + n;
+} {{} {} {} {} xNaN}
+
+do_catchsql_test types-15.5 {
+  RETURN size(0.0 / 0.0);
+} {1 {TypeError: size() expects a string or a list}}
+
+do_catchsql_test types-15.6 {
+  RETURN toBoolean(0.0 / 0.0);
+} {1 {TypeError: toBoolean() cannot convert a float}}
+
+do_catchsql_test types-15.7 {
+  RETURN isEmpty(0.0 / 0.0);
+} {1 {TypeError: isEmpty() expects a list, a map or a string}}
+
+do_execsql_test types-15.8 {
+  UNWIND [1.5, null, 0.0 / 0.0, -2, 'NaN', false] AS x
+  RETURN x ORDER BY x;
+} {NaN false -2 1.5 NaN {}}
+
+do_execsql_test types-15.9 {
+  UNWIND [1.5, null, 0.0 / 0.0, -2, 'NaN', false] AS x
+  RETURN valueType(x) ORDER BY x DESC;
+} {NULL {FLOAT NOT NULL} {FLOAT NOT NULL} {INTEGER NOT NULL} {BOOLEAN NOT NULL} {STRING NOT NULL}}
+
+do_execsql_test types-15.10 {
+  UNWIND [1.0, 0.0 / 0.0, 3.0] AS x
+  RETURN min(x), max(x), isNaN(max(x)), isNaN(stDev(x)), isNaN(stDevP(x)),
+         isNaN(percentileDisc(x, 1.0)), percentileDisc(x, 0.5);
+} {1.0 NaN true true true true 3.0}
+
+do_execsql_test types-15.11 {
+  CREATE (n:NaNBox {x: 0.0 / 0.0, label: 'NaN', xs: [1.0, 0.0 / 0.0]})
+  RETURN isNaN(n.x), valueType(n.x), n.x = 'NaN', n.label = 'NaN',
+         isNaN(n.xs[1]), valueType(n.xs);
+} {true {FLOAT NOT NULL} false true true {LIST<FLOAT NOT NULL> NOT NULL}}
+
+do_execsql_test types-15.12 {
+  MATCH (n:NaNBox)
+  SET n.y = sqrt(-1)
+  RETURN isNaN(n.y), n.y > 0, n.y < 0, n.y = n.x;
+} {true false false false}
+
+do_execsql_test types-15.13 {
+  MATCH (n:NaNBox) WHERE n.x > 0 OR n.x < 0 OR n.x = 0 OR n.x = 'NaN'
+  RETURN count(n);
+} {0}
+
+do_execsql_test types-15.14 {
+  WITH [0.0 / 0.0, 'NaN', 2.0] AS xs
+  WITH [x IN xs | x] AS copy, {a: 0.0 / 0.0, b: 'NaN'} AS m,
+       toFloatList(['1.5', 'NaN', 'bad']) AS fl
+  RETURN isNaN(copy[0]), isNaN(m.a), m.b = 'NaN',
+         isNaN(fl[1]), fl[0], fl[2];
+} {true true true true 1.5 {}}
+
+do_execsql_test types-15.15 {
+  UNWIND [0.0 / 0.0, 1.0, 'NaN'] AS x
+  WITH collect(x) AS c
+  RETURN isNaN(c[0]), c[1], c[2] = 'NaN', valueType(c[0]), valueType(c[2]);
+} {true 1.0 true {FLOAT NOT NULL} {STRING NOT NULL}}
+
+do_catchsql_test types-15.16 {
+  WITH 0.0 / 0.0 AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got FLOAT NOT NULL}}
+
+do_execsql_test types-15.17 {
+  MATCH (n:NaNBox) DELETE n;
+} {}
+
 finish_test

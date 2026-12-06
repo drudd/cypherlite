@@ -53,14 +53,27 @@ function sqlLiteral(value) {
   return codes.length ? 'char(' + codes.join(',') + ')' : "''";
 }
 
-/* JSON text from Cypherlite (lists, maps, nodes, booleans) as JavaScript. */
+function decodeJson(obj) {
+  if (Array.isArray(obj)) return obj.map(decodeJson);
+  if (obj !== null && typeof obj === 'object') {
+    const keys = Object.keys(obj);
+    if (keys.length === 1 && keys[0] === '_nan') return NaN;
+    const out = {};
+    for (const k of keys) out[k] = decodeJson(obj[k]);
+    return out;
+  }
+  return obj;
+}
+
+/* JSON text from Cypherlite (lists, maps, nodes, booleans, NaN) as JavaScript. */
 function decode(value) {
   if (typeof value !== 'string') return value;
   if (value === 'true') return true;
   if (value === 'false') return false;
+  if (value === 'NaN') return NaN;
   const c = value[0];
   if (c === '[' || c === '{') {
-    try { return JSON.parse(value); } catch (e) { return value; }
+    try { return decodeJson(JSON.parse(value)); } catch (e) { return value; }
   }
   return value;
 }

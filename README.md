@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
 [![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-[![openCypher 9 compatibility passing (98.8%)](https://img.shields.io/badge/openCypher%209%20compatibility-98.8%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
+[![openCypher 9 compatibility passing (99.1%)](https://img.shields.io/badge/openCypher%209%20compatibility-99.1%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> **Cypherlite passes 100% of openCypher 9 reference-example tests and 98.8% of the official openCypher 9 compatibility scenarios.**
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 99.1% of the official openCypher 9 compatibility scenarios.**
 >
-> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,851/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,861/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 <!-- END CI conformance -->
 
@@ -514,7 +514,11 @@ PROPERTY COLUMN`. See
 the design. The opencypher9 and tck suites measure exactly how much works, and
 the tutorial's
 [chapter 19](docs/tutorial.md#19-what-cypherlite-does-not-support-yet)
-covers remaining gaps including `NaN` and some type errors. One openCypher 9 rule is kept over the newer TCK: a pattern
+covers remaining gaps. IEEE-754 `NaN` values (`0.0 / 0.0`, `sqrt(-1)`,
+`isNaN()`, `ORDER BY`, comparisons and stored properties/lists/maps) are
+preserved via a runtime subtype tag and JSON sentinel so SQLite does not
+collapse them to `NULL`, and the Python and Node.js bindings decode them to
+native `NaN`. One openCypher 9 rule is kept over the newer TCK: a pattern
 used as a value, `RETURN (a)-->()`, is the list of its paths, as the
 reference says, where the TCK expects an error (scenarios Pattern1 [22] and
 [23]). Beyond openCypher 9 it also reads the parts of Neo4j
