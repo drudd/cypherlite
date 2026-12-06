@@ -668,6 +668,11 @@ int cypherTemporalRank(sqlite3_value *v){
   return tvFromValue(v, &t, 0) ? temporalRank(t.eType) : 0;
 }
 
+int cypherTemporalTextRank(const char *z){
+  TV t;
+  return (z && parseText(z, 0, &t)==0) ? temporalRank(t.eType) : 0;
+}
+
 /* -1, 0, 1, or -2 if not comparable (different types, durations). */
 int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq){
   TV x, y;

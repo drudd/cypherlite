@@ -575,6 +575,12 @@ static int cvCmp(CVal *a, CVal *b){
 /* Set the result of ctx to the JSON value z[0..n). */
 static void resultFromJson(sqlite3_context *ctx, const char *z, int n){
   CVal v;
+  while( n>0 && (z[0]==' '||z[0]=='\n'||z[0]=='\t'||z[0]=='\r') ){ z++; n--; }
+  if( n>0 && (z[0]=='[' || z[0]=='{') ){
+    sqlite3_result_text(ctx, z, n, SQLITE_TRANSIENT);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
   cvFromJson(&v, z, n);
   switch( v.k ){
     case K_NULL: sqlite3_result_null(ctx); return;
@@ -743,12 +749,20 @@ static void fnPack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static void fnUnpack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( sqlite3_value_type(argv[0])==SQLITE_TEXT ){
     const char *z = (const char*)sqlite3_value_text(argv[0]);
+    int n = sqlite3_value_bytes(argv[0]);
     if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
-    if( z[0]=='S' || z[0]=='T' ){
-      sqlite3_result_text(ctx, z+1, sqlite3_value_bytes(argv[0])-1, SQLITE_TRANSIENT);
+    if( n>0 && (z[0]=='[' || z[0]=='{') ){
+      sqlite3_result_value(ctx, argv[0]);
+      sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+      return;
+    }
+    if( n>0 && (z[0]=='S' || z[0]=='T') ){
+      sqlite3_result_text(ctx, z+1, n-1, SQLITE_TRANSIENT);
       if( z[0]=='T' ) sqlite3_result_subtype(ctx, CYPHER_TEMPORAL_SUBTYPE);
       return;
     }
+    if( n==4 && memcmp(z, "true", 4)==0 ){ resultBool(ctx, 1); return; }
+    if( n==5 && memcmp(z, "false", 5)==0 ){ resultBool(ctx, 0); return; }
   }
   fnValue(ctx, argc, argv);
 }
@@ -1972,6 +1986,240 @@ static void fnIsNaN(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   resultBool(ctx, r!=r);
 }
 
+/* ------------------------------------------------------------------ */
+/* cypher_del_each(packed_val): single-pass DELETE target extractor     */
+/* ------------------------------------------------------------------ */
+
+typedef struct DelItem DelItem;
+struct DelItem {
+  int kind;          /* 1 = node, 2 = relationship */
+  sqlite3_int64 id;
+};
+
+typedef struct DelCursor DelCursor;
+struct DelCursor {
+  sqlite3_vtab_cursor base;
+  DelItem aSmall[8]; /* inline buffer: zero malloc for nodes, rels, short paths */
+  DelItem *aItem;
+  int nItem;
+  int nAlloc;
+  int iCur;
+  int bOom;
+};
+
+static void delAppend(DelCursor *c, int kind, sqlite3_int64 id){
+  if( c->bOom ) return;
+  if( c->nItem>=c->nAlloc ){
+    int nNew = c->nAlloc*2;
+    DelItem *a;
+    if( c->aItem==c->aSmall ){
+      a = (DelItem*)sqlite3_malloc64((sqlite3_uint64)nNew * sizeof(DelItem));
+      if( a ) memcpy(a, c->aSmall, (size_t)c->nItem * sizeof(DelItem));
+    }else{
+      a = (DelItem*)sqlite3_realloc64(c->aItem, (sqlite3_uint64)nNew * sizeof(DelItem));
+    }
+    if( a==0 ){ c->bOom = 1; return; }
+    c->aItem = a;
+    c->nAlloc = nNew;
+  }
+  c->aItem[c->nItem].kind = kind;
+  c->aItem[c->nItem].id = id;
+  c->nItem++;
+}
+
+typedef struct DelPathArg DelPathArg;
+struct DelPathArg { DelCursor *c; int kind; };
+
+static int delPathElem(void *pArg, const char *z, int n){
+  DelPathArg *pa = (DelPathArg*)pArg;
+  const char *zv; int nv;
+  if( jObjectGet(z, z+n, "_id", 3, &zv, &nv) ){
+    sqlite3_int64 id; double r;
+    if( cypherJsonNumber(zv, nv, &id, &r) ){
+      delAppend(pa->c, pa->kind, id);
+    }
+  }
+  return pa->c->bOom;
+}
+
+static int delTypeError(sqlite3_vtab *v, const char *zType){
+  sqlite3_free(v->zErrMsg);
+  v->zErrMsg = sqlite3_mprintf(
+    "TypeError: DELETE expects a node, relationship or path, but got %s", zType);
+  return v->zErrMsg ? SQLITE_ERROR : SQLITE_NOMEM;
+}
+
+static int delConnect(sqlite3 *db, void *pAux, int argc, const char *const *argv,
+                      sqlite3_vtab **ppVtab, char **pzErr){
+  sqlite3_vtab *v;
+  int rc;
+  (void)pAux; (void)argc; (void)argv; (void)pzErr;
+  sqlite3_vtab_config(db, SQLITE_VTAB_INNOCUOUS);
+  rc = sqlite3_declare_vtab(db, "CREATE TABLE x(kind INTEGER, id INTEGER, _v HIDDEN)");
+  if( rc!=SQLITE_OK ) return rc;
+  v = (sqlite3_vtab*)sqlite3_malloc(sizeof(*v));
+  if( v==0 ) return SQLITE_NOMEM;
+  memset(v, 0, sizeof(*v));
+  *ppVtab = v;
+  return SQLITE_OK;
+}
+
+static int delDisconnect(sqlite3_vtab *pVtab){
+  sqlite3_free(pVtab);
+  return SQLITE_OK;
+}
+
+static int delBestIndex(sqlite3_vtab *pVtab, sqlite3_index_info *p){
+  int i, iCol = -1;
+  (void)pVtab;
+  for(i=0; i<p->nConstraint; i++){
+    const struct sqlite3_index_constraint *c = &p->aConstraint[i];
+    if( c->iColumn==2 && c->op==SQLITE_INDEX_CONSTRAINT_EQ ){
+      if( !c->usable ) return SQLITE_CONSTRAINT;
+      iCol = i;
+    }
+  }
+  if( iCol<0 ) return SQLITE_CONSTRAINT;
+  p->aConstraintUsage[iCol].argvIndex = 1;
+  p->aConstraintUsage[iCol].omit = 1;
+  p->estimatedCost = 2.0;
+  p->estimatedRows = 1;
+  return SQLITE_OK;
+}
+
+static int delOpen(sqlite3_vtab *pVtab, sqlite3_vtab_cursor **ppCur){
+  DelCursor *c = (DelCursor*)sqlite3_malloc(sizeof(*c));
+  (void)pVtab;
+  if( c==0 ) return SQLITE_NOMEM;
+  memset(c, 0, sizeof(*c));
+  c->aItem = c->aSmall;
+  c->nAlloc = (int)(sizeof(c->aSmall)/sizeof(c->aSmall[0]));
+  *ppCur = &c->base;
+  return SQLITE_OK;
+}
+
+static int delClose(sqlite3_vtab_cursor *pCur){
+  DelCursor *c = (DelCursor*)pCur;
+  if( c->aItem && c->aItem!=c->aSmall ) sqlite3_free(c->aItem);
+  sqlite3_free(c);
+  return SQLITE_OK;
+}
+
+static int delFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
+                     int argc, sqlite3_value **argv){
+  DelCursor *c = (DelCursor*)pCur;
+  sqlite3_vtab *v = pCur->pVtab;
+  int vtype;
+  (void)idxNum; (void)idxStr;
+  c->nItem = 0;
+  c->iCur = 0;
+  c->bOom = 0;
+  if( argc<1 ) return SQLITE_OK;
+  vtype = sqlite3_value_type(argv[0]);
+  if( vtype==SQLITE_NULL ) return SQLITE_OK;
+  if( vtype==SQLITE_TEXT ){
+    const char *z = (const char*)sqlite3_value_text(argv[0]);
+    int n = sqlite3_value_bytes(argv[0]);
+    const char *zs;
+    int ns;
+    if( z==0 ) return SQLITE_NOMEM;
+    if( n>0 && z[0]=='S' ) return delTypeError(v, "STRING NOT NULL");
+    if( n>0 && z[0]=='T' ){
+      static const char *const azTRank[] = {
+        "DURATION NOT NULL", "ZONED DATETIME NOT NULL", "LOCAL DATETIME NOT NULL",
+        "DATE NOT NULL", "ZONED TIME NOT NULL", "LOCAL TIME NOT NULL", "DURATION NOT NULL"
+      };
+      int rk = cypherTemporalTextRank(z+1);
+      return delTypeError(v, (rk>=1 && rk<=6) ? azTRank[rk] : "DURATION NOT NULL");
+    }
+    zs = z; ns = n;
+    while( ns>0 && (zs[0]==' '||zs[0]=='\n'||zs[0]=='\t'||zs[0]=='\r') ){ zs++; ns--; }
+    if( ns>0 && zs[0]=='{' ){
+      int k = jsonObjectKind(zs, ns);
+      if( k==K_NODE || k==K_REL ){
+        const char *zv; int nv;
+        if( jObjectGet(zs, zs+ns, "_id", 3, &zv, &nv) ){
+          sqlite3_int64 id; double r;
+          if( cypherJsonNumber(zv, nv, &id, &r) ){
+            delAppend(c, k==K_NODE ? 1 : 2, id);
+          }
+        }
+        return c->bOom ? SQLITE_NOMEM : SQLITE_OK;
+      }
+      if( k==K_PATH ){
+        const char *zv; int nv;
+        if( jObjectGet(zs, zs+ns, "_nodes", 6, &zv, &nv) ){
+          DelPathArg pa;
+          pa.c = c; pa.kind = 1;
+          jArrayEach(zv, zv+nv, delPathElem, &pa);
+        }
+        if( !c->bOom && jObjectGet(zs, zs+ns, "_rels", 5, &zv, &nv) ){
+          DelPathArg pa;
+          pa.c = c; pa.kind = 2;
+          jArrayEach(zv, zv+nv, delPathElem, &pa);
+        }
+        return c->bOom ? SQLITE_NOMEM : SQLITE_OK;
+      }
+      return delTypeError(v, "MAP NOT NULL");
+    }
+    if( ns==4 && memcmp(zs, "null", 4)==0 ) return SQLITE_OK;
+    if( (ns==4 && memcmp(zs, "true", 4)==0) || (ns==5 && memcmp(zs, "false", 5)==0) ){
+      return delTypeError(v, "BOOLEAN NOT NULL");
+    }
+    if( ns>0 && zs[0]=='[' ){
+      CVal cv;
+      sqlite3_str *s = sqlite3_str_new(0);
+      char *zType;
+      int rc;
+      cvFromJson(&cv, zs, ns);
+      typeName(s, &cv, 1);
+      zType = sqlite3_str_finish(s);
+      if( zType==0 ) return SQLITE_NOMEM;
+      rc = delTypeError(v, zType);
+      sqlite3_free(zType);
+      return rc;
+    }
+    if( ns>0 ){
+      CVal cv;
+      cvFromJson(&cv, zs, ns);
+      if( cv.k==K_NUM ) return delTypeError(v, cv.bInt ? "INTEGER NOT NULL" : "FLOAT NOT NULL");
+    }
+    return delTypeError(v, "STRING NOT NULL");
+  }
+  if( vtype==SQLITE_INTEGER ) return delTypeError(v, "INTEGER NOT NULL");
+  if( vtype==SQLITE_FLOAT ) return delTypeError(v, "FLOAT NOT NULL");
+  return delTypeError(v, "ANY NOT NULL");
+}
+
+static int delNext(sqlite3_vtab_cursor *pCur){
+  ((DelCursor*)pCur)->iCur++;
+  return SQLITE_OK;
+}
+
+static int delEof(sqlite3_vtab_cursor *pCur){
+  DelCursor *c = (DelCursor*)pCur;
+  return c->iCur >= c->nItem;
+}
+
+static int delColumn(sqlite3_vtab_cursor *pCur, sqlite3_context *ctx, int i){
+  DelCursor *c = (DelCursor*)pCur;
+  if( i==0 ) sqlite3_result_int(ctx, c->aItem[c->iCur].kind);
+  else if( i==1 ) sqlite3_result_int64(ctx, c->aItem[c->iCur].id);
+  return SQLITE_OK;
+}
+
+static int delRowid(sqlite3_vtab_cursor *pCur, sqlite3_int64 *pRowid){
+  *pRowid = ((DelCursor*)pCur)->iCur + 1;
+  return SQLITE_OK;
+}
+
+static const sqlite3_module delModule = {
+  0, 0, delConnect, delBestIndex, delDisconnect, 0,
+  delOpen, delClose, delFilter, delNext, delEof,
+  delColumn, delRowid,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+
 int cypherValuesRegister(sqlite3 *db){
   static const struct {
     const char *zName;
@@ -2044,6 +2292,9 @@ int cypherValuesRegister(sqlite3 *db){
   if( rc==SQLITE_OK ){
     rc = sqlite3_create_function(db, "cypher_percentile_disc", 2, SQLITE_UTF8|SQLITE_INNOCUOUS,
                                  0, 0, pctStep, pctFinal);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_module(db, "cypher_del_each", &delModule, 0);
   }
   return rc;
 }

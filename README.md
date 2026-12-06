@@ -219,6 +219,20 @@ on Windows x64 with MSVC `/O2`:
 |---|---:|---:|---:|
 | 200 three-element slices | 9.5 ms | 0.43 ms | 22× |
 
+`DELETE` and `DETACH DELETE` of value-typed targets (such as nodes,
+relationships or paths unwound from a `collect()` list) validate types and
+extract distinct entity IDs in a single pass via `cypher_del_each()` into
+`temp.cypher_del`, avoiding redundant slot copies and repeated JSON parsing;
+`collect()` on entities constructs each entity JSON once, and `cypher_unpack()`
+returns packed JSON arrays and objects directly. Paired five-run alternating
+medians from [`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64
+(MSVC `/O2`):
+
+| In-memory workload | Before (`55eee0e`) | Single-pass `DELETE` | Speedup |
+|---|---:|---:|---:|
+| Delete 2,000 nodes through a collected list | 28.776 ms | 10.233 ms | 2.81× |
+| 200 three-element slices | 10.919 ms | 0.566 ms | 19.29× |
+
 Batched `MERGE` finds the first input row for each distinct relationship in
 one pass over the sorted keys. These timings come from inserting relationships
 between two existing nodes on Windows x64 with MSVC `/O2`. Each entry is the
@@ -268,7 +282,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **841/841 tests on Linux** and **839/839 on Windows**.
+The core suite passes **859/859 tests on Linux** and **857/857 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.

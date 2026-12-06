@@ -282,4 +282,110 @@ do_test write-checks-5.7 {
        [string match {*SELECT type FROM cypher_edges*} $b]
 } {0 1}
 
+# Single-pass value-target DELETE / DETACH DELETE (collected lists, mixed
+# nodes/relationships/paths/nulls, long paths, expression targets and errors).
+do_execsql_test write-checks-6.0 {
+  .open :memory:
+  UNWIND range(1, 20) AS i CREATE (:Item {i: i});
+  MATCH (a:Item), (b:Item) WHERE b.i = a.i + 1 CREATE (a)-[:NEXT]->(b);
+  MATCH (y:Item) WITH collect(y) AS ys UNWIND ys AS y DETACH DELETE y RETURN count(*);
+  MATCH (n) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+} {20 0 0}
+
+do_execsql_test write-checks-6.1 {
+  .open :memory:
+  CREATE (a:M {k: 1})-[r:E]->(b:M {k: 2})-[r2:E]->(c:M {k: 3});
+  MATCH (a:M {k: 1})-[r:E]->(b:M {k: 2})-[r2:E]->(c:M {k: 3})
+  WITH [a, r, null, b, r2] AS items
+  UNWIND items AS x
+  DELETE x;
+  MATCH (n:M) RETURN n.k;
+  MATCH ()-[r]->() RETURN count(r);
+} {3 0}
+
+# Long path (> 8 entities) exercises DelCursor dynamic array growth.
+do_execsql_test write-checks-6.2 {
+  .open :memory:
+  CREATE (:P {i: 0})-[:S]->(:P {i: 1})-[:S]->(:P {i: 2})-[:S]->(:P {i: 3})
+        -[:S]->(:P {i: 4})-[:S]->(:P {i: 5})-[:S]->(:P {i: 6});
+  MATCH p = (:P {i: 0})-[:S*6]->(:P {i: 6})
+  DELETE p;
+  MATCH (n:P) RETURN count(n);
+  MATCH ()-[r:S]->() RETURN count(r);
+} {0 0}
+
+# Expression targets (indexing, map lookup, CASE) and mixed entity + value targets.
+do_execsql_test write-checks-6.3 {
+  .open :memory:
+  CREATE (a:X {i: 1})-[r:L]->(b:X {i: 2}), (c:X {i: 3});
+  MATCH (a:X {i: 1})-[r:L]->(b:X {i: 2}), (c:X {i: 3})
+  WITH a, c, [b, c] AS xs, {rel: r} AS m
+  DELETE a, m.rel, xs[0], CASE WHEN c.i = 3 THEN c ELSE null END;
+  MATCH (n:X) RETURN count(n);
+  MATCH ()-[r:L]->() RETURN count(r);
+} {0 0}
+
+# Non-DETACH DELETE of a connected value-typed node fails and rolls back.
+do_execsql_test write-checks-6.4a {
+  CREATE (:DelConn)-[:L]->(:DelConn);
+} {}
+
+do_catchsql_test write-checks-6.4 {
+  MATCH (n:DelConn) WITH collect(n) AS ns UNWIND ns AS x DELETE x;
+} {/^1 \{ConstraintVerificationFailed: Cannot delete node<[0-9]+>, because it still has relationships\./}
+
+do_execsql_test write-checks-6.5 {
+  MATCH (n:DelConn) RETURN count(n);
+} {2}
+
+# Invalid value types raise TypeError with exact Cypher type names and roll back.
+do_execsql_test write-checks-6.6a {
+  CREATE (:DelKeep);
+} {}
+
+do_catchsql_test write-checks-6.6 {
+  MATCH (n:DelKeep) UNWIND [n, 'bad'] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got STRING NOT NULL}}
+
+do_execsql_test write-checks-6.7 {
+  MATCH (n:DelKeep) RETURN count(n);
+} {1}
+
+do_catchsql_test write-checks-6.8 {
+  UNWIND [42] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got INTEGER NOT NULL}}
+
+do_catchsql_test write-checks-6.9 {
+  UNWIND [3.5] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got FLOAT NOT NULL}}
+
+do_catchsql_test write-checks-6.10 {
+  UNWIND [true] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got BOOLEAN NOT NULL}}
+
+do_catchsql_test write-checks-6.11 {
+  UNWIND [{a: 1}] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got MAP NOT NULL}}
+
+do_catchsql_test write-checks-6.12 {
+  UNWIND [[1, 2]] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got LIST<INTEGER NOT NULL> NOT NULL}}
+
+do_catchsql_test write-checks-6.13 {
+  UNWIND [date('2026-12-06')] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got DATE NOT NULL}}
+
+do_catchsql_test write-checks-6.14 {
+  UNWIND [duration('P1D')] AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got DURATION NOT NULL}}
+
+# collect(entity) filters out NULL rows from OPTIONAL MATCH.
+do_execsql_test write-checks-6.15 {
+  .open :memory:
+  CREATE (:G {k: 1})-[:H]->(:T {v: 10}), (:G {k: 2});
+  MATCH (g:G) OPTIONAL MATCH (g)-[:H]->(t:T)
+  RETURN g.k, size(collect(t)) ORDER BY g.k;
+} {1 1 2 0}
+
 finish_test
