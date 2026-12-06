@@ -2232,9 +2232,10 @@ static void schemaName(CypherParse *p, char **pzName, int *pbIfNotExists){
   }
 }
 
-/* (v:Label) or ()-[v:TYPE]-(): sets *pbRel, the variable and the label/type */
-static void schemaTarget(CypherParse *p, int *pbRel, char **pzVar, char **pzName){
+/* (v:Label) or ()-[v:TYPE]-(): sets *pbRel, *peDir (0/-1/1), the variable and the label/type */
+static void schemaTarget(CypherParse *p, int *pbRel, int *peDir, char **pzVar, char **pzName){
   CypherPattern *pat = parsePattern(p);
+  *peDir = 0;
   if( p->rc ) return;
   if( pat->nNode==1 && pat->apNode[0]->nLabel==1 && pat->apNode[0]->zVar ){
     *pbRel = 0;
@@ -2242,6 +2243,7 @@ static void schemaTarget(CypherParse *p, int *pbRel, char **pzVar, char **pzName
     *pzName = pat->apNode[0]->azLabels[0];
   }else if( pat->nNode==2 && pat->apRel[0]->nType==1 && pat->apRel[0]->zVar ){
     *pbRel = 1;
+    *peDir = pat->apRel[0]->eDir;
     *pzVar = pat->apRel[0]->zVar;
     *pzName = pat->apRel[0]->azTypes[0];
   }else{
@@ -2268,13 +2270,15 @@ static int schemaHasColumn(sqlite3 *db, CypherStr *zSuffix, Tok k){
   return bFound;
 }
 
-/* v.p or (v.p, v.q, ...): appends cypher_get(properties,'p'),... to o and
-** "_p_q" to zSuffix */
-static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o, CypherStr *zSuffix){
+/* v.p or (v.p, v.q, ...): appends cypher_get(properties,'p'),... to o,
+** cypher_orderkey(...),... to pOrd (if non-NULL), and "_p_q" to zSuffix */
+static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o,
+                        CypherStr *pOrd, CypherStr *zSuffix){
   int bParen = accept(p, CYPH_TK_LP);
   int n = 0;
   for(;;){
     Tok v = next(p), k;
+    int bCol;
     if( v.e!=CYPH_TK_ID || (int)strlen(zVar)!=v.t.n || strncmp(v.t.z, zVar, v.t.n)!=0 ){
       cypherParseError(p, "expected %s.property", zVar);
       return;
@@ -2285,11 +2289,20 @@ static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o, CypherSt
       cypherParseError(p, "expected a property name");
       return;
     }
-    if( p->db && schemaHasColumn(p->db, zSuffix, k) ){
-      cypherStrAppendf(o, "%s\"prop_%.*s\"", n++ ? "," : "", k.t.n, k.t.z);
+    bCol = p->db && schemaHasColumn(p->db, zSuffix, k);
+    if( bCol ){
+      cypherStrAppendf(o, "%s\"prop_%.*s\"", n ? "," : "", k.t.n, k.t.z);
+      if( pOrd ){
+        cypherStrAppendf(pOrd, "%scypher_orderkey(\"prop_%.*s\")", n ? "," : "", k.t.n, k.t.z);
+      }
     }else{
-      cypherStrAppendf(o, "%scypher_get(properties,'%.*s')", n++ ? "," : "", k.t.n, k.t.z);
+      cypherStrAppendf(o, "%scypher_get(properties,'%.*s')", n ? "," : "", k.t.n, k.t.z);
+      if( pOrd ){
+        cypherStrAppendf(pOrd, "%scypher_orderkey(cypher_get(properties,'%.*s'))",
+                         n ? "," : "", k.t.n, k.t.z);
+      }
     }
+    n++;
     cypherStrAppendf(zSuffix, "_%.*s", k.t.n, k.t.z);
     if( !bParen || !accept(p, CYPH_TK_COMMA) ) break;
   }
@@ -2367,8 +2380,8 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
     bIndex = acceptWord(p, "INDEX");
     int bConstraint = !bIndex && acceptWord(p, "CONSTRAINT");
     char *zName = 0, *zVar = 0, *zLabel = 0;
-    int bIfNot = 0, bRel = 0, bOld = 0;
-    CypherStr cols, suffix;
+    int bIfNot = 0, bRel = 0, eDir = 0, bOld = 0;
+    CypherStr cols, ordCols, suffix;
     if( !bIndex && !bConstraint ){ rewindPos(p, m); return 0; }
     schemaName(p, &zName, &bIfNot);
     if( acceptWord(p, "FOR") ){
@@ -2380,9 +2393,10 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
       cypherParseError(p, "expected FOR after CREATE CONSTRAINT");
     }
     if( p->rc ) return 1;
-    schemaTarget(p, &bRel, &zVar, &zLabel);
+    schemaTarget(p, &bRel, &eDir, &zVar, &zLabel);
     if( p->rc ) return 1;
     cypherStrInit(&cols);
+    cypherStrInit(&ordCols);
     cypherStrInit(&suffix);
     cypherStrAppend(&suffix, bRel ? "r" : "n", 1);   /* table marker, removed below */
     if( bIndex ){
@@ -2390,7 +2404,9 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
     }else if( !acceptWord(p, bOld ? "ASSERT" : "REQUIRE") ){
       cypherParseError(p, "expected %s", bOld ? "ASSERT" : "REQUIRE");
     }
-    if( p->rc==0 ) schemaProps(p, zVar, &cols, &suffix);
+    if( p->rc==0 ){
+      schemaProps(p, zVar, &cols, (bIndex && bRel && eDir!=0) ? &ordCols : 0, &suffix);
+    }
     if( p->rc==0 && bConstraint ){
       if( !acceptWord(p, "IS") || !acceptWord(p, "UNIQUE") ){
         cypherParseError(p, "only IS UNIQUE constraints are supported");
@@ -2412,13 +2428,24 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
         zName = sqlite3_mprintf("%s", zName);
       }
       zQ = sqlite3_mprintf("%w", zName ? zName : "");
-      cypherStrAppendf(pOut, "CREATE %sINDEX %s\"%s\" ON %s(%s)", bConstraint ? "UNIQUE " : "",
-          bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "", bRel ? "cypher_edges" : "cypher_nodes",
-          strZ0(&cols));
-      if( bConstraint ){
+      if( bIndex && bRel && eDir!=0 ){
+        /* Directed relationship index: vertex-centric covering index keyed by
+        ** (start_endpoint, cypher_orderkey(props)..., other_endpoint, props...)
+        ** and scoped to the relationship type. Serves top-K ORDER BY queries
+        ** out of a single node in index order without sorting all edges. */
+        const char *zA = eDir>0 ? "src" : "dst";
+        const char *zB = eDir>0 ? "dst" : "src";
+        cypherStrAppendf(pOut,
+            "CREATE INDEX %s\"%s\" ON cypher_edges(%s,%s,%s,%s) WHERE type = '%q'",
+            bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "",
+            zA, strZ0(&ordCols), zB, strZ0(&cols), zLabel);
+      }else{
+        cypherStrAppendf(pOut, "CREATE %sINDEX %s\"%s\" ON %s(%s)", bConstraint ? "UNIQUE " : "",
+            bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "", bRel ? "cypher_edges" : "cypher_nodes",
+            strZ0(&cols));
         if( bRel ){
           cypherStrAppendf(pOut, " WHERE type = '%q'", zLabel);
-        }else{
+        }else if( bConstraint ){
           cypherStrAppendf(pOut, " WHERE cypher_has_label(labels,'%q')", zLabel);
         }
       }
@@ -2426,6 +2453,7 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
       sqlite3_free(zName);
     }
     cypherStrFree(&cols);
+    cypherStrFree(&ordCols);
     cypherStrFree(&suffix);
     return 1;
   }

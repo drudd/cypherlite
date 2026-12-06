@@ -154,7 +154,38 @@ do_test types-6.1 {
 do_execsql_test types-6.2 {
   CREATE INDEX FOR ()-[r:LINK]-() ON (r.weight, r.kind);
   SELECT sql FROM sqlite_schema WHERE name = 'index_LINK_weight_kind';
-} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind'))}}
+} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind')) WHERE type = 'LINK'}}
+
+# Covering type-first relationship lookup index and directed vertex-centric indexes.
+do_test types-6.2.1 {
+  set plan [execsql {EXPLAIN QUERY PLAN MATCH ()-[r:LINK]->() RETURN count(r);}]
+  string match {*COVERING INDEX cypher_edges_type*} $plan
+} {1}
+
+do_execsql_test types-6.2.2 {
+  CREATE INDEX vc_out FOR ()-[r:EVENT]->() ON (r.ts);
+  CREATE INDEX vc_in FOR ()<-[r:EVENT]-() ON (r.ts);
+  SELECT sql FROM sqlite_schema WHERE name IN ('vc_out','vc_in') ORDER BY name;
+} {{CREATE INDEX "vc_in" ON cypher_edges(dst,cypher_orderkey(cypher_get(properties,'ts')),src,cypher_get(properties,'ts')) WHERE type = 'EVENT'} {CREATE INDEX "vc_out" ON cypher_edges(src,cypher_orderkey(cypher_get(properties,'ts')),dst,cypher_get(properties,'ts')) WHERE type = 'EVENT'}}
+
+do_test types-6.2.3 {
+  execsql {
+    CREATE (h:Hub {k: 'h1'}), (a:Leaf {k: 'a'}), (b:Leaf {k: 'b'}), (c:Leaf {k: 'c'}),
+           (h)-[:EVENT {ts: 10}]->(a),
+           (h)-[:EVENT {ts: 30}]->(b),
+           (h)-[:EVENT {ts: 20}]->(c);
+  }
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH (h:Hub)-[r:EVENT]->(x) WHERE id(h) = 1
+    RETURN x.k, r.ts ORDER BY r.ts DESC LIMIT 2;
+  }]
+  set res [execsql {
+    MATCH (h:Hub {k: 'h1'})-[r:EVENT]->(x)
+    RETURN x.k, r.ts ORDER BY r.ts DESC LIMIT 2;
+  }]
+  list [string match {*USING INDEX vc_out*} $plan] [expr {![string match {*TEMP B-TREE*} $plan]}] $res
+} {1 1 {b 30 c 20}}
 
 do_execsql_test types-6.3 {
   CREATE CONSTRAINT item_code FOR (i:Item) REQUIRE i.code IS UNIQUE;

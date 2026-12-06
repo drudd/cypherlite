@@ -2564,7 +2564,10 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
   cypherStrInit(&flt);
   cypherStrInit(&sub);
   cypherStrAppend(&flt, "1", 1);
-  if( rel->nType>0 ){
+  if( rel->nType==1 ){
+    cypherStrAppend(&flt, " AND e.type = ", -1);
+    cypherStrAppendQuoted(&flt, rel->azTypes[0], -1);
+  }else if( rel->nType>1 ){
     cypherStrAppend(&flt, " AND e.type IN ", -1);
     emitTypeList(&flt, rel);
   }
@@ -2779,7 +2782,13 @@ static void matchPattern(Translator *t, CypherPattern *pat,
           "(%s.src = %s.id AND %s.dst = %s.id) OR (%s.dst = %s.id AND %s.src = %s.id)",
           zR, zPrev, zR, zNext, zR, zPrev, zR, zNext));
       }
-      if( rel->nType>0 ){
+      if( rel->nType==1 ){
+        CypherStr ty;
+        cypherStrInit(&ty);
+        cypherStrAppendf(&ty, "%s.type = ", zR);
+        cypherStrAppendQuoted(&ty, rel->azTypes[0], -1);
+        blkWhere(t, strTake(t, &ty));
+      }else if( rel->nType>1 ){
         CypherStr ty;
         cypherStrInit(&ty);
         cypherStrAppendf(&ty, "%s.type IN ", zR);
@@ -3642,15 +3651,14 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
       if( i ) cypherStrAppend(&tail, ", ", 2);
       {
         /* Values of different types sort in Cypher's order of types; null
-        ** sorts after everything else. */
-        const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC NULLS FIRST" : " NULLS LAST";
+        ** sorts after everything else (cypher_orderkey encodes NULL as 0x7f,
+        ** so plain ASC/DESC puts NULL last/first and lets SQLite walk a
+        ** cypher_orderkey(...) index in order without sorting). */
         if( isEntity(v) ){
+          const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC NULLS FIRST" : " NULLS LAST";
           cypherStrAppendf(&tail, "%s.id%s", v->zAlias, zDir);
-        }else if( isIndexableExpr(t, e) ){
-          char *x = exprSql(t, e);
-          cypherStrAppendf(&tail, "cypher_typerank(%s)%s, coalesce(cypher_sortkey(%s),%s)%s",
-                           x, zDir, x, x, zDir);
         }else{
+          const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC" : "";
           char *x = exprSql(t, e);
           cypherStrAppendf(&tail, "cypher_orderkey(%s)%s", x, zDir);
         }
