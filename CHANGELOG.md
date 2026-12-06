@@ -11,12 +11,6 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
-### Fixed
-
-- Setting properties (`SET n.p = ...`, `SET n = ...`, `SET n += ...`) on many
-  nodes or relationships took time quadratic in their number, because each
-  target's row was found by scanning every row of the query. It is now found by
-  key: setting a property on 16,000 nodes takes 0.02 s instead of 2 s.
 ### Added
 
 - `DELETE` and `DETACH DELETE` accept any expression that holds a node, a
@@ -25,6 +19,10 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- Setting properties (`SET n.p = ...`, `SET n = ...`, `SET n += ...`) on many
+  nodes or relationships took time quadratic in their number, because each
+  target's row was found by scanning every row of the query. It is now found by
+  key: setting a property on 16,000 nodes takes 0.02 s instead of 2 s.
 - `DELETE p` on a path variable, a list or a map deleted nothing and raised no
   error. A path is now deleted, and any value that is not a node, a
   relationship, a path or null raises a `TypeError`.
