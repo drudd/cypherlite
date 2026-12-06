@@ -3,7 +3,8 @@
 # Run the Cypherlite test suites against a cypherlite shell.
 #
 #   tclsh cypherlite/test/all.tcl ?-suite NAME? ?-filter GLOB? ?-report FILE?
-#                                 ?-strict? ?-update-baseline? ?-metrics FILE? SHELL
+#                                 ?-strict? ?-update-baseline? ?-metrics FILE?
+#                                 ?-tck9 DIR? SHELL
 #
 # Suites:
 #   core         cypherlite/test/*.test scripts (SQLite-style Tcl tests)
@@ -22,6 +23,8 @@
 #
 # -filter GLOB limits the tck suite to feature files whose path matches,
 # e.g. -filter 'clauses/match/*'.
+# -tck9 DIR also runs the official openCypher 9 TCK under DIR when running
+# the tck suite. Its results are reported separately from the vendored kit.
 #
 # Every test prints one PASS/FAIL line. A Markdown report listing each test
 # is written to FILE (default: test-report.md next to SHELL) and, when run
@@ -48,6 +51,7 @@ set filter *
 set shell ""
 set updateBaseline 0
 set metricsFile ""
+set tck9Dir ""
 for {set i 0} {$i < [llength $argv]} {incr i} {
   set a [lindex $argv $i]
   switch -- $a {
@@ -57,6 +61,7 @@ for {set i 0} {$i < [llength $argv]} {incr i} {
     -filter { set filter [lindex $argv [incr i]] }
     -update-baseline { set updateBaseline 1 }
     -metrics { set metricsFile [lindex $argv [incr i]] }
+    -tck9 { set tck9Dir [file normalize [lindex $argv [incr i]]] }
     default { set shell $a }
   }
 }
@@ -65,7 +70,7 @@ if {"all" in $wanted} { set wanted {core tutorial opencypher9 tck corpus} }
 set badSuite 0
 foreach w $wanted { if {$w ni {core opencypher9 tck tutorial corpus}} { set badSuite 1 } }
 if {$shell eq "" || $badSuite} {
-  puts stderr "usage: tclsh [info script] ?-suite core|opencypher9|tck|tutorial|corpus|all? ?-filter GLOB? ?-report FILE? ?-strict? SHELL"
+  puts stderr "usage: tclsh [info script] ?-suite core|opencypher9|tck|tutorial|corpus|all? ?-filter GLOB? ?-report FILE? ?-tck9 DIR? ?-strict? SHELL"
   exit 1
 }
 set shell [file normalize $shell]
@@ -126,6 +131,14 @@ if {"tck" in $wanted} {
   file delete -force $workdir
   file mkdir $workdir
   tck::run $shell [file join $testdir tck] $workdir $filter
+  if {$tck9Dir ne ""} {
+    if {![file isdirectory [file join $tck9Dir features]]} {
+      error "openCypher 9 TCK features not found under $tck9Dir"
+    }
+    puts "=== openCypher 9 compatibility suite (M23)"
+    lappend suites tck9
+    tck::run $shell $tck9Dir $workdir $filter tck9
+  }
 }
 
 if {"corpus" in $wanted} {
@@ -201,6 +214,23 @@ if {$updateBaseline} {
   dict for {name n} $baseline { puts $fd "$name $n" }
   close $fd
   puts "Baseline written to $baselineFile"
+}
+
+# Actions consumes the measured counts even when a conformance ratchet fails.
+# A partial suite or filtered run cannot supply a public badge.
+if {$filter eq "*" && "opencypher9" in $suites && "tck9" in $suites &&
+    [info exists ::env(GITHUB_OUTPUT)] && $::env(GITHUB_OUTPUT) ne ""} {
+  set outputs {}
+  foreach name {opencypher9 tck9} {
+    lassign [report::counts $name] passed failed
+    set total [expr {$passed + $failed}]
+    if {$total == 0} { error "no scenarios measured for $name" }
+    lappend outputs "$name=$passed/$total"
+  }
+  set fd [open $::env(GITHUB_OUTPUT) a]
+  fconfigure $fd -encoding utf-8 -translation lf
+  puts $fd [join $outputs \n]
+  close $fd
 }
 puts "Report: $reportFile"
 exit $exitCode

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="584" height="556" viewBox="0 0 584 556" role="img" aria-labelledby="title desc">
+  <title id="title">How Cypherlite routes a query</title>
+  <desc id="desc">The shell, sqlite3_prepare_v2 and sqlite3_exec all call sqlite3RunParser.
+    The hook sends SQL directly to SQLite’s original parser and sends Cypher through the
+    Cypher translator first. SQLite plans and executes the resulting SQL against one
+    database containing cypher_nodes, cypher_edges and the user's own tables.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 10 5 0 10Z" fill="#365762"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, sans-serif; text-anchor: middle; fill: #193c46; }
+    .name { font-size: 17px; font-weight: 600; }
+    .detail, .edge-label { font-size: 15px; }
+    .edge-label { font-weight: 600; }
+    .link { fill: none; stroke: #365762; stroke-width: 2; stroke-linejoin: round; marker-end: url(#arrow); }
+    .sqlite { fill: #eaf2f8; stroke: #53768b; stroke-width: 1.6; }
+    .cypher { fill: #e4f4ef; stroke: #327d73; stroke-width: 1.6; }
+  </style>
+  <rect x="1" y="1" width="582" height="554" rx="12" fill="#fff" stroke="#cbd9dd"/>
+
+  <g class="link">
+    <path d="M284 69V89"/>
+    <path d="M138 148H81V336H147"/>
+    <path d="M430 148H454V205"/>
+    <path d="M454 269V336H421"/>
+    <path d="M284 365V394"/>
+    <path d="M284 439V464"/>
+  </g>
+  <g class="edge-label">
+    <text x="83" y="136">No · SQL</text>
+    <text x="485" y="136">Yes · Cypher</text>
+    <text x="516" y="301">generated SQL</text>
+  </g>
+
+  <rect x="118" y="17" width="332" height="51" rx="8" fill="#f5f8f9" stroke="#718790" stroke-width="1.6"/>
+  <text class="name" x="284" y="39">SQL or Cypher text</text>
+  <text class="detail" x="284" y="59">sqlite3_prepare_v2, sqlite3_exec, shell</text>
+
+  <path class="cypher" d="M284 92 430 148 284 204 138 148Z"/>
+  <text class="detail" x="284" y="134">cypher_hook.c</text>
+  <text class="name" x="284" y="154">sqlite3RunParser()</text>
+  <text class="detail" x="284" y="175">Looks like Cypher?</text>
+
+  <rect class="cypher" x="336" y="208" width="236" height="61" rx="8"/>
+  <text class="name" x="454" y="233">Cypher parser and translator</text>
+  <text class="detail" x="454" y="254">cypherlite/src</text>
+
+  <rect class="sqlite" x="150" y="307" width="268" height="57" rx="8"/>
+  <text class="name" x="284" y="331">cypherliteSqlRunParser()</text>
+  <text class="detail" x="284" y="353">SQLite’s original parser</text>
+
+  <rect class="sqlite" x="139" y="397" width="290" height="41" rx="8"/>
+  <text class="name" x="284" y="423">SQLite query planner and VDBE</text>
+
+  <g class="sqlite">
+    <path d="M128 476C128 462 440 462 440 476V530C440 548 128 548 128 530Z"/>
+    <path d="M128 476C128 490 440 490 440 476" fill="none"/>
+  </g>
+  <text class="name" x="284" y="506">One database file</text>
+  <text class="detail" x="284" y="527">cypher_nodes, cypher_edges, your tables</text>
+</svg>

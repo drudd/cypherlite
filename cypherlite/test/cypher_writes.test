@@ -97,4 +97,115 @@ do_execsql_test writes-5.1 {
   SELECT count(*) FROM cypher_edges;
 } {2}
 
+# The first compilation may take place inside an application transaction.
+do_execsql_test writes-6.0 {
+  .open :memory:
+  SAVEPOINT app;
+  CREATE (:Transient);
+  ROLLBACK TO app;
+  RELEASE app;
+  MATCH (n) RETURN count(n);
+  CREATE (n:Kept) RETURN id(n);
+  MATCH (n:Kept) RETURN count(n);
+} {0 1 1}
+
+do_execsql_test writes-6.1 {
+  .open :memory:
+  CREATE TABLE log(result);
+  INSERT INTO log VALUES(cypher_check('RETURN 1'));
+  SELECT result IS NULL FROM log;
+  CREATE (n:First) RETURN id(n);
+} {1 1}
+
+# A failed legacy label backfill is retryable on the same connection.
+do_execsql_test writes-6.2 {
+  .open :memory:
+  CREATE TABLE cypher_nodes(id INTEGER PRIMARY KEY, labels TEXT, properties TEXT);
+  INSERT INTO cypher_nodes VALUES(1, 'bad JSON', '{}');
+  SELECT cypher_check('MATCH (n:Old) RETURN n') IS NOT NULL;
+  SELECT count(*) FROM sqlite_schema WHERE name IN ('cypher_edges','cypher_node_labels');
+  UPDATE cypher_nodes SET labels='["Old"]';
+  MATCH (n:Old) RETURN id(n);
+  SELECT value FROM cypher_meta WHERE key='schema_version';
+} {1 0 1 2}
+
+do_test writes-6.3 {
+  set nodes {}
+  for {set i 0} {$i<20} {incr i} { lappend nodes "(v$i)" }
+  execsql "CREATE [join $nodes ,];
+           CREATE (:Marker) CALL { MATCH (m:Absent) RETURN count(m) AS c } RETURN c;"
+} {0}
+
+do_execsql_test writes-6.4 {
+  .open :memory:
+  CREATE TABLE cypher_nodes(id INTEGER PRIMARY KEY, labels TEXT, properties TEXT);
+  CREATE TABLE cypher_edges(id INTEGER PRIMARY KEY, src, dst, type, properties);
+  INSERT INTO cypher_nodes VALUES(1, '["Legacy"]', '{}');
+  PRAGMA query_only=ON;
+  MATCH (n:Legacy) RETURN id(n);
+  PRAGMA query_only=OFF;
+  MATCH (n:Legacy) RETURN id(n);
+  SELECT count(*) FROM cypher_node_labels;
+} {1 1 1}
+
+# A pre-existing label table from an interrupted upgrade can contain stale
+# rows even when all the schema objects are present.
+do_test writes-6.5 {
+  execsql {
+    .open upgrade.db
+    CREATE (:Old);
+    UPDATE cypher_meta SET value='1' WHERE key='schema_version';
+    DELETE FROM cypher_node_labels;
+    INSERT INTO cypher_node_labels VALUES('Stale', 1);
+  }
+  execsql {
+    .open upgrade.db
+    MATCH (n:Old) RETURN count(n);
+    MATCH (n:Stale) RETURN count(n);
+    SELECT value FROM cypher_meta WHERE key='schema_version';
+  }
+} {1 0 2}
+
+# SQL and Cypher use the same savepoint stack. Releasing an inner savepoint
+# leaves its edits subject to rollback by the outer one.
+# https://sqlite.org/lang_savepoint.html
+do_execsql_test writes-7.0 {
+  .open :memory:
+  CREATE TABLE audit(note TEXT);
+  BEGIN;
+  CREATE (:Kept);
+  SAVEPOINT edits;
+  INSERT INTO audit VALUES('discarded');
+  CREATE (:Draft)-[:TEMP]->(:Draft);
+  SAVEPOINT more;
+  MATCH (n:Kept) SET n:Changed;
+  RELEASE more;
+  ROLLBACK TO edits;
+  INSERT INTO audit VALUES('retried');
+  CREATE (:Published);
+  RELEASE edits;
+  COMMIT;
+  SELECT note FROM audit;
+  SELECT label,count(*) FROM cypher_node_labels GROUP BY label ORDER BY label;
+  MATCH ()-[r]->() RETURN count(r);
+} {retried Kept 1 Published 1 0}
+
+# Reusing a savepoint name rolls back to the most recent one. The outer
+# savepoint can still undo a released inner edit and a SQL property update.
+do_execsql_test writes-7.1 {
+  .open :memory:
+  CREATE (:Parcel {state:'packed'});
+  SAVEPOINT batch;
+  MATCH (n:Parcel) SET n.state='sent';
+  SAVEPOINT batch;
+  UPDATE cypher_nodes SET properties='{"state":"lost"}';
+  ROLLBACK TO batch;
+  MATCH (n:Parcel) RETURN n.state;
+  RELEASE batch;
+  UPDATE cypher_nodes SET properties='{"state":"delivered"}';
+  ROLLBACK TO batch;
+  RELEASE batch;
+  MATCH (n:Parcel) RETURN n.state;
+} {sent packed}
+
 finish_test

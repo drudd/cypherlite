@@ -201,4 +201,153 @@ do_test types-7.2 {
        [execsql {MATCH (n:X) RETURN count(*);}]
 } {1 0}
 
+do_execsql_test types-8.0 {
+  RETURN -9223372036854775808 AS dec, -0x8000000000000000 AS hex,
+         -0o1000000000000000000000 AS oct, 0x0000000000000000000000000000000002 AS two;
+} {-9223372036854775808 -9223372036854775808 -9223372036854775808 2}
+
+do_test types-8.1 {
+  set zeros [string repeat 0 80]
+  execsql "RETURN 1${zeros}.0 = 1e80 AS large, .${zeros}1 = 1e-81 AS small;"
+} {true true}
+
+do_execsql_test types-8.2 {
+  SELECT cypher_check('RETURN 1e999', 'parse') LIKE 'SyntaxError: FloatingPointOverflow:%',
+         cypher_check('RETURN 1e+', 'parse') LIKE 'SyntaxError: invalid number literal%',
+         cypher_check('RETURN 9223372036854775808', 'parse') IS NOT NULL,
+         cypher_check('RETURN -9223372036854775809', 'parse') IS NOT NULL,
+         cypher_check('RETURN 0x000000000000000000000000000000000G', 'parse') IS NOT NULL;
+} {1 1 1 1 1}
+
+do_execsql_test types-8.3 {
+  RETURN 9223372036854775807 * 1, -1 * (-9223372036854775807),
+         -4611686018427387904 * 2, 2 * -4611686018427387904;
+} {9223372036854775807 9223372036854775807 -9223372036854775808 -9223372036854775808}
+
+do_catchsql_test types-8.4 {
+  RETURN -(-9223372036854775808);
+} {1 {ArithmeticError: integer overflow}}
+
+do_catchsql_test types-8.5 {
+  RETURN -9223372036854775808 * -1;
+} {1 {ArithmeticError: integer overflow}}
+
+do_execsql_test types-8.6 {
+  RETURN range(9223372036854775806,9223372036854775807),
+         range(-9223372036854775807,-9223372036854775808,-1),
+         range(0,-9223372036854775808,-9223372036854775808);
+} {{[9223372036854775806,9223372036854775807]} {[-9223372036854775807,-9223372036854775808]} {[0,-9223372036854775808]}}
+
+do_catchsql_test types-8.7 {
+  RETURN range(-9223372036854775808,9223372036854775807);
+} {1 {ArgumentError: range() is too large}}
+
+do_execsql_test types-8.8 {
+  RETURN toInteger(true), toInteger(false), toInteger('true'),
+         toInteger('9223372036854775808'), toInteger(1e40), toFloat('100000000000000000000') = 1e20,
+         toIntegerOrNull([1]), toFloatOrNull(true), toIntegerList([true, {}, '3']);
+} {1 0 {} {} {} true {} {} {[1,null,3]}}
+
+do_catchsql_test types-8.9 {
+  UNWIND [{x: 1}] AS item RETURN toInteger(item);
+} {1 {TypeError: toInteger() expects a number, string or boolean}}
+
+do_catchsql_test types-8.10 {
+  RETURN toFloat(true);
+} {1 {TypeError: toFloat() expects a number or string}}
+
+do_test types-8.11 {
+  set zeros [string repeat 0 80]
+  execsql "SELECT cypher_get('{\"v\":1${zeros}.0}', 'v') = 1e80,
+                  cypher_index(json('\[0.${zeros}1,2\]'), 0) = 1e-81,
+                  typeof(cypher_value('9223372036854775808')),
+                  cypher_value('-9223372036854775808');"
+} {1 1 real -9223372036854775808}
+
+do_execsql_test types-8.12 {
+  SELECT cypher_eq(json('[9007199254740993]'), json('[9007199254740992.0]')),
+         cypher_cmp(9223372036854775807, 9223372036854775808.0),
+         cypher_cmp(9223372036854775808.0, 9223372036854775807),
+         cypher_eq(-9223372036854775808, -9223372036854775808.0);
+} {0 -1 1 1}
+
+do_execsql_test types-9.0 {
+  WITH 'T2024-02-29' AS stamp, 'S' AS letter, '' AS empty, '[1]' AS text,
+       [1] AS items, true AS flag, null AS missing
+  RETURN stamp,letter,size(empty),text IS :: STRING,items[0],flag IS :: BOOLEAN,missing;
+} {T2024-02-29 S 0 true 1 true {}}
+
+do_execsql_test types-9.1 {
+  SELECT hex(cypher_unpack(cypher_pack('S'||char(0)||'T'))),
+         typeof(cypher_unpack(cypher_pack(1.0))),
+         cypher_unpack(cypher_pack(1.0000000000000002)) > 1.0;
+} {530054 real 1}
+
+# Unknown list equality survives only until a length or element mismatch.
+do_execsql_test types-10.0 {
+  RETURN [null,1]=[null,2], [[null]]=[[1]], [null]=[null,2],
+         []=[], [1,[2]]=[1,[2]], [null,2] IN [[null,1],[null,2]];
+} {false {} false true true {}}
+
+do_execsql_test types-10.1 {
+  RETURN [null,0]<[null,1], [1,null]<[2,0], []<[null],
+         [[1],0]<[[1,2],0], ['a',1]=['a',1.0];
+} {{} true true true true}
+
+do_execsql_test types-10.2 {
+  UNWIND [[1,2],[1],[null],['a'],[]] AS xs RETURN min(xs),max(xs);
+} {{[]} {[null]}}
+
+do_catchsql_test types-10.3 {
+  UNWIND [1] AS x RETURN labels(x);
+} {1 {TypeError: labels() expects a node}}
+
+do_catchsql_test types-10.4 {
+  UNWIND ['a string'] AS x RETURN type(x);
+} {1 {TypeError: type() expects a relationship}}
+
+do_execsql_test types-10.5 {
+  SELECT cypher_check('MATCH (n:Missing) RETURN type(n)') LIKE '%Type mismatch%',
+         cypher_check('MATCH ()-[r:MISSING]->() RETURN length(r)') LIKE '%Type mismatch%',
+         cypher_check('MATCH ()-[r:MISSING]->() RETURN labels(r)') LIKE '%Type mismatch%',
+         cypher_check('MATCH p=() WITH p AS x RETURN labels(x)') LIKE '%Type mismatch%',
+         cypher_check('MATCH p=() WITH * RETURN size(p)') LIKE '%Type mismatch%';
+} {1 1 1 1 1}
+
+do_catchsql_test types-10.6 {
+  MATCH p=(:Item) UNWIND [p] AS x RETURN size(x);
+} {1 {TypeError: size() expects a string or a list}}
+
+# Check every pair against the comparison operator, including adjacent
+# integers that round to the same double at either end of the int64 range.
+do_execsql_test types-11.0 {
+  WITH cases(x) AS (VALUES
+    ('[-9223372036854775808]'),('[-9223372036854775807]'),('[-9223372036854775806]'),
+    ('[-9007199254740993]'),('[-9007199254740992.0]'),('[-0.0]'),('[0]'),
+    ('[9007199254740992.0]'),('[9007199254740993]'),('[9223372036854775806]'),
+    ('[9223372036854775807]'),('[9223372036854775808.0]')),
+  pairs(c,a,b) AS (SELECT cypher_cmp(json(l.x),json(r.x)),
+    cypher_sortkey(json(l.x)),cypher_sortkey(json(r.x)) FROM cases l,cases r)
+  SELECT count(*) FROM pairs WHERE c <> (a>b)-(a<b);
+} {0}
+
+do_execsql_test types-11.1 {
+  UNWIND [[9007199254740993,0],[9007199254740992,9],[9007199254740994,1]] AS xs
+  RETURN xs[1] ORDER BY xs;
+} {9 0 1}
+
+do_execsql_test types-11.2 {
+  WITH cases(x) AS (VALUES ('["a",1]'),('["a\u0000",0]'),('["a\u0000\u0000"]'),
+                           ('[""]'),('["\u0000"]'),('["\u00e9"]'),('["é"]')),
+  pairs(c,a,b) AS (SELECT cypher_cmp(json(l.x),json(r.x)),
+    cypher_sortkey(json(l.x)),cypher_sortkey(json(r.x)) FROM cases l,cases r)
+  SELECT count(*) FROM pairs WHERE c <> (a>b)-(a<b);
+} {0}
+
+# Equal primary keys leave the ordering to the next requested column.
+do_execsql_test types-11.3 {
+  UNWIND [{xs:[1],i:1},{xs:[1.0],i:2}] AS row
+  RETURN row.i ORDER BY row.xs,row.i;
+} {1 2}
+
 finish_test

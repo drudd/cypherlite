@@ -11,6 +11,72 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- The README query flowchart and the tutorial’s book-club graph render as
+  SVG images on GitHub Pages and in the downloadable releases.
+- Two paths through the same nodes compare equal only when they traverse the
+  same relationships in the same order. Nodes and relationships with matching
+  numeric IDs compare unequal.
+- Sorting lists preserves 64-bit integer precision and handles strings with
+  embedded NULs. Equal lists defer to the next `ORDER BY` expression.
+  If you created an expression index on `cypher_sortkey()`, rebuild it with
+  `REINDEX index_name` after upgrading.
+- `labels()`, `type()`, `length()` and `size()` report type errors for
+  incompatible graph entities, including in queries that match no rows.
+- Label predicates such as `r:TRACK` match relationship types, recognize
+  quoted label names and return null for missing entities in an optional match.
+- Dates, times and durations keep their types across `WITH`, `CALL` subqueries
+  and `reduce()`. A date and an identical-looking string remain distinct.
+- Comparisons and sorting preserve nanosecond precision. Changing a datetime's
+  UTC offset works for dates centuries from the epoch. Selecting only the date
+  from a zoned datetime leaves the supplied local time intact.
+- Undirected variable-length paths count a self-loop once at each hop. Parallel
+  relationships between two nodes still produce distinct paths.
+- List slices propagate an explicit null bound and evaluate each bound once.
+  Slices copy the selected JSON elements directly. Positive indexes skip the
+  initial pass that counted every element in the list.
+- Numeric literals retain their full precision up to the limits of SQLite's integer
+  and real types. Multiplication and `range()` handle the signed 64-bit endpoints.
+  Numeric conversions handle booleans, unsupported types and overflow consistently.
+- Numeric JSON properties and list elements use SQLite's number conversion.
+  Run `REINDEX index_name` on existing property indexes that contain numbers
+  longer than 63 characters, integers outside the signed 64-bit range, or
+  high-precision decimals that round differently under SQLite.
+- A rolled-back first graph write can be retried on the same connection. Upgrading
+  a legacy graph rebuilds its label index before marking it ready, so label matches
+  include existing nodes.
+- Repeated temporal constructors in a result row share SQLite's timestamp.
+  The explicit `.realtime()` form reads the connection's clock on each call.
+- `datetime()`, the other temporal constructors and `timestamp()` give one value
+  for a whole Cypher statement, also in a query that writes, which runs as several
+  SQL statements. `.realtime()` keeps its meaning when it is given an argument.
+- A map with only a time zone, such as `datetime({timezone: '+01:00'})`, gives the
+  current time in that time zone instead of failing with "year is required".
+- A connection on which Cypherlite was not initialized (for example after
+  `sqlite3_reset_auto_extension()`) reports that instead of a schema error.
+- Queries with writes inside aggregating `CALL` subqueries work after a wider query
+  has used the same connection. Graph state belongs to its SQLite connection, so
+  opening and closing independent connections is safe across threads.
+
+### Changed
+
+- The README shows CI pass rates for the openCypher 9 reference examples and
+  the official M23 compatibility scenarios. The published project page picks
+  up changes to those scores.
+- List comparisons stop when the result is known. Reading `length(p)` directly
+  after matching or creating `p` uses its known hop count.
+- Windows and Linux release archives include the illustrated tutorial alongside
+  the README.
+- `shortestPath()` and `allShortestPaths()` rank one set of candidate paths
+  per endpoint pair. Searches skip repeated-node detours when the minimum
+  length permits and retain tied paths through parallel relationships.
+- Numeric values pass between query clauses in their native SQLite types.
+- The first graph write creates its temporary tables with all required columns in
+  one step. Later writes reuse those tables.
+- The Windows release archive includes the DLL import library for C applications.
+  The release workflow links and runs a C application against both platform archives.
+
 ## [0.1.0] - 2026-12-05
 
 The first release: SQLite 3.54.0 with openCypher queries.

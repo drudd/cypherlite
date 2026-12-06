@@ -4,7 +4,6 @@
 ** Graph values:
 **   cypher_node(id, labels, properties)        node as a JSON object
 **   cypher_rel(id, type, src, dst, properties) relationship as a JSON object
-**   cypher_has_label(labels, 'Label')          1 if Label is in the array
 **
 ** Cypher semantics that SQL does not have:
 **   cypher_add(a, b)          Cypher '+': numbers, strings, lists
@@ -33,6 +32,7 @@
 */
 #include "cypherInt.h"
 #include "sqlite3.h"
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -195,28 +195,6 @@ static void fnRel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   resultJson(ctx, s);
 }
 
-/* Labels are a JSON array of strings; a label is a plain identifier, so
-** it appears in the array text exactly as "Label". */
-static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  const char *zLabels = (const char*)sqlite3_value_text(argv[0]);
-  const char *zName = (const char*)sqlite3_value_text(argv[1]);
-  int nName, found = 0;
-  const char *z;
-  (void)argc;
-  if( zLabels==0 || zName==0 ){
-    sqlite3_result_int(ctx, 0);
-    return;
-  }
-  nName = (int)strlen(zName);
-  for(z=strchr(zLabels,'"'); z; z=strchr(z+1,'"')){
-    if( strncmp(z+1, zName, nName)==0 && z[1+nName]=='"' ){ found = 1; break; }
-    /* skip to the closing quote of this string */
-    z = strchr(z+1, '"');
-    if( z==0 ) break;
-  }
-  sqlite3_result_int(ctx, found);
-}
-
 /* ------------------------------------------------------------------ */
 /* Operators                                                            */
 /* ------------------------------------------------------------------ */
@@ -372,11 +350,12 @@ static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
         int n = jsonEach((const char*)sqlite3_value_text(argv[0]), 0, 0);
         if( n>=0 ){ sqlite3_result_int(ctx, n); return; }
       }
+      if( isJson(argv[0]) ) break;
       sqlite3_result_int(ctx, utf8Len(sqlite3_value_text(argv[0]), sqlite3_value_bytes(argv[0])));
       return;
-    default:
-      sqlite3_result_error(ctx, "TypeError: size() expects a string or a list", -1);
+    default: break;
   }
+  sqlite3_result_error(ctx, "TypeError: size() expects a string or a list", -1);
 }
 
 static void fnSplit(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -498,15 +477,21 @@ static void fnToString(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   }
 }
 
-/* Parse z as a number. Returns 1 for an integer (*pi), 2 for a float
-** (*pr), 0 if z is not a number. */
+/* Parse z as a number. Return 1 for an integer, 2 for a float, 3 for
+** integer text outside the signed range (available as a float), or 0. */
 static int parseNumber(const char *z, sqlite3_int64 *pi, double *pr){
   char *zEnd;
   z = skipWs(z);
   if( *z==0 ) return 0;
   {
-    long long v = strtoll(z, &zEnd, 10);
-    if( zEnd!=z && *skipWs(zEnd)==0 ){ *pi = v; return 1; }
+    long long v;
+    errno = 0;
+    v = strtoll(z, &zEnd, 10);
+    if( zEnd!=z && *skipWs(zEnd)==0 ){
+      if( errno==ERANGE ){ *pr = strtod(z, 0); return 3; }
+      *pi = v;
+      return 1;
+    }
   }
   {
     double r = strtod(z, &zEnd);
@@ -521,13 +506,27 @@ static void fnToInteger(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   switch( sqlite3_value_type(argv[0]) ){
     case SQLITE_INTEGER: sqlite3_result_value(ctx, argv[0]); return;
-    case SQLITE_FLOAT: sqlite3_result_int64(ctx, (sqlite3_int64)sqlite3_value_double(argv[0])); return;
+    case SQLITE_FLOAT: r = sqlite3_value_double(argv[0]); break;
     case SQLITE_TEXT:
+      if( isBool(argv[0]) ){
+        sqlite3_result_int(ctx, sqlite3_value_text(argv[0])[0]=='t');
+        return;
+      }
+      if( isJson(argv[0]) ){
+        sqlite3_result_error(ctx, "TypeError: toInteger() expects a number, string or boolean", -1);
+        return;
+      }
       switch( parseNumber((const char*)sqlite3_value_text(argv[0]), &i, &r) ){
         case 1: sqlite3_result_int64(ctx, i); return;
-        case 2: sqlite3_result_int64(ctx, (sqlite3_int64)r); return;
+        case 2: break;
+        default: return;
       }
-      return;
+      break;
+    default: return;
+  }
+  /* 2^63 is exactly representable as a double; LLONG_MAX rounds up to it. */
+  if( r>=-9223372036854775808.0 && r<9223372036854775808.0 ){
+    sqlite3_result_int64(ctx, (sqlite3_int64)r);
   }
 }
 
@@ -539,9 +538,13 @@ static void fnToFloat(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     case SQLITE_INTEGER:
     case SQLITE_FLOAT: sqlite3_result_double(ctx, sqlite3_value_double(argv[0])); return;
     case SQLITE_TEXT:
+      if( isJson(argv[0]) ){
+        sqlite3_result_error(ctx, "TypeError: toFloat() expects a number or string", -1);
+        return;
+      }
       switch( parseNumber((const char*)sqlite3_value_text(argv[0]), &i, &r) ){
         case 1: sqlite3_result_double(ctx, (double)i); return;
-        case 2: sqlite3_result_double(ctx, r); return;
+        case 2: case 3: sqlite3_result_double(ctx, r); return;
       }
       return;
   }
@@ -575,11 +578,7 @@ static void fnToBoolean(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 /* toIntegerOrNull() and friends: like the conversions, but null for a
 ** value of a type they cannot convert, instead of an error. */
 static void fnToIntegerOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isBool(argv[0]) ){
-    sqlite3_result_int(ctx, sqlite3_stricmp((const char*)sqlite3_value_text(argv[0]), "true")==0);
-    return;
-  }
-  if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) ) return;
+  if( isJson(argv[0]) && !isBool(argv[0]) ) return;
   fnToInteger(ctx, argc, argv);
 }
 static void fnToFloatOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -597,9 +596,9 @@ static void fnToStringOrNull(sqlite3_context *ctx, int argc, sqlite3_value **arg
 }
 
 static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  sqlite3_int64 a, b, step = 1, i, n = 0;
+  sqlite3_int64 a, b, step = 1;
   sqlite3_str *s;
-  int k;
+  int k, n = 0;
   for(k=0; k<argc; k++){
     if( sqlite3_value_type(argv[k])!=SQLITE_INTEGER ){
       sqlite3_result_error(ctx, "ArgumentError: range() expects integer arguments", -1);
@@ -613,16 +612,27 @@ static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     sqlite3_result_error(ctx, "ArgumentError: range() step must not be 0", -1);
     return;
   }
-  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
-  sqlite3_str_appendchar(s, 1, '[');
-  for(i=a; step>0 ? i<=b : i>=b; i+=step){
-    if( n++ ) sqlite3_str_appendchar(s, 1, ',');
-    sqlite3_str_appendf(s, "%lld", i);
-    if( n>10000000 ){
-      sqlite3_str_free(s);
+  if( step>0 ? a<=b : a>=b ){
+    /* Both the distance between endpoints and the magnitude of the most
+    ** negative step can exceed the largest signed integer. */
+    sqlite3_uint64 distance = step>0 ? (sqlite3_uint64)b-(sqlite3_uint64)a
+                                     : (sqlite3_uint64)a-(sqlite3_uint64)b;
+    sqlite3_uint64 stride = step>0 ? (sqlite3_uint64)step : 0-(sqlite3_uint64)step;
+    sqlite3_uint64 steps = distance/stride;
+    if( steps>=10000000 ){
       sqlite3_result_error(ctx, "ArgumentError: range() is too large", -1);
       return;
     }
+    n = (int)steps + 1;
+  }
+  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+  sqlite3_str_appendchar(s, 1, '[');
+  for(k=0; k<n; k++){
+    if( k ){
+      a += step;
+      sqlite3_str_appendchar(s, 1, ',');
+    }
+    sqlite3_str_appendf(s, "%lld", a);
   }
   sqlite3_str_appendchar(s, 1, ']');
   resultJson(ctx, s);
@@ -635,13 +645,8 @@ static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static void fnNonNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *zWhat = argc>1 ? (const char*)sqlite3_value_text(argv[1]) : "value";
   int t = sqlite3_value_type(argv[0]);
-  if( t==SQLITE_FLOAT ){
-    double r = sqlite3_value_double(argv[0]);
-    if( r==(double)(sqlite3_int64)r ) t = SQLITE_INTEGER;
-  }
   if( t!=SQLITE_INTEGER || sqlite3_value_int64(argv[0])<0 ){
-    char *z = sqlite3_mprintf("%s: Invalid input for %s: expected a non-negative integer",
-                              t==SQLITE_INTEGER ? "SyntaxError" : "ArgumentError",
+    char *z = sqlite3_mprintf("SyntaxError: Invalid input for %s: expected a non-negative integer",
                               zWhat ? zWhat : "value");
     sqlite3_result_error(ctx, z ? z : "Invalid input", -1);
     sqlite3_free(z);
@@ -1084,7 +1089,7 @@ static int procRowid(sqlite3_vtab_cursor *pCur, sqlite3_int64 *pRowid){
   return SQLITE_OK;
 }
 
-static sqlite3_module procModule = {
+static const sqlite3_module procModule = {
   0,               /* iVersion */
   procConnect,     /* xCreate */
   procConnect,     /* xConnect */
@@ -1229,7 +1234,7 @@ static void bindParams(sqlite3_stmt *pStmt, const char *zNames, int nVal, sqlite
 ** SAVEPOINT cannot be used here: SQLite does not allow one to be opened
 ** while a write statement is running.)
 */
-static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+static void execScript(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3 *db = sqlite3_context_db_handle(ctx);
   CypherConn *pConn = cypherConnGet(db);
   const char *zToken = argc>0 ? (const char*)sqlite3_value_text(argv[0]) : 0;
@@ -1301,6 +1306,23 @@ static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_result_int(ctx, 0);
 }
 
+/* cypher_exec(token, script, final, names, params...): runs the script that
+** a query which writes compiles to (see cypher_translate.c). Its statements
+** share the outer statement's clock, so that datetime() and timestamp()
+** give one value for the whole Cypher statement. */
+static void fnExec(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CypherConn *pConn = cypherConnGet(sqlite3_context_db_handle(ctx));
+  sqlite3_int64 iSaved;
+  if( pConn==0 ){
+    sqlite3_result_error(ctx, "cypher_exec() is internal to Cypherlite", -1);
+    return;
+  }
+  iSaved = pConn->iExecTime;
+  if( iSaved==0 ) pConn->iExecTime = cypherClockMillis(ctx, 0);
+  execScript(ctx, argc, argv);
+  pConn->iExecTime = iSaved;
+}
+
 /* ------------------------------------------------------------------ */
 /* Registration                                                         */
 /* ------------------------------------------------------------------ */
@@ -1317,7 +1339,6 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_exec",         -1, SQLITE_UTF8|SQLITE_DIRECTONLY|SUB, fnExec },
     { "cypher_node",          3, DET|SQLITE_RESULT_SUBTYPE, fnNode },
     { "cypher_rel",           5, DET|SUB, fnRel },
-    { "cypher_has_label",     2, DET, fnHasLabel },
     { "cypher_add",           2, DET|SUB, fnAdd },
     { "cypher_starts_with",   2, DET|SQLITE_SUBTYPE, fnStartsWith },
     { "cypher_ends_with",     2, DET|SQLITE_SUBTYPE, fnEndsWith },
@@ -1327,8 +1348,8 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_split",         2, DET|SQLITE_RESULT_SUBTYPE, fnSplit },
     { "cypher_reverse",       1, DET|SUB, fnReverse },
     { "cypher_tostring",      1, DET|SQLITE_SUBTYPE, fnToString },
-    { "cypher_tointeger",     1, DET, fnToInteger },
-    { "cypher_tofloat",       1, DET, fnToFloat },
+    { "cypher_tointeger",     1, DET|SQLITE_SUBTYPE, fnToInteger },
+    { "cypher_tofloat",       1, DET|SQLITE_SUBTYPE, fnToFloat },
     { "cypher_toboolean",     1, DET|SUB, fnToBoolean },
     { "cypher_tointegerornull", 1, DET|SQLITE_SUBTYPE, fnToIntegerOrNull },
     { "cypher_tofloatornull",   1, DET|SQLITE_SUBTYPE, fnToFloatOrNull },

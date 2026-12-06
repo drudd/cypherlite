@@ -33,7 +33,8 @@ static const char *const kBootstrap[] = {
     "value TEXT"
   ")",
 
-  "INSERT OR IGNORE INTO cypher_meta(key,value) VALUES('schema_version','1')",
+  "INSERT INTO cypher_meta(key,value) VALUES('schema_version','1')"
+  " ON CONFLICT(key) DO UPDATE SET value='1' WHERE CAST(value AS INTEGER)<=2",
 
   0
 };
@@ -71,77 +72,92 @@ static const char *const kLabels[] = {
   0
 };
 
-/* Number of rows of zSql's single-column, single-row result, or -1. */
-static int queryInt(sqlite3 *db, const char *zSql){
+/* Read the integer returned by a single-row query. */
+static int queryInt(sqlite3 *db, const char *zSql, int *pValue){
   sqlite3_stmt *pStmt = 0;
-  int n = -1;
-  if( sqlite3_prepare_v2(db, zSql, -1, &pStmt, 0)==SQLITE_OK
-   && sqlite3_step(pStmt)==SQLITE_ROW ){
-    n = sqlite3_column_int(pStmt, 0);
+  int rc = sqlite3_prepare_v2(db, zSql, -1, &pStmt, 0);
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_step(pStmt);
+    if( rc==SQLITE_ROW ){
+      *pValue = sqlite3_column_int(pStmt, 0);
+      rc = SQLITE_OK;
+    }
   }
   sqlite3_finalize(pStmt);
-  return n;
+  return rc;
 }
 
 int cypherEnsureSchema(sqlite3 *db){
   CypherConn *pConn = cypherConnGet(db);
-  int i;
-  if( pConn==0 ) return SQLITE_NOMEM;
+  sqlite3_stmt *pStmt;
+  int rc, i, n, ready = 0, outerWrite = 0;
+  if( pConn==0 ) return SQLITE_ERROR;   /* not initialized: see sqlite3CypherTranslate() */
   if( pConn->bSchemaReady ) return SQLITE_OK;
+  /* cypher_check() and cypher_sql() may be called by an INSERT or UPDATE.
+  ** SQLite forbids opening a savepoint inside an active write statement.
+  ** Its transaction owns the upgrade, and may still roll it back. */
+  for(pStmt=sqlite3_next_stmt(db, 0); pStmt; pStmt=sqlite3_next_stmt(db, pStmt)){
+    if( sqlite3_stmt_busy(pStmt) && !sqlite3_stmt_readonly(pStmt) ){
+      outerWrite = 1;
+      break;
+    }
+  }
 
   /* Everything already there (for example, a read-only database that
   ** holds a graph): nothing to write. */
-  if( queryInt(db,
+  rc = queryInt(db,
         "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
         " ('cypher_nodes','cypher_edges','cypher_meta',"
         "  'cypher_edges_src','cypher_edges_dst','cypher_node_labels',"
         "  'cypher_node_labels_node','cypher_nodes_labels_ins',"
-        "  'cypher_nodes_labels_upd','cypher_nodes_labels_del')")==10 ){
-    pConn->bSchemaReady = 1;
-    pConn->bLabelTable = 1;
-    return SQLITE_OK;
+        "  'cypher_nodes_labels_upd','cypher_nodes_labels_del')", &n);
+  if( rc!=SQLITE_OK ) return rc;
+  if( n==10 ){
+    rc = queryInt(db, "SELECT EXISTS(SELECT 1 FROM cypher_meta"
+        " WHERE key='schema_version' AND CAST(value AS INTEGER)>=2)", &ready);
+    if( rc!=SQLITE_OK ) return rc;
   }
-
-  for(i=0; kBootstrap[i]; i++){
-    char *zErr = 0;
-    int rc = sqlite3_exec(db, kBootstrap[i], 0, 0, &zErr);
-    if( rc!=SQLITE_OK ){
-      sqlite3_free(zErr);
-      /* A read-only database with an older graph schema still works,
-      ** without the label table. */
-      if( (rc&0xff)==SQLITE_READONLY && queryInt(db,
-            "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
-            " ('cypher_nodes','cypher_edges')")==2 ){
-        pConn->bSchemaReady = 1;
-        return SQLITE_OK;
-      }
-      return rc;
-    }
-  }
-
-  /* The label table: create it and, the first time, fill it from the
-  ** nodes already in the database (a database from an older Cypherlite). */
-  {
-    int bNew = queryInt(db,
-        "SELECT count(*) FROM main.sqlite_schema WHERE name='cypher_node_labels'")==0;
-    for(i=0; kLabels[i]; i++){
-      int rc = sqlite3_exec(db, kLabels[i], 0, 0, 0);
-      if( rc!=SQLITE_OK ){
-        if( (rc&0xff)==SQLITE_READONLY ){ pConn->bSchemaReady = 1; return SQLITE_OK; }
-        return rc;
-      }
-    }
-    if( bNew ){
-      int rc = sqlite3_exec(db,
-        "INSERT OR IGNORE INTO cypher_node_labels(label, node_id)"
-        " SELECT j.value, n.id FROM cypher_nodes n, json_each(n.labels) j;"
-        "INSERT OR REPLACE INTO cypher_meta(key,value) VALUES('schema_version','2');",
-        0, 0, 0);
+  if( !ready ){
+    /* Publish the label index and its contents together. Older releases
+    ** could leave the table and triggers in place before the backfill. */
+    if( !outerWrite ){
+      rc = sqlite3_exec(db, "SAVEPOINT cypherlite_schema", 0, 0, 0);
       if( rc!=SQLITE_OK ) return rc;
     }
+    for(i=0; rc==SQLITE_OK && kBootstrap[i]; i++){
+      rc = sqlite3_exec(db, kBootstrap[i], 0, 0, 0);
+    }
+    for(i=0; rc==SQLITE_OK && kLabels[i]; i++){
+      rc = sqlite3_exec(db, kLabels[i], 0, 0, 0);
+    }
+    if( rc==SQLITE_OK ){
+      rc = sqlite3_exec(db,
+        "DELETE FROM cypher_node_labels;"
+        "INSERT OR IGNORE INTO cypher_node_labels(label, node_id)"
+        " SELECT j.value, n.id FROM cypher_nodes n, json_each(n.labels) j;"
+        "UPDATE cypher_meta SET value='2' WHERE key='schema_version'"
+        " AND CAST(value AS INTEGER)<2", 0, 0, 0);
+    }
+    if( rc==SQLITE_OK && !outerWrite ){
+      rc = sqlite3_exec(db, "RELEASE cypherlite_schema", 0, 0, 0);
+    }
+    if( rc!=SQLITE_OK ){
+      if( !outerWrite ){
+        sqlite3_exec(db, "ROLLBACK TO cypherlite_schema; RELEASE cypherlite_schema", 0, 0, 0);
+      }
+      /* Read legacy graphs directly from the nodes when an upgrade is
+      ** impossible on this connection. */
+      if( (rc&0xff)!=SQLITE_READONLY ) return rc;
+      if( queryInt(db, "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
+          " ('cypher_nodes','cypher_edges')", &n)!=SQLITE_OK || n!=2 ) return rc;
+    }else{
+      ready = 1;
+    }
   }
-  pConn->bSchemaReady = 1;
-  pConn->bLabelTable = 1;
+  /* An enclosing transaction can still roll back a newly created schema. */
+  pConn->bSchemaReady = sqlite3_get_autocommit(db) && !outerWrite
+                     && (ready || sqlite3_db_readonly(db, "main")==1);
+  pConn->bLabelTable = ready;
   return SQLITE_OK;
 }
 
@@ -153,29 +169,32 @@ int cypherEnsureSchema(sqlite3 *db){
 ** nRowCols and nOutCols of them.
 */
 static int ensureTable(sqlite3 *db, const char *zTable, const char *zKeyCols, int nCol){
+  char zLast[24];
   char *zSql;
-  int rc, nHave, nKey;
-  zSql = sqlite3_mprintf("CREATE TEMP TABLE IF NOT EXISTS %s(%s, c0)", zTable, zKeyCols);
-  if( zSql==0 ) return SQLITE_NOMEM;
-  rc = sqlite3_exec(db, zSql, 0, 0, 0);
-  sqlite3_free(zSql);
-  if( rc!=SQLITE_OK ) return rc;
+  int rc, nHave, i;
+  /* These tables have contiguous value columns. Checking SQLite's current
+  ** metadata also handles tables created or widened in a rolled-back write. */
+  sqlite3_snprintf(sizeof(zLast), zLast, "c%d", nCol-1);
+  rc = sqlite3_table_column_metadata(db, "temp", zTable, zLast, 0, 0, 0, 0, 0);
+  if( rc!=SQLITE_ERROR ) return rc;
   zSql = sqlite3_mprintf(
-      "SELECT count(*), sum(name NOT GLOB 'c[0-9]*') FROM pragma_table_info(%Q,'temp')", zTable);
+      "SELECT count(*) FROM pragma_table_info(%Q,'temp') WHERE name GLOB 'c[0-9]*'", zTable);
   if( zSql==0 ) return SQLITE_NOMEM;
-  {
-    sqlite3_stmt *pStmt = 0;
-    nHave = nKey = 0;
-    rc = sqlite3_prepare_v2(db, zSql, -1, &pStmt, 0);
-    if( rc==SQLITE_OK && sqlite3_step(pStmt)==SQLITE_ROW ){
-      nHave = sqlite3_column_int(pStmt, 0);
-      nKey = sqlite3_column_int(pStmt, 1);
-    }
-    sqlite3_finalize(pStmt);
-  }
+  rc = queryInt(db, zSql, &nHave);
   sqlite3_free(zSql);
   if( rc!=SQLITE_OK ) return rc;
-  for(nHave-=nKey; nHave<nCol && rc==SQLITE_OK; nHave++){
+  if( nHave==0 ){
+    sqlite3_str *s = sqlite3_str_new(db);
+    sqlite3_str_appendf(s, "CREATE TEMP TABLE %s(%s", zTable, zKeyCols);
+    for(i=0; i<nCol; i++) sqlite3_str_appendf(s, ", c%d", i);
+    sqlite3_str_appendchar(s, 1, ')');
+    rc = sqlite3_str_errcode(s);
+    zSql = sqlite3_str_finish(s);
+    if( rc==SQLITE_OK ) rc = sqlite3_exec(db, zSql, 0, 0, 0);
+    sqlite3_free(zSql);
+    return rc;
+  }
+  for(; nHave<nCol && rc==SQLITE_OK; nHave++){
     zSql = sqlite3_mprintf("ALTER TABLE temp.%s ADD COLUMN c%d", zTable, nHave);
     if( zSql==0 ) return SQLITE_NOMEM;
     rc = sqlite3_exec(db, zSql, 0, 0, 0);

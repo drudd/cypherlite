@@ -114,4 +114,86 @@ do_execsql_test temporal-5.1 {
   MATCH (e:Event) RETURN duration.between(e.on, date('2020-03-31')) AS gap, e.on - duration('P1D') AS before;
 } {P1M2D 2020-02-28}
 
+# All calls made while computing one result see the same clock reading.
+do_execsql_test temporal-6.0 {
+  WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<19999)
+  SELECT count(DISTINCT cypher_temporal('localtime')) FROM seq;
+} {1}
+
+do_execsql_test temporal-6.1 {
+  RETURN duration.inSeconds(datetime(), datetime.statement()),
+         datetime.realtime() IS :: ZONED DATETIME;
+} {PT0S true}
+
+# A query that writes runs as several SQL statements; they all see the time
+# of the one Cypher statement, for the constructors and for timestamp().
+do_execsql_test temporal-6.2 {
+  CREATE (a:Clock {t: localtime(), s: timestamp()})
+  WITH a UNWIND range(1, 300000) AS i WITH a, count(i) AS c
+  CREATE (b:Clock {t: localtime(), s: timestamp()})
+  RETURN a.t = b.t, a.s = b.s, c;
+} {true true 300000}
+
+# {timezone: tz} alone is the current time in that time zone.
+do_execsql_test temporal-6.3 {
+  RETURN datetime({timezone: '+01:00'}).offset, datetime({timezone: '+01:00'}) = datetime(),
+         time({timezone: '-05:00'}).offset, localtime({timezone: 'Z'}) = localtime(),
+         date({timezone: '-12:00'}) <= date({timezone: '+14:00'}),
+         datetime.realtime({timezone: '+02:00'}).offset;
+} {+01:00 true -05:00 true true +02:00}
+
+do_catchsql_test temporal-6.4 {
+  RETURN datetime({timezone: 'Europe/Berlin'});
+} {1 {ArgumentError: named time zones are not supported; give the offset, e.g. +01:00}}
+
+# A clause boundary can hold either a date or the same ISO text. DISTINCT
+# keeps both, including when a CASE chooses the type separately for each row.
+do_execsql_test temporal-7.0 {
+  UNWIND [true,false,true] AS typed
+  WITH DISTINCT CASE WHEN typed THEN date('2024-02-29') ELSE '2024-02-29' END AS x
+  RETURN x IS :: DATE AS isDate, x = date(toString(x)) ORDER BY isDate;
+} {false false true true}
+
+do_execsql_test temporal-7.1 {
+  WITH date('2024-02-28') AS firstDay, duration('P1D') AS step
+  CALL { WITH firstDay, step RETURN firstDay + step AS leapDay }
+  RETURN leapDay IS :: DATE, leapDay + step;
+} {true 2024-03-01}
+
+do_execsql_test temporal-7.2 {
+  WITH duration('PT0.000000001S') AS tick
+  CREATE (:Clock {tick:tick})
+  WITH tick AS carried RETURN carried IS :: DURATION, carried + carried;
+} {true PT0.000000002S}
+
+do_execsql_test temporal-7.3 {
+  RETURN reduce(t=date('2024-02-28'), days IN [1,2] |
+                t + duration({days:days})) IS :: DATE,
+         reduce(t=time('23:59Z'), hours IN [1,2] |
+                t + duration({hours:hours}));
+} {true 02:59Z}
+
+# The date can be centuries from the epoch and two instants can be just
+# one nanosecond apart. Rendering both in a different offset crosses midnight.
+do_execsql_test temporal-7.4 {
+  WITH datetime('2500-01-01T00:00:00.000000001+01:00') AS a,
+       datetime('2499-12-31T23:00:00.000000002Z') AS b
+  RETURN a < b, a = b, datetime({datetime:a, timezone:'-02:00'});
+} {true false 2499-12-31T21:00:00.000000001-02:00}
+
+do_execsql_test temporal-7.5 {
+  UNWIND ['2500-01-01T00:00:00.000000001+01:00',
+          '2499-12-31T23:00:00.000000002Z','1600-01-01T00:00Z'] AS iso
+  WITH datetime(iso) AS instant RETURN instant ORDER BY instant;
+} {1600-01-01T00:00Z 2500-01-01T00:00:00.000000001+01:00 2499-12-31T23:00:00.000000002Z}
+
+# Selecting just the date contributes no offset. Selecting the time from
+# a zoned datetime supplies both its local clock reading and its offset.
+do_execsql_test temporal-7.6 {
+  WITH datetime('2024-01-31T23:15+02:00') AS src
+  RETURN localtime(src), time(src),
+         datetime({date:src,hour:10,timezone:'-05:00'}),
+         datetime({date:src,time:src,timezone:'-05:00'});
+} {23:15 23:15+02:00 2024-01-31T10:00-05:00 2024-01-31T16:15-05:00}
+
 finish_test

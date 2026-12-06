@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="670" height="436" viewBox="0 0 670 436" role="img" aria-labelledby="title desc">
+  <title id="title">The book-club graph</title>
+  <desc id="desc">Ada knows Ben, Ben knows Cleo, and Cleo knows Dev.
+    Ada rated Dune 5. Ben rated Dune 3 and Emma 4. Cleo rated Dune 4 and Neuromancer 5.
+    Dev rated Emma 2 and Beloved 5. Frank Herbert wrote Dune, Jane Austen wrote Emma,
+    William Gibson wrote Neuromancer, and Toni Morrison wrote Beloved.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 10 5 0 10Z" fill="#365762"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, sans-serif; text-anchor: middle; fill: #193c46; }
+    .type { font-size: 17px; font-weight: 700; }
+    .name { font-size: 16px; font-weight: 600; }
+    .edge-label { font-size: 14px; font-weight: 600; }
+    .link { fill: none; stroke: #365762; stroke-width: 2; marker-end: url(#arrow); }
+    .person { fill: #e4f4ef; stroke: #327d73; stroke-width: 1.6; }
+    .book { fill: #eaf2f8; stroke: #53768b; stroke-width: 1.6; }
+    .author { fill: #fbf1dc; stroke: #94723c; stroke-width: 1.6; }
+  </style>
+  <rect x="1" y="1" width="668" height="434" rx="12" fill="#fff" stroke="#cbd9dd"/>
+  <g class="type">
+    <text x="62" y="30">Person</text>
+    <text x="382" y="30">Book</text>
+    <text x="586" y="30">Author</text>
+  </g>
+
+  <!-- KNOWS points down the column of club members. -->
+  <g class="link">
+    <path d="M62 106V148"/>
+    <path d="M62 210V252"/>
+    <path d="M62 314V356"/>
+  </g>
+  <g class="edge-label">
+    <text x="32" y="133">KNOWS</text>
+    <text x="32" y="237">KNOWS</text>
+    <text x="32" y="341">KNOWS</text>
+  </g>
+
+  <!-- READ points from person to book. Gaps distinguish crossing edges. -->
+  <g class="link">
+    <path d="M89 168 315 83"/>
+    <path d="M85 265 331 100"/>
+    <path d="M85 369 331 204"/>
+  </g>
+  <path d="M92 180H315 M92 284H315" fill="none" stroke="#fff" stroke-width="8"/>
+  <g class="link">
+    <path d="M92 76H315"/>
+    <path d="M92 180H315"/>
+    <path d="M92 284H315"/>
+    <path d="M92 388H315"/>
+  </g>
+  <g class="edge-label">
+    <text x="159" y="68">READ ★5</text>
+    <text x="155" y="135" transform="rotate(-20.6 155 135)">READ ★3</text>
+    <text x="159" y="172">READ ★4</text>
+    <text x="151" y="211" transform="rotate(-33.9 151 211)">READ ★4</text>
+    <text x="159" y="276">READ ★5</text>
+    <text x="151" y="315" transform="rotate(-33.9 151 315)">READ ★2</text>
+    <text x="159" y="380">READ ★5</text>
+  </g>
+
+  <!-- WROTE points from author to book. -->
+  <g class="link">
+    <path d="M514 76H449"/>
+    <path d="M514 180H449"/>
+    <path d="M514 284H449"/>
+    <path d="M514 388H449"/>
+  </g>
+  <g class="edge-label">
+    <text x="482" y="68">WROTE</text>
+    <text x="482" y="172">WROTE</text>
+    <text x="482" y="276">WROTE</text>
+    <text x="482" y="380">WROTE</text>
+  </g>
+
+  <g class="person">
+    <circle cx="62" cy="76" r="29"/>
+    <circle cx="62" cy="180" r="29"/>
+    <circle cx="62" cy="284" r="29"/>
+    <circle cx="62" cy="388" r="29"/>
+  </g>
+  <g class="book">
+    <rect x="318" y="55" width="128" height="42" rx="6"/>
+    <rect x="318" y="159" width="128" height="42" rx="6"/>
+    <rect x="318" y="263" width="128" height="42" rx="6"/>
+    <rect x="318" y="367" width="128" height="42" rx="6"/>
+  </g>
+  <g class="author">
+    <path d="M515 76 527 55H645L657 76 645 97H527Z"/>
+    <path d="M515 180 527 159H645L657 180 645 201H527Z"/>
+    <path d="M515 284 527 263H645L657 284 645 305H527Z"/>
+    <path d="M515 388 527 367H645L657 388 645 409H527Z"/>
+  </g>
+  <g class="name">
+    <text x="62" y="82">Ada</text>
+    <text x="62" y="186">Ben</text>
+    <text x="62" y="290">Cleo</text>
+    <text x="62" y="394">Dev</text>
+    <text x="382" y="82">Dune</text>
+    <text x="382" y="186">Emma</text>
+    <text x="382" y="290">Neuromancer</text>
+    <text x="382" y="394">Beloved</text>
+    <text x="586" y="82">Frank Herbert</text>
+    <text x="586" y="186">Jane Austen</text>
+    <text x="586" y="290">William Gibson</text>
+    <text x="586" y="394">Toni Morrison</text>
+  </g>
+</svg>

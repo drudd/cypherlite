@@ -1,18 +1,18 @@
-# Cypherlite
+# <img src="cypherlite-icon.png" alt="A SQL table joined to three graph nodes" width="80" align="middle"> Cypherlite
 
-[![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
+[![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
+[![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
+[![openCypher 9 compatibility passing (93.8%)](https://img.shields.io/badge/openCypher%209%20compatibility-93.8%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> [!IMPORTANT]
-> **openCypher 9 coverage: 100%.** All 245 example queries in the
-> [openCypher 9 language reference](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-> run in Cypherlite and give the reference's results. On the
-> [openCypher TCK](https://github.com/opencypher/openCypher/tree/main/tck),
-> 3,570 of 3,897 scenarios pass (91.6%). See [Tests](#tests) for every suite.
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 93.8% of the official openCypher 9 compatibility scenarios.**
+>
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,656/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
-Cypherlite is a graph engine on top of SQLite that supports both SQL and Cypher queries. Users can enjoy the traditional SQLite features as well as using [Cypher graph language](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) in addition to SQL langauge to extract records and update them
-The same database file holds your SQL tables and your graph, so SQL and
-Cypher work on one source of truth and share SQLite's transactions,
-durability and tooling.
+<!-- END CI conformance -->
+
+Cypherlite adds the Cypher graph query language to SQLite. Store your graph
+and SQL tables in one database file, traverse relationships with Cypher, and
+join graph data to tables with SQL. Both languages share SQLite's transactions.
 
 **[Read the full tutorial](docs/tutorial.md)**. It builds a book-club graph
 step by step: patterns, filtering, sorting, paths of any length and shortest
@@ -29,10 +29,11 @@ the design notes in [`plans/`](plans/).
 
 Prebuilt binaries for Windows (x64) and Linux (x86_64) are on the
 [releases page](https://github.com/faridani/cypherlite/releases). Each
-archive holds the `cypherlite` shell, the library (`cypherlite.dll` and
-`libcypherlite.lib`, or `libcypherlite.so` and `libcypherlite.a`),
-`sqlite3.h`, and the Python and Node.js bindings, which find the library
-next to them. What changed in each version is in
+archive holds the `cypherlite` shell, the library (`cypherlite.dll` with its
+import library `cypherlite.lib` and the static `libcypherlite.lib`, or
+`libcypherlite.so` and `libcypherlite.a`),
+`sqlite3.h`, the tutorial, and the Python and Node.js bindings, which find the
+library next to them. What changed in each version is in
 [`CHANGELOG.md`](CHANGELOG.md); `SELECT cypherlite_version();` tells you
 which one you have. To build from source, see [Building](#building).
 
@@ -83,6 +84,7 @@ The Cypherlite build produces:
 | `cypherlite.c` + `sqlite3.h` | SQLite's amalgamation with the Cypher hook. Compile it like `sqlite3.c`, together with `cypherlite/src/cypher_*.c`. |
 | `libcypherlite.a` / `libcypherlite.lib` | Static library: SQLite plus Cypher. |
 | `libcypherlite.so` / `.dylib` / `cypherlite.dll` | Shared library with the full SQLite C API. |
+| `cypherlite.lib` | MSVC import library for applications that link to `cypherlite.dll`. |
 
 ### How the two builds relate
 
@@ -93,15 +95,7 @@ one function is renamed. SQLite's parser entry point, `sqlite3RunParser()`,
 becomes `cypherliteSqlRunParser()`, and `cypher_hook.c` supplies a new
 `sqlite3RunParser()` that does this:
 
-```mermaid
-flowchart TD
-    A["SQL or Cypher text<br/>(sqlite3_prepare_v2, sqlite3_exec, shell)"] --> B{"sqlite3RunParser()<br/>cypher_hook.c:<br/>does it look like Cypher?"}
-    B -- "no: SQL" --> D["cypherliteSqlRunParser()<br/>SQLite's original parser"]
-    B -- "yes: Cypher" --> C["Cypher parser and translator<br/>cypherlite/src"]
-    C -- "generated SQL" --> D
-    D --> E["SQLite query planner and VDBE"]
-    E --> F[("One database file:<br/>cypher_nodes, cypher_edges<br/>and your own tables")]
-```
+[![SQL goes directly to SQLite’s parser. Cypher is translated into SQL first. Both paths use SQLite’s query planner and the same database file.](docs/diagrams/query-routing.svg)](docs/diagrams/query-routing.svg)
 
 The Cypher helper functions are registered on every connection through
 SQLite's documented `SQLITE_EXTRA_INIT` hook. Nothing in `sqlite/` is patched.
@@ -213,6 +207,25 @@ dependencies); the Node binding runs the `cypherlite` shell, so it needs only
 Node itself. Heavy users of Node can load `libcypherlite` through an FFI
 package instead, as the Python binding does.
 
+## Query performance
+
+List comparisons read elements until they can determine the result. When a
+query reads `length(p)` directly after matching a path, Cypherlite uses the
+traversal's hop count and skips loading the nodes and relationships into a
+path value.
+
+| In-memory Cypher query | Before (`52faa28`) | Current | Speedup |
+|---|---:|---:|---:|
+| Sum path lengths on a directed 5×5 grid with an express edge | 9.586 ms | 1.905 ms | 5.03× |
+| Test 32 list pairs for inequality, first element differs | 2.679 ms | 0.854 ms | 3.14× |
+| Compare the same pairs with `<`, first element differs | 2.655 ms | 0.840 ms | 3.16× |
+| Test 32 list pairs for inequality, last element differs | 3.084 ms | 1.964 ms | 1.57× |
+
+Both Windows x64 builds used MSVC `/O2` on the same machine. The lists had
+2,048 integers each. Times are medians from five paired runs with alternating
+build order. Each run checked the query results and measured nine executions
+after one warm-up. [Benchmark script](cypherlite/tool/bench-query.py)
+
 ## Tests
 
 ```sh
@@ -223,6 +236,15 @@ There are five suites. Each prints one PASS/FAIL line per test and writes a
 Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
+
+The core suite passes **436/436 tests**. Its multigraph cases cross-check Cypher
+against SQL joins over parallel tracks, self-loops and an isolated stop. They
+also check path identity, traversal depth and nullable label predicates.
+[Multigraph tests](cypherlite/test/cypher_multigraph.test)
+
+The Python binding passes **11/11 tests (100%)**, including 100 slice-bound
+pairs, 169 integer products and two tests of snapshot visibility between a
+Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
 | Suite | What it checks | Fails the build? |
 |-------|----------------|------------------|
@@ -281,7 +303,7 @@ results the manual shows. Results as of this commit:
 | [pycypher](https://github.com/Mizzlr/pycypher) tests | 109 | 100% | 91.7% |
 | [Shopify cypher-parser](https://github.com/Shopify/cypher-parser) tests | 96 | 91.7% | 90.6% |
 | [Microsoft openCypherTranspiler](https://github.com/microsoft/openCypherTranspiler) tests | 79 | 98.7% | 89.9% |
-| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.0% | 83.4% |
+| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.1% | 83.4% |
 | [Neo4j Cypher-DSL](https://github.com/neo4j/cypher-dsl) parser tests | 297 | 91.6% | 80.5% |
 | [Kuzu](https://github.com/kuzudb/kuzu) tests | 6,182 | 85.4% | 57.2% |
 | [ANTLR grammars-v4](https://github.com/antlr/grammars-v4/tree/master/cypher) examples | 63 | 81.0% | 66.7% |
@@ -292,7 +314,11 @@ results the manual shows. Results as of this commit:
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.4% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.6% |
+
+Cypherlite compiles 3,536 of the 6,182 Kuzu queries. One dialect difference
+is `labels(r)` for a relationship. Cypher uses `type(r)` to return its type
+and `r:TRACK` to test a particular type.
 
 Most failures are features of one product rather than of Cypher itself:
 Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
@@ -323,22 +349,22 @@ the Neo4j Cypher Manual's examples, run for their results.
 | `MERGE` | 184 | 96.7% | 92.9% | 35 | 88.6% |
 | `DELETE` and `REMOVE` | 223 | 95.5% | 91.9% | 16 | 68.8% |
 | `SET` and `FOREACH` | 317 | 91.2% | 84.9% | 58 | 72.4% |
-| `CREATE` | 1,870 | 97.8% | 94.5% | 45 | 82.2% |
+| `CREATE` | 1,870 | 97.9% | 94.5% | 45 | 82.2% |
 | Paths and variable-length patterns | 983 | 83.1% | 78.8% | 78 | 37.2% |
 | List and pattern comprehensions | 373 | 95.4% | 91.4% | 35 | 62.9% |
 | `UNWIND` | 130 | 90.0% | 67.7% | 51 | 52.9% |
 | Aggregation | 2,099 | 99.0% | 95.7% | 86 | 62.8% |
-| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 52.6% |
+| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 53.9% |
 | `OPTIONAL MATCH` | 63 | 96.8% | 88.9% | 17 | 64.7% |
 | Temporal and spatial values | 209 | 96.2% | 42.1% | 98 | 15.3% |
 | `CASE` expressions | 68 | 97.1% | 85.3% | 9 | 55.6% |
 | `ORDER BY`, `SKIP` and `LIMIT` | 1,088 | 99.0% | 96.8% | 50 | 48.0% |
 | Filtering (`WHERE`) | 1,710 | 94.2% | 89.1% | 109 | 88.1% |
-| Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 67.8% |
-| Expressions (`RETURN` only) | 1,871 | 84.6% | 34.4% | 177 | 50.8% |
+| Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.8% | 143 | 67.8% |
+| Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 0% |
 | Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.4%** |
+| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.6%** |
 
 #### By query category and source
 
@@ -362,7 +388,7 @@ queries in that category.
 | List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 63% (35) |
 | `UNWIND` | 86% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 53% (51) |
 | Aggregation | 99.6% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
-| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 53% (154) |
+| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 54% (154) |
 | `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 65% (17) |
 | Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 15% (98) |
 | `CASE` | | 89% (26) | 100% (23) | 100% (3) | 57% (7) | 100% (2) | 100% (3) | | 0% (4) | | | | | | 56% (9) |
@@ -372,7 +398,7 @@ queries in that category.
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 0% (1) |
 | Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
-| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.4%** |
+| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.6%** |
 
 What the categories show:
 

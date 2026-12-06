@@ -1,0 +1,215 @@
+# Exercise path multiplicity and orientation on a small transit graph.
+# All data and queries in this fixture are original. The SQL views let us
+# check Cypher's entire result against ordinary joins over the stored edges.
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test multigraph-1.0 {
+  CREATE (a:Stop {code:'A'}), (b:Stop {code:'B'}),
+         (c:Stop {code:'C'}), (d:Stop {code:'D'}),
+         (a)-[:TRACK {code:'ab1'}]->(b), (a)-[:TRACK {code:'ab2'}]->(b),
+         (b)-[:TRACK {code:'ba'}]->(a),  (b)-[:TRACK {code:'loop'}]->(b),
+         (b)-[:FERRY {code:'bc'}]->(c),  (c)-[:TRACK {code:'ca'}]->(a);
+  CREATE VIEW stops AS SELECT id, json_extract(properties,'$.code') AS code FROM cypher_nodes;
+  CREATE VIEW tracks AS SELECT id, src, dst, json_extract(properties,'$.code') AS code
+    FROM cypher_edges WHERE type='TRACK';
+  CREATE VIEW both_ways AS
+    SELECT id, src, dst, code FROM tracks UNION ALL
+    SELECT id, dst, src, code FROM tracks WHERE src<>dst;
+  SELECT (SELECT count(*) FROM stops), (SELECT count(*) FROM tracks), (SELECT count(*) FROM both_ways);
+} {4 5 9}
+
+# A loop at B contributes one row. Each of the three distinct tracks between
+# A and B contributes its own row regardless of the arrow on the stored edge.
+do_execsql_test multigraph-1.1 {
+  MATCH (:Stop {code:'B'})-[r:TRACK]-(s) RETURN r.code, s.code ORDER BY r.code;
+} {ab1 A ab2 A ba A loop B}
+
+do_execsql_test multigraph-1.2 {
+  MATCH p=(:Stop {code:'B'})-[:TRACK*1]-(s)
+  RETURN relationships(p)[0].code AS track, s.code ORDER BY track;
+} {ab1 A ab2 A ba A loop B}
+
+# Enumerate all two-hop routes, retaining parallel tracks and revisited
+# stations. Only reuse of the same physical track is excluded.
+do_execsql_test multigraph-2.0 {
+  MATCH p=(s:Stop)-[:TRACK*2]-(t:Stop)
+  RETURN s.code AS src, relationships(p)[0].code AS k1,
+         relationships(p)[1].code AS k2, t.code AS dst ORDER BY src,k1,k2,dst;
+} [execsql {
+  SELECT s.code, x.code, y.code, t.code FROM both_ways x
+  JOIN both_ways y ON y.src=x.dst AND y.id<>x.id
+  JOIN stops s ON s.id=x.src JOIN stops t ON t.id=y.dst ORDER BY 1,2,3,4;
+}]
+
+do_execsql_test multigraph-2.1 {
+  MATCH p=(s:Stop)-[:TRACK*2]->(t:Stop)
+  RETURN s.code AS src, relationships(p)[0].code AS k1,
+         relationships(p)[1].code AS k2, t.code AS dst ORDER BY src,k1,k2,dst;
+} [execsql {
+  SELECT s.code, x.code, y.code, t.code FROM tracks x
+  JOIN tracks y ON y.src=x.dst AND y.id<>x.id
+  JOIN stops s ON s.id=x.src JOIN stops t ON t.id=y.dst ORDER BY 1,2,3,4;
+}]
+
+# Paths traversed against their arrows still report nodes and edges in
+# traversal order. The untyped pattern includes the ferry as its first hop.
+do_execsql_test multigraph-2.2 {
+  MATCH p=(:Stop {code:'C'})<-[*2]-(s)
+  RETURN [n IN nodes(p) | n.code] AS stations, [r IN relationships(p) | r.code] AS legs
+  ORDER BY relationships(p)[1].code;
+} {{["C","B","A"]} {["bc","ab1"]} {["C","B","A"]} {["bc","ab2"]}
+   {["C","B","B"]} {["bc","loop"]}}
+
+do_execsql_test multigraph-3.0 {
+  MATCH p=(s:Stop)-[:TRACK*0..0]->(t)
+  RETURN s.code AS src,t.code,length(p),size(relationships(p)) ORDER BY src;
+} {A A 0 0 B B 0 0 C C 0 0 D D 0 0}
+
+do_execsql_test multigraph-3.1 {
+  MATCH p=allShortestPaths((:Stop {code:'A'})-[*1..4]->(:Stop {code:'C'}))
+  RETURN relationships(p)[0].code AS firstLeg, relationships(p)[1].code, length(p)
+  ORDER BY firstLeg;
+} {ab1 bc 2 ab2 bc 2}
+
+# Zero hops wins over a self-loop. Between different stations, every parallel
+# track is a shortest one-hop path in both directions.
+do_execsql_test multigraph-3.2 {
+  MATCH p=allShortestPaths((s:Stop)-[:TRACK*0..1]-(t:Stop))
+  RETURN s.code AS src,t.code AS dst,count(*) ORDER BY src,dst;
+} [execsql {
+  SELECT s.code,t.code,count(*) FROM (
+    SELECT id AS src,id AS dst FROM stops UNION ALL
+    SELECT src,dst FROM both_ways WHERE src<>dst
+  ) w JOIN stops s ON s.id=w.src JOIN stops t ON t.id=w.dst
+  GROUP BY s.code,t.code ORDER BY 1,2;
+}]
+
+# Rank only paths that satisfy the lower bound. Both three-hop routes
+# through the loop qualify even though C is reachable from A in two hops.
+do_execsql_test multigraph-3.3 {
+  MATCH p=allShortestPaths((:Stop {code:'A'})-[*3..4]->(dest))
+  WHERE dest.code='C'
+  RETURN [r IN relationships(p) | r.code] AS legs ORDER BY legs;
+} {{["ab1","loop","bc"]} {["ab2","loop","bc"]}}
+
+do_execsql_test multigraph-3.4 {
+  MATCH (s:Stop {code:'C'}), (t:Stop {code:'A'})
+  MATCH p=shortestPath((s)<-[*1..4]-(t))
+  RETURN length(p), relationships(p)[0].code, relationships(p)[1].code IN ['ab1','ab2'];
+} {2 bc true}
+
+do_execsql_test multigraph-3.5 {
+  MATCH (s:Stop {code:'D'})
+  OPTIONAL MATCH p=shortestPath((s)-[:TRACK*1..2]->(:Stop))
+  RETURN s.code, p;
+} {D {}}
+
+# A positive minimum still permits the shortest cycle back to its start.
+# From A there are three pairs of distinct tracks to use, in either order.
+do_execsql_test multigraph-3.6 {
+  MATCH p=allShortestPaths((s:Stop {code:'A'})-[:TRACK*]-(s))
+  RETURN length(p) AS hops,count(*) AS ways;
+} {2 6}
+
+do_execsql_test multigraph-3.7 {
+  MATCH p=allShortestPaths((s:Stop {code:'B'})-[:TRACK*]-(s))
+  RETURN length(p),relationships(p)[0].code;
+} {1 loop}
+
+# An independent reference enumerates every edge-unique walk before taking
+# the minimum for each pair. Compare the tracks in every surviving route.
+do_execsql_test multigraph-3.8 {
+  MATCH p=allShortestPaths((s:Stop)-[:TRACK*]-(t:Stop))
+  RETURN s.code AS src,t.code AS dst,[r IN relationships(p) | r.code] AS legs
+  ORDER BY src,dst,legs;
+} [execsql {
+  WITH RECURSIVE walk(src,dst,hops,used,legs) AS (
+    SELECT src,dst,1,','||id||',',json_array(code) FROM both_ways
+    UNION ALL
+    SELECT w.src,e.dst,w.hops+1,w.used||e.id||',',json_insert(w.legs,'$[#]',e.code)
+    FROM walk w JOIN both_ways e ON w.dst=e.src WHERE instr(w.used,','||e.id||',')=0
+  )
+  SELECT s.code,t.code,w.legs FROM walk w
+  JOIN stops s ON s.id=w.src JOIN stops t ON t.id=w.dst
+  WHERE w.hops=(SELECT min(x.hops) FROM walk x WHERE x.src=w.src AND x.dst=w.dst)
+  ORDER BY 1,2,3;
+}]
+
+# Count rows, physical tracks and distinct destinations separately, including
+# the null-extended row for isolated stop D.
+do_execsql_test multigraph-4.0 {
+  MATCH (s:Stop) OPTIONAL MATCH (s)-[r:TRACK]->(t)
+  RETURN s.code AS stop, count(*), count(r), count(DISTINCT t) ORDER BY stop;
+} [execsql {
+  SELECT s.code, count(*), count(r.id), count(DISTINCT r.dst)
+  FROM stops s LEFT JOIN tracks r ON r.src=s.id GROUP BY s.id,s.code ORDER BY s.code;
+}]
+
+# Parallel tracks share their endpoints, but each is a different path.
+do_execsql_test multigraph-5.0 {
+  MATCH p=(:Stop {code:'A'})-[r:TRACK]->(:Stop {code:'B'})
+  MATCH q=(:Stop {code:'A'})-[s:TRACK]->(:Stop {code:'B'})
+  RETURN r.code AS a,s.code AS b,p=q,p<>q,p IN [q] ORDER BY a,b;
+} {ab1 ab1 true false true ab1 ab2 false true false
+   ab2 ab1 false true false ab2 ab2 true false true}
+
+do_execsql_test multigraph-5.1 {
+  MATCH p=(a:Stop {code:'A'})-[r:TRACK {code:'ab1'}]->(b)
+  MATCH q=(b)<-[r]-(a) MATCH x=(a) MATCH y=(b)
+  RETURN p=q,x=y,x=x,a=r,r<>a;
+} {false false true false true}
+
+do_execsql_test multigraph-5.2 {
+  MATCH (a:Stop {code:'D'}) OPTIONAL MATCH (a)-[r:TRACK]->()
+  RETURN a=r,r<>a,length(null);
+} {{} {} {}}
+
+# Combine fixed and variable segments, including zero hops. Compare the
+# length computed during traversal with the materialized relationship list.
+do_execsql_test multigraph-5.3 {
+  MATCH p=(:Stop {code:'A'})-[:TRACK*0..1]->()-[:TRACK]->()-[:FERRY*0..1]->()
+  WITH length(p) AS hops, p AS path
+  RETURN hops, length(path), size(relationships(path)), count(*) ORDER BY hops;
+} {1 1 1 2 2 2 2 6 3 3 3 2}
+
+do_execsql_test multigraph-5.4 {
+  MATCH (d:Stop {code:'D'}) OPTIONAL MATCH p=(d)-[:TRACK*1..2]->()
+  RETURN length(p),size(relationships(p));
+} {{} {}}
+
+do_execsql_test multigraph-5.5 {
+  MATCH (a:Stop {code:'A'})-[r:TRACK {code:'ab1'}]->()
+  WITH [a,r,null] AS items
+  RETURN labels(items[0]),type(items[1]),labels(items[2]),type(items[2]);
+} {{["Stop"]} TRACK {} {}}
+
+do_execsql_test multigraph-5.6 {
+  CREATE p=(:Origin)-[:LEG]->()-[:LEG]->(), q=(:Origin)
+  RETURN length(p),size(relationships(p)),length(q);
+} {2 2 0}
+
+do_execsql_test multigraph-5.7 {
+  MATCH (a:Stop)-[r:TRACK {code:'ab1'}]->()
+  WITH a,r,[a,r,null] AS items
+  RETURN r:TRACK,r:track,r:TRACK|FERRY,items[0]:Stop,items[1]:TRACK,items[2]:Stop;
+} {true false true true true {}}
+
+do_execsql_test multigraph-5.8 {
+  MATCH (d:Stop {code:'D'}) OPTIONAL MATCH (d)-[r]->(m)
+  RETURN m:Stop, r:TRACK, NOT m:Stop, NOT r:TRACK;
+} {{} {} {} {}}
+
+do_execsql_test multigraph-5.9 {
+  CREATE (n:`label\one`)-[r:`type\one`]->()
+  WITH n,r,[n,r] AS items
+  RETURN n:`label\one`, r:`type\one`, items[0]:`label\one`, items[1]:`type\one`;
+} {true true true true}
+
+do_execsql_test multigraph-5.10 {
+  SELECT cypher_has_label(json_array('a"b','c'), 'a"b'),
+         cypher_has_label(json_array('a"b','c'), 'c'),
+         cypher_has_label(json_array('a"b','c'), 'a');
+} {1 1 0}
+
+finish_test
