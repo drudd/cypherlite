@@ -2555,6 +2555,142 @@ static void validateAggExpr(Translator *t, CypherExpr *e, int bInAgg, int bInLoo
 }
 
 /*
+** Projection scope. A projection that aggregates or is DISTINCT hides the
+** variables in scope before it, except where an expression equals one it
+** projects. The checks below are deliberately narrow: they give up (and
+** accept) at anything that binds its own variables or that they cannot
+** compare, so that they never reject a valid query.
+*/
+
+/* Does e bind variables of its own, or hide them in a pattern? */
+static int bindsVars(CypherExpr *e){
+  switch( e->eOp ){
+    case CYPH_EXPR_LISTCOMP: case CYPH_EXPR_QUANT: case CYPH_EXPR_REDUCE:
+    case CYPH_EXPR_PATCOMP:  case CYPH_EXPR_PATTERN: case CYPH_EXPR_MAPPROJ:
+      return 1;
+  }
+  return 0;
+}
+
+static int isAggCall(CypherExpr *e){
+  return e->eOp==CYPH_EXPR_FUNC && (isAggName(e->zStr) || e->iVal==1);
+}
+
+/* Are a and b the same expression? False only when the trees differ:
+** every field is compared. */
+static int exprSame(CypherExpr *a, CypherExpr *b){
+  int i;
+  if( a==0 || b==0 ) return a==b;
+  if( a->eOp!=b->eOp || a->iOp!=b->iOp || a->iVal!=b->iVal ) return 0;
+  if( bindsVars(a) ) return 0;
+  if( a->eOp!=CYPH_EXPR_MAP && (a->azKeys || b->azKeys) ) return 0;
+  if( (a->zStr==0)!=(b->zStr==0) ) return 0;
+  if( a->zStr && (a->eOp==CYPH_EXPR_FUNC ? sqlite3_stricmp(a->zStr, b->zStr)
+                                         : strcmp(a->zStr, b->zStr)) ) return 0;
+  if( !exprSame(a->pLeft, b->pLeft) || !exprSame(a->pRight, b->pRight) ) return 0;
+  if( nArg(a)!=nArg(b) ) return 0;
+  for(i=0; i<nArg(a); i++){
+    if( !exprSame(a->pList->apExpr[i], b->pList->apExpr[i]) ) return 0;
+    if( a->eOp==CYPH_EXPR_MAP && strcmp(a->azKeys[i], b->azKeys[i]) ) return 0;
+  }
+  return 1;
+}
+
+/* Is zName a grouping key, i.e. a variable projected as itself? */
+static int isGroupVar(PItem *a, int n, const char *zName){
+  int j;
+  for(j=0; j<n; j++){
+    if( a[j].bAgg ) continue;
+    if( a[j].pCarry && strcmp(a[j].zName, zName)==0 ) return 1;
+    if( a[j].pExpr && a[j].pExpr->eOp==CYPH_EXPR_VAR
+     && strcmp(a[j].pExpr->zStr, zName)==0 ) return 1;
+  }
+  return 0;
+}
+
+static int isProjName(PItem *a, int n, const char *zName){
+  int j;
+  for(j=0; j<n; j++) if( strcmp(a[j].zName, zName)==0 ) return 1;
+  return 0;
+}
+
+/*
+** In an expression that aggregates, the parts outside the aggregating
+** functions may use only grouping keys that are variables or property
+** accesses (and, in ORDER BY, the projection's names): a key such as
+** a.x + b.x cannot be reused inside a.x + b.x + count(*).
+*/
+static void checkAmbiguousAgg(Translator *t, CypherExpr *e, PItem *a, int n,
+                              int bOrderBy){
+  int i;
+  if( e==0 || tFailed(t) || isAggCall(e) || bindsVars(e) ) return;
+  if( e->eOp==CYPH_EXPR_PROP ){
+    for(i=0; i<n; i++){
+      if( !a[i].bAgg && exprSame(a[i].pExpr, e) ) return;
+    }
+  }
+  if( e->eOp==CYPH_EXPR_VAR ){
+    if( isGroupVar(a, n, e->zStr) ) return;
+    if( bOrderBy && isProjName(a, n, e->zStr) ) return;
+    if( scopeLookup(t, e->zStr)==0 ) return;
+    cypherParseError(t->p, "SyntaxError: AmbiguousAggregationExpression: "
+      "`%s` is used outside an aggregating function in an expression that "
+      "aggregates, but is not a grouping key", e->zStr);
+    return;
+  }
+  checkAmbiguousAgg(t, e->pLeft, a, n, bOrderBy);
+  checkAmbiguousAgg(t, e->pRight, a, n, bOrderBy);
+  for(i=0; i<nArg(e); i++){
+    checkAmbiguousAgg(t, e->pList->apExpr[i], a, n, bOrderBy);
+  }
+}
+
+/*
+** ORDER BY after an aggregating or DISTINCT projection sees only the
+** projection's names and expressions equal to projected ones.
+*/
+static void checkOrderScope(Translator *t, CypherExpr *e, PItem *a, int n){
+  int i;
+  if( e==0 || tFailed(t) || bindsVars(e) ) return;
+  for(i=0; i<n; i++){
+    if( exprSame(a[i].pExpr, e) ) return;
+  }
+  if( e->eOp==CYPH_EXPR_VAR ){
+    if( isProjName(a, n, e->zStr) || scopeLookup(t, e->zStr)==0 ) return;
+    cypherParseError(t->p, "SyntaxError: UndefinedVariable: Variable `%s` "
+      "not defined (ORDER BY after DISTINCT or aggregation sees only what "
+      "the projection returns)", e->zStr);
+    return;
+  }
+  checkOrderScope(t, e->pLeft, a, n);
+  checkOrderScope(t, e->pRight, a, n);
+  for(i=0; i<nArg(e); i++) checkOrderScope(t, e->pList->apExpr[i], a, n);
+}
+
+static void checkProjScope(Translator *t, CypherProjList *pj, PItem *a, int n,
+                           int bAgg){
+  CypherExprList *pOrd = pj->pOrderBy;
+  int i;
+  if( bAgg ){
+    for(i=0; i<n; i++){
+      if( a[i].bAgg ) checkAmbiguousAgg(t, a[i].pExpr, a, n, 0);
+    }
+  }
+  if( pOrd==0 || (!bAgg && !pj->bDistinct) ) return;
+  for(i=0; i<pOrd->nExpr; i++){
+    /* Without aggregation, projSelect reports an aggregate in ORDER BY. */
+    if( bAgg || !containsAgg(pOrd->apExpr[i]) ){
+      checkOrderScope(t, pOrd->apExpr[i], a, n);
+    }
+  }
+  for(i=0; bAgg && i<pOrd->nExpr; i++){
+    if( containsAgg(pOrd->apExpr[i]) ){
+      checkAmbiguousAgg(t, pOrd->apExpr[i], a, n, 1);
+    }
+  }
+}
+
+/*
 ** The SELECT for a projection over the current block. Columns are
 ** c0, c1, ... carrying values to the next stage (eMode 0), the Cypher
 ** column names with nodes as JSON objects (eMode 1), or o0, o1, ... with
@@ -2572,6 +2708,7 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
   for(i=0; pj->pOrderBy && i<pj->pOrderBy->nExpr; i++){
     validateAggExpr(t, pj->pOrderBy->apExpr[i], 0, 0);
   }
+  checkProjScope(t, pj, a, n, bAgg);
   if( tFailed(t) ) return 0;
   cypherStrAppend(&o, "SELECT ", -1);
   if( pj->bDistinct ) cypherStrAppend(&o, "DISTINCT ", -1);

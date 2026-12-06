@@ -11,6 +11,13 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- An expression that aggregates may use outside its aggregating functions only
+  grouping keys that are variables or property accesses
+  (`AmbiguousAggregationExpression`), and `ORDER BY` after `DISTINCT` or
+  aggregation may not use variables the projection removed
+  (`UndefinedVariable`).
 ### Added
 
 - `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
