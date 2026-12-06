@@ -290,16 +290,19 @@ struct CypherParse {
 ** CYPHER_MAX_DEPTH levels a query fails with "SyntaxError: expression
 ** nested too deeply" instead of overflowing the stack.
 **
-** Loops such as 1+1+...+1, a OR b OR ... and x[0][0]... nest the
-** expression tree without nesting the parser. The translator walks trees
-** recursively (up to about 0.5 KB per level), so a tree may be at most
-** CYPHER_MAX_EXPR_DEPTH deep. SQLite rejects SQL nested more than 1000
-** deep (SQLITE_MAX_EXPR_DEPTH), so trees much deeper than this would fail
-** there anyway.
+** Loops such as 1+1+...+1, x IS NULL IS NULL ... and x[0][0]... nest the
+** expression tree without nesting the parser. (Runs of AND, OR and XOR,
+** and comparison chains, are built as balanced trees, so they stay
+** shallow however long they are.) The translator walks the tree
+** recursively and SQLite then compiles SQL nested about as deeply, so a
+** tree may be at most CYPHER_MAX_EXPR_DEPTH deep, a CALL { } or FOREACH
+** body or an IS [NOT] NULL test counting as two levels.
 **
-** At these limits the deepest queries measured used about 300 KB of
-** stack (arm64, -O2), within the 512 KB that macOS gives secondary
-** threads.
+** Measured on arm64 at -O2, no query within these limits used more than
+** about 350 KB of stack to prepare (parse, translate and compile in
+** SQLite), within the 512 KB that macOS gives secondary threads. That
+** does not cover SQLite's own work on long chains of WITH clauses, which
+** it limits itself (to a few hundred) and which can need more.
 */
 #ifndef CYPHER_MAX_DEPTH
 # define CYPHER_MAX_DEPTH 200

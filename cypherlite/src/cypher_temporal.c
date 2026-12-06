@@ -191,6 +191,18 @@ static int normDuration(TV *t){
   return 0;
 }
 
+/* Add r units of which perSec make a second (1e3 for milliseconds) to the
+** nanoseconds *pNsec. If that does not fit, add the whole seconds of r to
+** *pSecs instead and only the rest to *pNsec. Returns 1 on overflow. */
+static int addSubsecond(i64 *pNsec, double *pSecs, double r, double perSec){
+  double ns = r*(1e9/perSec), whole;
+  if( fitsI64(ns) && addI64(pNsec, llround(ns), 1)==0 ) return 0;
+  whole = trunc(r/perSec);
+  *pSecs += whole;
+  ns = (r - whole*perSec)*(1e9/perSec);
+  return !fitsI64(ns) || addI64(pNsec, llround(ns), 1);
+}
+
 /* Set the duration fields of t from fractional months, days and seconds
 ** plus whole nanoseconds. Fractions cascade: a month is 30.436875 days, a
 ** day 86400 s. Returns 1 if a part is not finite or does not fit. */
@@ -817,13 +829,9 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
     if( mapNum(m,"hours",&r) ) fSecs += r*3600;
     if( mapNum(m,"minutes",&r) ) fSecs += r*60;
     if( mapNum(m,"seconds",&r) ) fSecs += r;
-    if( mapNum(m,"milliseconds",&r) && (!fitsI64(r*=1e6) || addI64(&nsec, llround(r), 1)) ){
-      return "duration out of range";
-    }
-    if( mapNum(m,"microseconds",&r) && (!fitsI64(r*=1e3) || addI64(&nsec, llround(r), 1)) ){
-      return "duration out of range";
-    }
-    if( mapNum(m,"nanoseconds",&r) && (!fitsI64(r) || addI64(&nsec, llround(r), 1)) ){
+    if( (mapNum(m,"milliseconds",&r) && addSubsecond(&nsec, &fSecs, r, 1e3))
+     || (mapNum(m,"microseconds",&r) && addSubsecond(&nsec, &fSecs, r, 1e6))
+     || (mapNum(m,"nanoseconds",&r) && addSubsecond(&nsec, &fSecs, r, 1e9)) ){
       return "duration out of range";
     }
     memset(t, 0, sizeof(*t));
@@ -1145,13 +1153,17 @@ static void plusMonths(TV *t, i64 n){
 }
 
 /* Add sign*d to the point in time t. Returns 1, without changing t, if
-** the arithmetic could overflow 64 bits. The bounds are far beyond any
-** representable date (a few times 10^11 days from 1970). */
+** the arithmetic on a date could overflow 64 bits, here or later when the
+** result's days are converted to seconds (days*86400). The bounds are far
+** beyond any representable date (at most 3.7*10^11 days from 1970) yet
+** keep the result within 6*10^13 days. A time without a date uses only
+** d's seconds modulo one day, which cannot overflow. */
 static int addDuration(TV *t, TV *d, int sign){
-  if( t->days>(1LL<<46) || t->days<-(1LL<<46)
-   || d->months>(1LL<<40) || d->months<-(1LL<<40)
-   || d->ddays>(1LL<<45) || d->ddays<-(1LL<<45)
-   || d->secs>(1LL<<60) || d->secs<-(1LL<<60) ){
+  if( hasDate(t->eType)
+   && (t->days>(1LL<<44) || t->days<-(1LL<<44)
+    || d->months>(1LL<<38) || d->months<-(1LL<<38)
+    || d->ddays>(1LL<<44) || d->ddays<-(1LL<<44)
+    || d->secs>(1LL<<60) || d->secs<-(1LL<<60)) ){
     return 1;
   }
   if( hasDate(t->eType) ){
@@ -1236,7 +1248,12 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
     s = (i64)fsWhole;
     fNs = (fsWhole - (double)s)*1e9 + (double)x.nsec*f;
     fNs += fNs>=0.0 ? 1e-6 : -1e-6;
-    if( !fitsI64(fNs) ) goto overflow;
+    if( !fitsI64(fNs) ){
+      /* carry whole seconds out of a nanosecond count too big for 64 bits */
+      double fCarry = trunc(fNs/1e9);
+      if( !fitsI64(fCarry) || addI64(&s, (i64)fCarry, 1) ) goto overflow;
+      fNs -= fCarry*1e9;
+    }
     ns = (i64)fNs;
     x.months = mo; x.ddays = d; x.secs = s; x.nsec = ns;
     if( normDuration(&x) ) goto overflow;

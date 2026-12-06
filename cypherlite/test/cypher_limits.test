@@ -55,13 +55,44 @@ do_catchsql_test limits-1.14 \
 do_execsql_test limits-2.0 "RETURN [chain 1 + 500] AS x" {500}
 do_catchsql_test limits-2.1 "RETURN [chain 1 + 501] AS x" $toodeep
 do_catchsql_test limits-2.2 "RETURN [chain 1 + 100000] AS x" $toodeep
-do_execsql_test limits-2.3 "RETURN [chain false { OR } 500] AS x" {false}
-do_catchsql_test limits-2.4 "RETURN [chain false { OR } 100000] AS x" $toodeep
-do_catchsql_test limits-2.5 "RETURN [chain 1 < 100000] AS x" $toodeep
+# IS NULL compiles to two levels of SQL, so it counts as two levels.
+do_execsql_test limits-2.3 "RETURN 1[string repeat { IS NULL} 249] AS x" {false}
+do_catchsql_test limits-2.4 "RETURN 1[string repeat { IS NULL} 250] AS x" $toodeep
+do_catchsql_test limits-2.5 "RETURN 1[string repeat { IS NULL} 100000] AS x" $toodeep
 do_catchsql_test limits-2.6 "WITH \[1\] AS x RETURN x[string repeat {[0]} 100000] AS y" $toodeep
 do_catchsql_test limits-2.7 "WITH {a: 1} AS x RETURN x[string repeat .a 100000] AS y" $toodeep
 do_catchsql_test limits-2.8 "MATCH (n:[chain A & 100000]) RETURN n" $toodeep
 do_catchsql_test limits-2.9 "MATCH (n) WHERE n:[chain A | 100000] RETURN n" $toodeep
+
+# Runs of AND, OR and XOR, and comparison chains (a < b < c is a < b AND
+# b < c), are built as balanced trees, so long ones such as generated OR
+# lists keep working, with the same results.
+foreach n {900 2000 100000} {
+  do_execsql_test limits-2.10.$n "
+    RETURN [chain false { OR } [expr {$n-1}]] OR true AS a,
+           [chain false { OR } [expr {$n-1}]] OR null AS b,
+           [chain true { AND } [expr {$n-1}]] AND null AS c,
+           [chain true { AND } [expr {$n-1}]] AND false AS d,
+           [chain true { XOR } $n] AS e,
+           [chain 1 { < } $n] AS f, [chain 1 { <= } $n] AS g;
+  " [list true {} {} false [expr {$n%2 ? "true" : "false"}] false true]
+}
+set ors {}
+for {set i 0} {$i<900} {incr i} { lappend ors "i = [expr {$i*7}]" }
+do_execsql_test limits-2.11 "
+  UNWIND range(1, 20) AS i WITH i WHERE [join $ors { OR }] RETURN sum(i) AS s;
+" {21}
+
+# A CALL { } body counts as two levels of the tree too.
+proc calls {k inner} {
+  return "[string repeat "CALL \{ " $k]$inner[string repeat " \} RETURN x" $k]"
+}
+do_execsql_test limits-2.12 "[calls 199 {RETURN 1 AS x}]" {1}
+do_execsql_test limits-2.13 "[calls 100 "RETURN 1[string repeat { IS NULL} 149] AS x"]" {false}
+do_catchsql_test limits-2.14 "[calls 100 "RETURN 1[string repeat { IS NULL} 150] AS x"]" $toodeep
+do_execsql_test limits-2.16 "[calls 150 "RETURN [chain 1 + 200] AS x"]" {200}
+do_catchsql_test limits-2.17 "[calls 150 "RETURN [chain 1 + 201] AS x"]" $toodeep
+do_execsql_test limits-2.15 "[calls 50 "RETURN size([nest {[} 1 {]} 148]) AS x"]" {1}
 
 # --- Deeply nested stored values (1000 levels, as SQLite's JSON) -------------
 # Values written with SQL may nest without limit. A list or map nested more
@@ -126,7 +157,7 @@ foreach {n expr} {
   5 {duration({days: 1e300})}
   6 {duration({years: 9223372036854775807})}
   7 {duration({milliseconds: 1e300})}
-  8 {duration({nanoseconds: 9223372036854775807, microseconds: 9223372036854775807})}
+  8 {duration({nanoseconds: 1e300})}
 } {
   do_catchsql_test limits-4.$n "RETURN $expr AS d" \
     {1 {ArgumentError: duration out of range}}
@@ -140,7 +171,7 @@ foreach {n expr} {
   14 {duration('P1D') * 9223372036854775807}
   15 {date('2020-01-01') + duration('P200000000000Y')}
   16 {date('2020-01-01') - duration('P5000000000000000D')}
-  17 {localtime('12:00') + duration('PT5000000000000000000S')}
+  17 {localdatetime('2020-01-01T00:00') + duration('PT5000000000000000000S')}
 } {
   do_catchsql_test limits-4.$n "RETURN $expr AS d" \
     {1 {ArithmeticError: duration overflow}}
@@ -153,7 +184,19 @@ do_execsql_test limits-4.20 {
          duration({years: 1.5, days: 2.25, hours: 3, milliseconds: 1}) AS c,
          duration('PT9223372036854775000S') + duration('PT0.999999999S') AS d,
          date('2020-01-31') + duration('P1M') AS e,
-         date('2020-01-01') + duration('P50000000000Y') AS f;
-} {P1Y2M3DT4H5M6.789S P-2Y-11M-7DT-22H-12M-46.9725S P1Y6M2DT9H0.001S PT2562047788015215H13M4.999999999S 2020-02-29 +50000002020-01-01}
+         date('2020-01-01') + duration('P10000000000Y') AS f;
+} {P1Y2M3DT4H5M6.789S P-2Y-11M-7DT-22H-12M-46.9725S P1Y6M2DT9H0.001S PT2562047788015215H13M4.999999999S 2020-02-29 +10000002020-01-01}
+
+# A time without a date uses only the seconds of a duration modulo a day,
+# and fractions of a second carry into whole seconds, so these fit.
+do_execsql_test limits-4.21 {
+  RETURN localtime('12:00') + duration({years: 100000000000}) AS a,
+         localtime('12:00') + duration('PT2000000000000000000S') AS b,
+         time('12:00+01:00') + duration({months: 2000000000000}) AS c,
+         duration('PT0.5S') * 2e10 AS d,
+         duration('PT0.001S') * 1e13 AS e,
+         duration({milliseconds: 1e13}) AS f,
+         duration({microseconds: 1e16}) AS g;
+} {12:00 15:33:20 12:00+01:00 PT2777777H46M40S PT2777777H46M40S PT2777777H46M40S PT2777777H46M40S}
 
 finish_test

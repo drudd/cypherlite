@@ -1131,33 +1131,54 @@ static int comparisonOp(int e){
   return 0;
 }
 
+/* Join the operands a[0..n) of a run of one associative operator (AND,
+** OR or XOR) into a tree, keeping them in order. Up to 16 operands make a
+** left-deep chain as written; longer runs, such as the OR lists that
+** query builders write, are split in halves so that the tree is about
+** log2(n) deep rather than n. AND, OR and XOR are associative in
+** three-valued logic, and AND and OR still evaluate (and short-circuit)
+** their operands left to right, so the result is the same. */
+static CypherExpr *joinTerms(CypherParse *p, int eOp, CypherExpr **a, int n){
+  CypherExpr *l;
+  int i;
+  if( n<=0 ) return 0;
+  if( n>16 ){
+    CypherExpr *e = newExpr(p, eOp);
+    if( e ){
+      e->pLeft = joinTerms(p, eOp, a, n/2);
+      e->pRight = joinTerms(p, eOp, a+n/2, n-n/2);
+    }
+    return e;
+  }
+  l = a[0];
+  for(i=1; i<n; i++){
+    CypherExpr *e = newExpr(p, eOp);
+    if( e ){ e->pLeft = l; e->pRight = a[i]; }
+    l = e;
+  }
+  return l;
+}
+
 /* a < b <= c means a < b AND b <= c. */
 static CypherExpr *parseComparison(CypherParse *p){
-  CypherExpr *l = parsePredicate(p);
-  CypherExpr *pResult = l;
-  CypherExpr *pPrev = l;
+  CypherExpr *pPrev = parsePredicate(p);
+  CypherExprList *pList = 0;
   int op;
   while( (op = comparisonOp(peek(p).e))!=0 ){
     CypherExpr *r, *e;
     next(p);
     r = parsePredicate(p);
     e = newExpr(p, CYPH_EXPR_BINOP);
-    if( e==0 ) return pResult;
+    if( e==0 ) break;
     e->iOp = op;
     e->pLeft = pPrev;
     e->pRight = r;
-    if( pResult==l ){
-      pResult = e;
-    }else{
-      CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
-      if( a==0 ) return pResult;
-      a->pLeft = pResult;
-      a->pRight = e;
-      pResult = a;
-    }
+    if( pList==0 && (pList = newExprList(p))==0 ) return e;
+    exprListAppend(p, pList, e);
     pPrev = r;
   }
-  return pResult;
+  if( pList==0 ) return pPrev;
+  return joinTerms(p, CYPH_EXPR_AND, pList->apExpr, pList->nExpr);
 }
 
 static CypherExpr *parseNot(CypherParse *p){
@@ -1171,37 +1192,33 @@ static CypherExpr *parseNot(CypherParse *p){
   return parseComparison(p);
 }
 
-static CypherExpr *parseAnd(CypherParse *p){
-  CypherExpr *l = parseNot(p);
-  while( peek(p).e == CYPH_KW_AND ){
+/* x op y op ...: a run of the operator token eTok (AND, XOR, OR) between
+** operands read with xOperand, joined into a tree of eOp nodes. */
+static CypherExpr *parseRun(CypherParse *p, int eTok, int eOp,
+                            CypherExpr *(*xOperand)(CypherParse*)){
+  CypherExpr *l = xOperand(p);
+  CypherExprList *pList;
+  if( peek(p).e!=eTok ) return l;
+  pList = newExprList(p);
+  if( pList==0 ) return l;
+  exprListAppend(p, pList, l);
+  while( peek(p).e==eTok ){
     next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_AND);
-    if( e ){ e->pLeft = l; e->pRight = parseNot(p); }
-    l = e;
+    exprListAppend(p, pList, xOperand(p));
   }
-  return l;
+  return joinTerms(p, eOp, pList->apExpr, pList->nExpr);
+}
+
+static CypherExpr *parseAnd(CypherParse *p){
+  return parseRun(p, CYPH_KW_AND, CYPH_EXPR_AND, parseNot);
 }
 
 static CypherExpr *parseXor(CypherParse *p){
-  CypherExpr *l = parseAnd(p);
-  while( peek(p).e == CYPH_KW_XOR ){
-    next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_XOR);
-    if( e ){ e->pLeft = l; e->pRight = parseAnd(p); }
-    l = e;
-  }
-  return l;
+  return parseRun(p, CYPH_KW_XOR, CYPH_EXPR_XOR, parseAnd);
 }
 
 static CypherExpr *parseOr(CypherParse *p){
-  CypherExpr *l = parseXor(p);
-  while( peek(p).e == CYPH_KW_OR ){
-    next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_OR);
-    if( e ){ e->pLeft = l; e->pRight = parseXor(p); }
-    l = e;
-  }
-  return l;
+  return parseRun(p, CYPH_KW_OR, CYPH_EXPR_OR, parseXor);
 }
 
 static CypherExpr *parseExpr(CypherParse *p){
@@ -2241,7 +2258,10 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
 ** CYPHER_MAX_EXPR_DEPTH? Loops such as 1+1+...+1 and n:A&B&... build
 ** trees deeper than the parser's own recursion, and the translator walks
 ** those trees recursively, so they are measured once after parsing. The
-** walk stops at the limit, so it recurses at most that many times. */
+** walk stops at the limit, so it recurses at most that many times. A
+** CALL { } or FOREACH body, and x IS [NOT] NULL, count as two levels:
+** SQLite compiles them to a nested subquery or two levels of SQL, which
+** cost it about twice the stack of other levels. */
 static int exprTooDeep(CypherExpr *e, int iDepth);
 static int patternTooDeep(CypherPattern *pat, int iDepth){
   int i;
@@ -2264,6 +2284,9 @@ static int listTooDeep(CypherExprList *pList, int iDepth){
 }
 static int exprTooDeep(CypherExpr *e, int iDepth){
   if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_IS_NULL || e->eOp==CYPH_EXPR_IS_NOT_NULL ){
+    iDepth++;   /* compiled to two levels of SQL, see emitPred() */
+  }
   if( iDepth>CYPHER_MAX_EXPR_DEPTH ) return 1;
   return exprTooDeep(e->pLeft, iDepth+1) || exprTooDeep(e->pRight, iDepth+1)
       || listTooDeep(e->pList, iDepth+1) || patternTooDeep(e->pPattern, iDepth+1);
@@ -2297,7 +2320,7 @@ static int clauseTooDeep(CypherClause *c, int iDepth){
      || setTooDeep(c->apOnCreate, c->nOnCreate, iDepth)
      || setTooDeep(c->apOnMatch, c->nOnMatch, iDepth)
      || listTooDeep(c->pProcArgs, iDepth) || listTooDeep(c->pDelTargets, iDepth)
-     || clauseTooDeep(c->pSub, iDepth+1) ) return 1;
+     || clauseTooDeep(c->pSub, iDepth+2) ) return 1;
   }
   return 0;
 }
