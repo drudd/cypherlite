@@ -77,6 +77,7 @@ struct Translator {
   int nSlot;         /* write mode: slots in use in temp.cypher_rows */
   CypherProjList *pAliasProj;  /* ORDER BY may use this projection's aliases */
   int bInAlias;
+  int bSchemaChecked; /* hasPropColumn() checked this prepare's schema cookie */
   char **azParam;    /* parameter names used, without the '$' */
   int nParam;
   char **azOut;      /* names of the RETURN columns */
@@ -1431,35 +1432,39 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
 static int hasPropColumn(Translator *t, int bRel, const char *zKey){
   CypherConn *pConn = cypherConnGet(t->p->db);
   sqlite3 *db = t->p->db;
-  sqlite3_stmt *pStmt = 0;
-  int iCookie = -1;
   char *zWant;
   int bFound;
   if( pConn==0 ) return 0;
-  if( sqlite3_prepare_v2(db, "PRAGMA main.schema_version", -1, &pStmt, 0)==SQLITE_OK
-   && sqlite3_step(pStmt)==SQLITE_ROW ){
-    iCookie = sqlite3_column_int(pStmt, 0);
-  }
-  sqlite3_finalize(pStmt);
-  if( iCookie!=pConn->iSchemaCookie || pConn->zPropCols==0 ){
-    sqlite3_str *s = sqlite3_str_new(0);
-    sqlite3_str_appendchar(s, 1, ',');
-    if( sqlite3_prepare_v2(db,
-          "SELECT 'n:'||substr(name,6) FROM pragma_table_xinfo('cypher_nodes')"
-          " WHERE name GLOB 'prop_*' AND hidden IN (2,3)"
-          " UNION ALL SELECT 'r:'||substr(name,6) FROM pragma_table_xinfo('cypher_edges')"
-          " WHERE name GLOB 'prop_*' AND hidden IN (2,3)", -1, &pStmt, 0)==SQLITE_OK ){
-      while( sqlite3_step(pStmt)==SQLITE_ROW ){
-        sqlite3_str_appendf(s, "%s,", (const char*)sqlite3_column_text(pStmt, 0));
-      }
+  if( !t->bSchemaChecked || pConn->zPropCols==0 ){
+    sqlite3_stmt *pStmt = 0;
+    int iCookie = -1;
+    if( sqlite3_prepare_v2(db, "PRAGMA main.schema_version", -1, &pStmt, 0)==SQLITE_OK
+     && sqlite3_step(pStmt)==SQLITE_ROW ){
+      iCookie = sqlite3_column_int(pStmt, 0);
     }
     sqlite3_finalize(pStmt);
-    sqlite3_free(pConn->zPropCols);
-    pConn->zPropCols = sqlite3_str_finish(s);
-    pConn->iSchemaCookie = iCookie;
+    if( iCookie!=pConn->iSchemaCookie || pConn->zPropCols==0 ){
+      sqlite3_str *s = sqlite3_str_new(0);
+      sqlite3_str_appendchar(s, 1, ',');
+      if( sqlite3_prepare_v2(db,
+            "SELECT 'n:'||substr(name,6) FROM pragma_table_xinfo('cypher_nodes')"
+            " WHERE name GLOB 'prop_*' AND hidden IN (2,3)"
+            " UNION ALL SELECT 'r:'||substr(name,6) FROM pragma_table_xinfo('cypher_edges')"
+            " WHERE name GLOB 'prop_*' AND hidden IN (2,3)", -1, &pStmt, 0)==SQLITE_OK ){
+        while( sqlite3_step(pStmt)==SQLITE_ROW ){
+          sqlite3_str_appendf(s, "%s,", (const char*)sqlite3_column_text(pStmt, 0));
+        }
+      }
+      sqlite3_finalize(pStmt);
+      sqlite3_free(pConn->zPropCols);
+      pConn->zPropCols = sqlite3_str_finish(s);
+      pConn->iSchemaCookie = iCookie;
+    }
+    t->bSchemaChecked = 1;
   }
+  if( pConn->zPropCols==0 || pConn->zPropCols[1]==0 ) return 0;
   zWant = sqlite3_mprintf(",%c:%s,", bRel ? 'r' : 'n', zKey);
-  bFound = zWant && pConn->zPropCols && strstr(pConn->zPropCols, zWant)!=0;
+  bFound = zWant && strstr(pConn->zPropCols, zWant)!=0;
   sqlite3_free(zWant);
   return bFound;
 }
@@ -2219,6 +2224,51 @@ static char *limitExpr(Translator *t, CypherExpr *e, const char *zWhat){
   return tPrintf(t, "cypher_nonneg(%s,'%s')", exprSql(t, e), zWhat);
 }
 
+/* Validate aggregation nesting, rand() inside aggregates, and aggregates
+** inside list comprehensions / quantifiers / reduce. */
+static void validateAggExpr(Translator *t, CypherExpr *e, int bInAgg, int bInLoop){
+  int i;
+  if( e==0 || tFailed(t) ) return;
+  if( e->eOp==CYPH_EXPR_PATTERN || e->eOp==CYPH_EXPR_PATCOMP ) return;
+  if( e->eOp==CYPH_EXPR_FUNC && (isAggName(e->zStr) || e->iVal==1) ){
+    if( bInAgg ){
+      cypherParseError(t->p, "SyntaxError: NestedAggregation: Cannot nest aggregating functions");
+      return;
+    }
+    if( bInLoop ){
+      cypherParseError(t->p, "SyntaxError: InvalidAggregation: Cannot use aggregating function in comprehension or quantifier");
+      return;
+    }
+    for(i=0; e->pList && i<e->pList->nExpr; i++){
+      validateAggExpr(t, e->pList->apExpr[i], 1, 0);
+    }
+    return;
+  }
+  if( bInAgg && e->eOp==CYPH_EXPR_FUNC && sqlite3_stricmp(e->zStr, "rand")==0 ){
+    cypherParseError(t->p, "SyntaxError: NonConstantExpression: Cannot use rand() inside an aggregating function");
+    return;
+  }
+  if( e->eOp==CYPH_EXPR_LISTCOMP || e->eOp==CYPH_EXPR_QUANT ){
+    validateAggExpr(t, e->pLeft, bInAgg, bInLoop);
+    validateAggExpr(t, e->pRight, bInAgg, 1);
+    for(i=0; e->pList && i<e->pList->nExpr; i++){
+      validateAggExpr(t, e->pList->apExpr[i], bInAgg, 1);
+    }
+    return;
+  }
+  if( e->eOp==CYPH_EXPR_REDUCE ){
+    validateAggExpr(t, e->pLeft, bInAgg, bInLoop);
+    if( e->pList && e->pList->nExpr>0 ) validateAggExpr(t, e->pList->apExpr[0], bInAgg, bInLoop);
+    if( e->pList && e->pList->nExpr>1 ) validateAggExpr(t, e->pList->apExpr[1], bInAgg, 1);
+    return;
+  }
+  validateAggExpr(t, e->pLeft, bInAgg, bInLoop);
+  validateAggExpr(t, e->pRight, bInAgg, bInLoop);
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    validateAggExpr(t, e->pList->apExpr[i], bInAgg, bInLoop);
+  }
+}
+
 /*
 ** The SELECT for a projection over the current block. Columns are
 ** c0, c1, ... carrying values to the next stage (eMode 0), the Cypher
@@ -2230,7 +2280,14 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
   int i, bAgg = 0, nGroup = 0;
   cypherStrInit(&o);
   cypherStrInit(&tail);
-  for(i=0; i<n; i++) bAgg |= a[i].bAgg;
+  for(i=0; i<n; i++){
+    bAgg |= a[i].bAgg;
+    if( a[i].bAgg ) validateAggExpr(t, a[i].pExpr, 0, 0);
+  }
+  for(i=0; pj->pOrderBy && i<pj->pOrderBy->nExpr; i++){
+    validateAggExpr(t, pj->pOrderBy->apExpr[i], 0, 0);
+  }
+  if( tFailed(t) ) return 0;
   cypherStrAppend(&o, "SELECT ", -1);
   if( pj->bDistinct ) cypherStrAppend(&o, "DISTINCT ", -1);
   for(i=0; i<n; i++){
@@ -2483,13 +2540,26 @@ static void compileOptional(Translator *t, CypherClause *c){
 
 static void compileUnwind(Translator *t, CypherClause *c){
   const char *zU = newAlias(t, "u");
-  char *x = exprSql(t, c->pUnwindExpr);
+  CypherExpr *e = c->pUnwindExpr;
   if( scopeLookup(t, c->zUnwindAlias) ){
     cypherParseError(t->p, "Variable `%s` already declared", c->zUnwindAlias);
     return;
   }
-  blkJoin(t, tPrintf(t, "json_each(cypher_list(%s)) %s", x, zU));
-  scopeAdd(t, c->zUnwindAlias, tPrintf(t, "cypher_elem(%s.type,%s.value)", zU, zU), VK_VALUE);
+  if( e && e->eOp==CYPH_EXPR_FUNC && e->iOp==0
+   && sqlite3_stricmp(e->zStr, "range")==0 && (nArg(e)==2 || nArg(e)==3) ){
+    CypherStr args;
+    Var *v;
+    cypherStrInit(&args);
+    emitArgs(t, &args, e, 0);
+    blkJoin(t, tPrintf(t, "cypher_range_each(%s) %s", strZ(&args), zU));
+    cypherStrFree(&args);
+    v = scopeAdd(t, c->zUnwindAlias, tPrintf(t, "%s.value", zU), VK_VALUE);
+    if( v ) v->bNotNode = 1;
+  }else{
+    char *x = exprSql(t, e);
+    blkJoin(t, tPrintf(t, "json_each(cypher_list(%s)) %s", x, zU));
+    scopeAdd(t, c->zUnwindAlias, tPrintf(t, "cypher_elem(%s.type,%s.value)", zU, zU), VK_VALUE);
+  }
   if( t->bWrite ) t->bDirty = 1;
 }
 
@@ -3806,6 +3876,16 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
       case CYPH_CLAUSE_MANDATORY_MATCH: compileMandatory(t, c); break;
       case CYPH_CLAUSE_UNWIND:         compileUnwind(t, c); break;
       case CYPH_CLAUSE_WITH:           compileWith(t, c->pProj); break;
+      case CYPH_CLAUSE_FILTER:
+        if( c->pWhere ){
+          if( containsAgg(c->pWhere) ){
+            cypherParseError(t->p, "Invalid use of aggregating function in FILTER");
+            break;
+          }
+          blkWhere(t, predSql(t, c->pWhere));
+          if( t->bWrite ) t->bDirty = 1;
+        }
+        break;
       case CYPH_CLAUSE_CREATE:
         createPatterns(t, c->apPattern, c->nPattern, 0, 0, 0);
         break;

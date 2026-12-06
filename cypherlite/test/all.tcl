@@ -183,8 +183,8 @@ puts ""
 set exitCode 0
 foreach s $suites {
   lassign [report::counts $s] p f
-  set pct [expr {$p + $f ? 100.0 * $p / ($p + $f) : 0}]
-  puts [format "%-34s %5d passed, %5d failed, %5d total (%5.1f%%)" $s $p $f [expr {$p + $f}] $pct]
+  set total [expr {$p + $f}]
+  puts [format "%-34s %5d passed, %5d failed, %5d total (%6s)" $s $p $f $total [report::pct $p $total]]
   if {$f > 0 && ($s in {core tutorial} || $strict)} { set exitCode 1 }
 }
 

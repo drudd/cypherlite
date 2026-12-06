@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
 [![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-[![openCypher 9 compatibility passing (93.8%)](https://img.shields.io/badge/openCypher%209%20compatibility-93.8%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
+[![openCypher 9 compatibility passing (97.1%)](https://img.shields.io/badge/openCypher%209%20compatibility-97.1%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> **Cypherlite passes 100% of openCypher 9 reference-example tests and 93.8% of the official openCypher 9 compatibility scenarios.**
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 97.1% of the official openCypher 9 compatibility scenarios.**
 >
-> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,656/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,784/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 <!-- END CI conformance -->
 
@@ -209,22 +209,31 @@ package instead, as the Python binding does.
 
 ## Query performance
 
-List comparisons read elements until they can determine the result. When a
-query reads `length(p)` directly after matching a path, Cypherlite uses the
-traversal's hop count and skips loading the nodes and relationships into a
-path value.
+`UNWIND range(...)` emits integers as the query consumes them. A `LIMIT`
+can stop the cursor after the first row. List comparisons skip matching integer
+prefixes and stop at the first decisive element.
 
-| In-memory Cypher query | Before (`52faa28`) | Current | Speedup |
+| In-memory workload | Before, `7e9cf31` (ms) | 0.2.0 (ms) | Speedup |
 |---|---:|---:|---:|
-| Sum path lengths on a directed 5×5 grid with an express edge | 9.586 ms | 1.905 ms | 5.03× |
-| Test 32 list pairs for inequality, first element differs | 2.679 ms | 0.854 ms | 3.14× |
-| Compare the same pairs with `<`, first element differs | 2.655 ms | 0.840 ms | 3.16× |
-| Test 32 list pairs for inequality, last element differs | 3.084 ms | 1.964 ms | 1.57× |
+| 200 indexed reads | 0.575 | 0.591 | 0.97× |
+| 200 three-element slices | 10.903 | 11.376 | 0.96× |
+| Sum of 100,000 range elements | 22.169 | 10.006 | 2.22× |
+| First of 100,000 range elements | 2.670 | 0.012 | 222.50× |
+| 10,000 distinct integers through WITH | 5.675 | 4.508 | 1.26× |
+| Equality, first element differs (32 pairs) | 0.905 | 0.403 | 2.25× |
+| Ordering, first element differs (32 pairs) | 0.902 | 0.366 | 2.46× |
+| Equality, last element differs (32 pairs) | 2.184 | 0.574 | 3.80× |
+| Path lengths on 5x5 grid | 2.078 | 1.459 | 1.42× |
+| shortestPath on 5x5 grid | 2.989 | 2.433 | 1.23× |
+| allShortestPaths on 5x5 grid | 3.066 | 2.530 | 1.21× |
+| allShortestPaths on three cycles | 0.511 | 0.522 | 0.98× |
+| First CREATE | 0.415 | 0.509 | 0.82× |
 
-Both Windows x64 builds used MSVC `/O2` on the same machine. The lists had
-2,048 integers each. Times are medians from five paired runs with alternating
-build order. Each run checked the query results and measured nine executions
-after one warm-up. [Benchmark script](cypherlite/tool/bench-query.py)
+Both Windows x64 builds used MSVC `/O2` on the same machine. Each entry is
+the median of five paired process runs, alternating which build ran first.
+Queries ran nine times after one warm-up and every result was checked. The
+first-write test used 50 fresh databases after five warm-ups. The list pairs
+contained 2,048 integers each. [Benchmark script](cypherlite/tool/bench-query.py)
 
 ## Tests
 
@@ -237,10 +246,14 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **436/436 tests**. Its multigraph cases cross-check Cypher
+The core suite passes **463/463 tests**. Its multigraph cases cross-check Cypher
 against SQL joins over parallel tracks, self-loops and an isolated stop. They
 also check path identity, traversal depth and nullable label predicates.
 [Multigraph tests](cypherlite/test/cypher_multigraph.test)
+
+A separate time-zone test passes 43,018 checks across all 598 IANA zone
+names, using Python's `zoneinfo` as an independent implementation.
+[Time-zone checks](cypherlite/test/check_timezones.py)
 
 The Python binding passes **11/11 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
@@ -296,7 +309,7 @@ results the manual shows. Results as of this commit:
 
 | Project | Queries | Parses | Compiles |
 |---|---:|---:|---:|
-| [Neo4j Text2Cypher 2024v1](https://huggingface.co/datasets/neo4j/text2cypher-2024v1), test split | 4,675 | 99.9% | 99.8% |
+| [Neo4j Text2Cypher 2024v1](https://huggingface.co/datasets/neo4j/text2cypher-2024v1), test split | 4,675 | 99.98% | 99.9% |
 | [LDBC SNB Interactive v1](https://github.com/ldbc/ldbc_snb_interactive_v1_impls) | 29 | 100% | 100% |
 | [LDBC SNB Interactive v2](https://github.com/ldbc/ldbc_snb_interactive_v2_impls) | 37 | 100% | 97.3% |
 | [LDBC SNB BI](https://github.com/ldbc/ldbc_snb_bi) | 54 | 42.6% | 27.8% |
@@ -308,13 +321,13 @@ results the manual shows. Results as of this commit:
 | [Kuzu](https://github.com/kuzudb/kuzu) tests | 6,182 | 85.4% | 57.2% |
 | [ANTLR grammars-v4](https://github.com/antlr/grammars-v4/tree/master/cypher) examples | 63 | 81.0% | 66.7% |
 | [libcypher-parser](https://github.com/cleishm/libcypher-parser) tests | 101 | 88.1% | 51.5% |
-| [Neo4j Cypher language support](https://github.com/neo4j/cypher-language-support) formatter tests | 246 | 70.3% | 44.7% |
-| [openCypher front-end](https://github.com/opencypher/front-end) parser tests | 108 | 54.6% | 22.2% |
-| **All of the above** | **14,636** | **90.3%** | **76.1%** |
+| [Neo4j Cypher language support](https://github.com/neo4j/cypher-language-support) formatter tests | 246 | 71.5% | 45.9% |
+| [openCypher front-end](https://github.com/opencypher/front-end) parser tests | 108 | 56.5% | 22.2% |
+| **All of the above** | **14,636** | **90.3%** | **76.2%** |
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 54.6% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 56.8% |
 
 Cypherlite compiles 3,536 of the 6,182 Kuzu queries. One dialect difference
 is `labels(r)` for a relationship. Cypher uses `type(r)` to return its type
@@ -324,10 +337,10 @@ Most failures are features of one product rather than of Cypher itself:
 Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
 `::agtype`, `LOAD FROM`), procedures and APOC, `LOAD CSV` (most of the LDBC
 BI updates), and Neo4j's newest syntax (quantified path patterns
-`((a)-->(b)){1,3}`, `CALL { } IN TRANSACTIONS`, `LET`, `FILTER`, `SEARCH`).
+`((a)-->(b)){1,3}`, `CALL { } IN TRANSACTIONS`, `LET`, `SEARCH`).
 In the manual, most failures are vectors and points (`vector()`,
-`point()`), `LOAD CSV`, named time zones and Neo4j 5's newest clauses
-(`CALL { } IN TRANSACTIONS`, `LET`, `FILTER`, `SEARCH`, `WHEN`, `NEXT`). The TCK measures
+`point()`), `LOAD CSV` and Neo4j 5's newest clauses
+(`CALL { } IN TRANSACTIONS`, `LET`, `SEARCH`, `WHEN`, `NEXT`). The TCK measures
 conformance; the corpus measures how much real-world Cypher runs.
 
 #### By query category
@@ -347,24 +360,24 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Subqueries (`CALL { }`, `EXISTS { }`, `COUNT { }`) | 292 | 87.7% | 76.4% | 97 | 39.2% |
 | `UNION` | 187 | 70.1% | 59.9% | 8 | 50.0% |
 | `MERGE` | 184 | 96.7% | 92.9% | 35 | 88.6% |
-| `DELETE` and `REMOVE` | 223 | 95.5% | 91.9% | 16 | 68.8% |
-| `SET` and `FOREACH` | 317 | 91.2% | 84.9% | 58 | 72.4% |
+| `DELETE` and `REMOVE` | 223 | 95.5% | 91.9% | 16 | 75.0% |
+| `SET` and `FOREACH` | 317 | 91.2% | 84.9% | 58 | 74.1% |
 | `CREATE` | 1,870 | 97.9% | 94.5% | 45 | 82.2% |
-| Paths and variable-length patterns | 983 | 83.1% | 78.8% | 78 | 37.2% |
+| Paths and variable-length patterns | 983 | 83.1% | 78.8% | 78 | 41.0% |
 | List and pattern comprehensions | 373 | 95.4% | 91.4% | 35 | 62.9% |
-| `UNWIND` | 130 | 90.0% | 67.7% | 51 | 52.9% |
-| Aggregation | 2,099 | 99.0% | 95.7% | 86 | 62.8% |
-| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 53.9% |
+| `UNWIND` | 130 | 90.8% | 68.5% | 51 | 72.5% |
+| Aggregation | 2,099 | 99.1% | 95.8% | 86 | 62.8% |
+| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 59.7% |
 | `OPTIONAL MATCH` | 63 | 96.8% | 88.9% | 17 | 64.7% |
-| Temporal and spatial values | 209 | 96.2% | 42.1% | 98 | 15.3% |
+| Temporal and spatial values | 209 | 96.2% | 42.1% | 98 | 16.3% |
 | `CASE` expressions | 68 | 97.1% | 85.3% | 9 | 55.6% |
 | `ORDER BY`, `SKIP` and `LIMIT` | 1,088 | 99.0% | 96.8% | 50 | 48.0% |
-| Filtering (`WHERE`) | 1,710 | 94.2% | 89.1% | 109 | 88.1% |
-| Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.8% | 143 | 67.8% |
+| Filtering (`WHERE`) | 1,710 | 94.4% | 89.2% | 109 | 88.1% |
+| Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 70.6% |
 | Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
-| Other | 3 | 33.3% | 0% | 1 | 0% |
+| Other | 3 | 33.3% | 0% | 1 | 100% |
 | Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | **14,636** | **90.3%** | **76.1%** | **1,369** | **54.6%** |
+| **All** | **14,636** | **90.3%** | **76.2%** | **1,369** | **56.8%** |
 
 #### By query category and source
 
@@ -381,24 +394,24 @@ queries in that category.
 | Subqueries | 97% (78) | 85% (39) | 94% (46) | 74% (61) | 37% (27) | 100% (3) | 100% (8) | | | 14% (28) | | | | 50% (2) | 39% (97) |
 | `UNION` | 100% (95) | 2% (65) | 41% (17) | | 100% (1) | 100% (2) | | | 50% (2) | 100% (2) | 100% (3) | | | | 50% (8) |
 | `MERGE` | | 94% (63) | 92% (103) | 100% (1) | 88% (8) | 100% (4) | | | 100% (4) | 100% (1) | | | | | 89% (35) |
-| `DELETE` and `REMOVE` | | 94% (107) | 100% (86) | 75% (4) | | 100% (4) | | 100% (1) | 0% (4) | 20% (5) | 50% (4) | | 100% (8) | | 69% (16) |
-| `SET` and `FOREACH` | | 84% (179) | 95% (106) | 67% (3) | 67% (3) | 100% (4) | | | 0% (6) | 46% (11) | 80% (5) | | | | 72% (58) |
+| `DELETE` and `REMOVE` | | 94% (107) | 100% (86) | 75% (4) | | 100% (4) | | 100% (1) | 0% (4) | 20% (5) | 50% (4) | | 100% (8) | | 75.0% (16) |
+| `SET` and `FOREACH` | | 84% (179) | 95% (106) | 67% (3) | 67% (3) | 100% (4) | | | 0% (6) | 46% (11) | 80% (5) | | | | 74.1% (58) |
 | `CREATE` | | 94% (1419) | 97% (410) | 80% (5) | 86% (7) | 100% (5) | | | 100% (1) | 100% (2) | 80% (5) | 100% (8) | 100% (8) | | 82% (45) |
-| Paths and variable length | 100% (342) | 49% (362) | 99% (200) | 40% (15) | 36% (14) | 100% (7) | 100% (4) | | 86% (7) | 0% (2) | 100% (3) | 100% (12) | 100% (11) | 100% (4) | 37% (78) |
+| Paths and variable length | 100% (342) | 49% (362) | 99% (200) | 40% (15) | 36% (14) | 100% (7) | 100% (4) | | 86% (7) | 0% (2) | 100% (3) | 100% (12) | 100% (11) | 100% (4) | 41.0% (78) |
 | List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 63% (35) |
-| `UNWIND` | 86% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 53% (51) |
-| Aggregation | 99.6% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
-| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 54% (154) |
+| `UNWIND` | 92.9% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 72.5% (51) |
+| Aggregation | 99.9% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
+| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 59.7% (154) |
 | `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 65% (17) |
-| Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 15% (98) |
+| Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 16.3% (98) |
 | `CASE` | | 89% (26) | 100% (23) | 100% (3) | 57% (7) | 100% (2) | 100% (3) | | 0% (4) | | | | | | 56% (9) |
 | `ORDER BY`, `SKIP`, `LIMIT` | 100% (844) | 91% (124) | 79% (85) | | 50% (10) | 100% (5) | 100% (2) | 100% (7) | 67% (3) | | 100% (2) | 100% (3) | 100% (3) | | 48% (50) |
-| Filtering (`WHERE`) | 100% (1004) | 69% (434) | 85% (121) | 98% (58) | 42% (33) | 100% (15) | 95% (20) | 100% (7) | 50% (2) | 0% (12) | 75% (4) | | | | 88% (109) |
-| Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 68% (50) | 86% (22) | 89% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 68% (143) |
+| Filtering (`WHERE`) | 100% (1004) | 69% (434) | 85% (121) | 98% (58) | 48.5% (33) | 100% (15) | 95% (20) | 100% (7) | 50% (2) | 0% (12) | 75% (4) | | | | 88% (109) |
+| Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 70.0% (50) | 86% (22) | 89% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 70.6% (143) |
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
-| Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 0% (1) |
+| Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 100.0% (1) |
 | Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
-| **All** | **99.8%** | **57.2%** | **83.4%** | **80.5%** | **44.7%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **54.6%** |
+| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **56.8%** |
 
 What the categories show:
 
@@ -410,11 +423,9 @@ What the categories show:
   test its functions (`CAST(x AS type)`, `list_sort`, `array_slice`), its
   temporal queries use `timestamp` and `interval`, and its `UNION` queries
   use `CAST` or give the two sides different column names, which openCypher
-  rejects. Text2Cypher, which is the
-  closest to what people ask a Neo4j database, compiles 99.8% across every
-  category.
+  rejects. Text2Cypher compiles 4,669 of its 4,675 queries (99.9%).
 - The weakest categories in standard Cypher are temporal and spatial values
-  (points, named time zones) and the manual's path examples (quantified path
+  (including points) and the manual's path examples (quantified path
   patterns, `SHORTEST`).
 
 The same tables, generated, are in
@@ -454,7 +465,7 @@ Cypherlite runs every example of the openCypher 9 reference: every clause
 `ON CREATE`/`ON MATCH`, `SET`, `REMOVE`, `DELETE`, `FOREACH`), named and
 shortest paths, list and pattern comprehensions, pattern expressions as
 lists of paths, map projections, quantifiers, `reduce`, `EXISTS { }`, real
-booleans, typed comparisons, temporal values, and the string, list,
+booleans, typed comparisons, IANA named time zones, durations, and the string, list,
 number, statistics and conversion functions. `CALL` runs procedures: the
 built-in `db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()`,
 `dbms.procedures()` and the reference's example
@@ -472,7 +483,7 @@ PROPERTY COLUMN`. See
 the design. The opencypher9 and tck suites measure exactly how much works, and
 the tutorial's
 [chapter 19](docs/tutorial.md#19-what-cypherlite-does-not-support-yet)
-lists the gaps: named time zones, `NaN`, and some type errors. One openCypher 9 rule is kept over the newer TCK: a pattern
+covers remaining gaps including `NaN` and some type errors. One openCypher 9 rule is kept over the newer TCK: a pattern
 used as a value, `RETURN (a)-->()`, is the list of its paths, as the
 reference says, where the TCK expects an error (scenarios Pattern1 [22] and
 [23]). Beyond openCypher 9 it also reads the parts of Neo4j
@@ -481,7 +492,8 @@ reference says, where the TCK expects an error (scenarios Pattern1 [22] and
 (`-[:R]->{1,3}`), `||`, `COUNT { }` and `COLLECT { }`, `CALL (x) { }`, type
 predicates (`IS :: INTEGER`), `valueType()`, `isEmpty()`, the list
 conversions, `elementId()`, planner hints (ignored) and `RANGE`/`TEXT`
-indexes.
+indexes. It also accepts `FILTER [WHERE]`, `OFFSET`, `IS [NOT] LABELED`,
+`NODETACH DELETE` and `INSERT (pattern)`.
 
 Every query compiles to plain SQL over the graph tables, so SQLite's planner
 does the work: a property read is `cypher_get(properties, 'key')` on the

@@ -84,6 +84,13 @@ def main():
             samples = [sample(db, query, params, expected) for _ in range(10)]
             print(f"{label}: {median(samples[1:]):.3f} ms", flush=True)
 
+        for label, query, expected in (
+            ("Sum of 100,000 range elements", "UNWIND range(1,100000) AS i RETURN sum(i)", 5_000_050_000),
+            ("First of 100,000 range elements", "UNWIND range(1,100000) AS i RETURN i LIMIT 1", 1),
+        ):
+            samples = [sample(db, query, None, expected) for _ in range(10)]
+            print(f"{label}: {median(samples[1:]):.3f} ms", flush=True)
+
         query = "UNWIND range(1,10000) AS i WITH DISTINCT i RETURN sum(i)"
         samples = [sample(db, query, None, 50_005_000) for _ in range(10)]
         print(f"10,000 distinct integers through WITH: {median(samples[1:]):.3f} ms", flush=True)

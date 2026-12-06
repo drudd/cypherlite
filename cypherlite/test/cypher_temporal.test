@@ -50,9 +50,14 @@ do_catchsql_test temporal-1.7 {
   RETURN date('2015-02-30');
 } {1 {ArgumentError: invalid date}}
 
-do_catchsql_test temporal-1.8 {
-  RETURN datetime('2015-07-21T21:40[Europe/Stockholm]');
-} {1 {ArgumentError: named time zones are not supported; give the offset, e.g. +01:00}}
+do_execsql_test temporal-1.8 {
+  RETURN datetime('2015-07-21T21:40[Europe/Stockholm]') AS summer,
+         datetime('2015-01-21T21:40[Europe/Stockholm]') AS winter;
+} {2015-07-21T21:40+02:00[Europe/Stockholm] 2015-01-21T21:40+01:00[Europe/Stockholm]}
+
+do_catchsql_test temporal-1.9 {
+  RETURN datetime('2015-07-21T21:40[Mars/Olympus]');
+} {1 {ArgumentError: unknown time zone}}
 
 # --- Components ----------------------------------------------------------------------
 do_execsql_test temporal-2.0 {
@@ -142,9 +147,14 @@ do_execsql_test temporal-6.3 {
          datetime.realtime({timezone: '+02:00'}).offset;
 } {+01:00 true -05:00 true true +02:00}
 
-do_catchsql_test temporal-6.4 {
-  RETURN datetime({timezone: 'Europe/Berlin'});
-} {1 {ArgumentError: named time zones are not supported; give the offset, e.g. +01:00}}
+do_execsql_test temporal-6.4 {
+  RETURN datetime({timezone: 'Europe/Berlin'}).timezone,
+         datetime({timezone: 'Europe/Berlin'}) = datetime();
+} {Europe/Berlin true}
+
+do_catchsql_test temporal-6.5 {
+  RETURN datetime({timezone: 'Mars/Olympus'});
+} {1 {ArgumentError: unknown time zone}}
 
 # A clause boundary can hold either a date or the same ISO text. DISTINCT
 # keeps both, including when a CASE chooses the type separately for each row.
@@ -195,5 +205,62 @@ do_execsql_test temporal-7.6 {
          datetime({date:src,hour:10,timezone:'-05:00'}),
          datetime({date:src,time:src,timezone:'-05:00'});
 } {23:15 23:15+02:00 2024-01-31T10:00-05:00 2024-01-31T16:15-05:00}
+
+# Local gaps and overlaps can span an hour, half an hour, or a whole date.
+do_execsql_test temporal-8.0 {
+  RETURN datetime('2024-03-10T02:30[America/New_York]'),
+         datetime('2024-11-03T01:30[America/New_York]'),
+         datetime('2024-10-06T02:15[Australia/Lord_Howe]'),
+         datetime('2011-12-30T12:00[Pacific/Apia]');
+} {2024-03-10T03:30-04:00[America/New_York] 2024-11-03T01:30-04:00[America/New_York] 2024-10-06T02:45+11:00[Australia/Lord_Howe] 2011-12-31T12:00+14:00[Pacific/Apia]}
+
+do_execsql_test temporal-8.1 {
+  WITH datetime('2024-11-03T01:30-05:00[America/New_York]') AS later
+  RETURN datetime({datetime:later, timezone:'UTC'}).hour,
+         datetime({datetime:later, minute:45}).offsetSeconds;
+} {6 -18000}
+
+do_execsql_test temporal-8.2 {
+  WITH datetime('2024-03-09T12:00[America/New_York]') AS before
+  RETURN before + duration('P1D'), before + duration('PT24H');
+} {2024-03-10T12:00-04:00[America/New_York] 2024-03-10T13:00-04:00[America/New_York]}
+
+do_execsql_test temporal-8.3 {
+  RETURN datetime('1900-01-01T00:00[Asia/Kathmandu]').offsetSeconds,
+         datetime('2500-01-01T00:00[America/Santiago]').offsetSeconds,
+         datetime('2500-07-01T00:00[America/Santiago]').offsetSeconds;
+} {20476 -10800 -14400}
+
+do_catchsql_test temporal-8.4 {
+  RETURN datetime('2020-01-01T00:00+03:00[Mars/Olympus]');
+} {1 {ArgumentError: unknown time zone}}
+
+do_execsql_test temporal-8.5 {
+  RETURN '2024-12-31T23:00-02:00' < '2025-01-01T00:00Z',
+         '2024-01-01' + 'P1D', duration.inSeconds(date('1600-01-01'),date('2500-01-01')).seconds;
+} {true 2024-01-01P1D 28401321600}
+
+do_execsql_test temporal-8.6 {
+  UNWIND [-9223372036854775808, -62135596800000, -1, 0, 16725225600000, 9223372036854775807] AS ms
+  RETURN datetime.fromepochmillis(ms).epochMillis = ms, datetime({epochMillis:ms}).epochMillis = ms;
+} {true true true true true true true true true true true true}
+
+do_catchsql_test temporal-8.7 {
+  RETURN datetime('+999999999-12-31T23:59Z').epochMillis;
+} {1 {ArgumentError: epochMillis out of range}}
+
+do_execsql_test temporal-8.8 {
+  RETURN datetime.fromepoch(16725225600, 1),
+         datetime({epochSeconds:-11676096000,nanosecond:123});
+} {2500-01-01T00:00:00.000000001Z 1600-01-01T00:00:00.000000123Z}
+
+do_execsql_test temporal-8.9 {
+  WITH duration.inSeconds(date('1600-01-01'),date('2500-01-01')) AS delta
+  RETURN delta.milliseconds, delta.microseconds;
+} {28401321600000 28401321600000000}
+
+do_catchsql_test temporal-8.10 {
+  RETURN duration.inSeconds(date('1600-01-01'),date('2500-01-01')).nanoseconds;
+} {1 {ArgumentError: duration nanoseconds out of range}}
 
 finish_test

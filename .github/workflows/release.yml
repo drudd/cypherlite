@@ -58,6 +58,8 @@ jobs:
           got=$(echo "RETURN cypherlite_version() AS v;" | build/cypherlite/cypherlite)
           echo "cypherlite_version() = $got"
           [ "$got" = "$V" ]
+          source_id=$(echo "SELECT sqlite_source_id();" | build/cypherlite/cypherlite)
+          [ "${source_id##* }" = "$(cat sqlite/manifest.uuid)" ]
           echo "CREATE (:T {x: 1}); MATCH (t:T) RETURN t.x;" | build/cypherlite/cypherlite
 
       - name: Package
@@ -95,6 +97,9 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
+      - name: Preserve SQLite source bytes on checkout
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - uses: ilammy/msvc-dev-cmd@v1
@@ -112,6 +117,9 @@ jobs:
           $got = ("RETURN cypherlite_version() AS v;" | build\cypherlite\cypherlite.exe | Out-String).Trim()
           Write-Output "cypherlite_version() = $got"
           if ($got -ne $env:V) { exit 1 }
+          $sourceId = ("SELECT sqlite_source_id();" | build\cypherlite\cypherlite.exe | Out-String).Trim()
+          $expected = (Get-Content -Raw sqlite/manifest.uuid).Trim()
+          if (($sourceId -split ' ')[-1] -ne $expected) { throw "Unexpected SQLite source ID: $sourceId" }
           "CREATE (:T {x: 1}); MATCH (t:T) RETURN t.x;" | build\cypherlite\cypherlite.exe
 
       - name: Package
