@@ -199,4 +199,94 @@ do_execsql_test limits-4.21 {
          duration({microseconds: 1e16}) AS g;
 } {12:00 15:33:20 12:00+01:00 PT2777777H46M40S PT2777777H46M40S PT2777777H46M40S PT2777777H46M40S}
 
+# --- Linear SQL translation & SQLITE_LIMIT_SQL_LENGTH -------------------------
+# Repeated operands in comprehensions, quantifiers, list conversions, reduce(),
+# CASE, map projections, comparisons, regex, properties(), right(), collect()
+# and ORDER BY are emitted once so generated SQL grows linearly, not 2^n / 3^n.
+
+set q_listcomp "RETURN [nest {[x IN } {[1]} { | x]} 22] AS r"
+do_execsql_test limits-5.0 "
+  SELECT length(cypher_sql('$q_listcomp')) < 8192;
+  $q_listcomp;
+" {1 {[1]}}
+
+set q_quant16 "RETURN [nest {any(x IN [1] WHERE } {x=1} {)} 16] AS r"
+set q_quant12 "RETURN [nest {any(x IN [1] WHERE } {x=1} {)} 12] AS r"
+do_execsql_test limits-5.1 "
+  SELECT length(cypher_sql('$q_quant16')) < 4096;
+  $q_quant12;
+" {1 true}
+
+set q_toint "RETURN [nest {toIntegerList(} {[1]} {)} 22] AS r"
+set q_right "RETURN [nest {right(} {'a'} {,1)} 22] AS r"
+set q_props "RETURN [nest {properties(} {{a:1}} {)} 22] AS r"
+set q_cmp   "RETURN [nest {(} 1 { < 2)} 22] AS r"
+set q_regex "RETURN [nest {(} {'a'} { =~ 'a')} 22] AS r"
+set q_red   "RETURN [nest {reduce(a=[1], x IN } {[1]} { | [1])} 22] AS r"
+set q_case  "RETURN [nest {CASE } 1 { WHEN 1 THEN 1 WHEN 2 THEN 2 END} 22] AS r"
+do_execsql_test limits-5.2 "
+  SELECT length(cypher_sql('$q_toint')) < 8192,
+         length(cypher_sql('[string map {' ''} $q_right]')) < 1024,
+         length(cypher_sql('$q_props')) < 1024,
+         length(cypher_sql('$q_cmp')) < 1024,
+         length(cypher_sql('[string map {' ''} $q_regex]')) < 1024,
+         length(cypher_sql('$q_red')) < 10000,
+         length(cypher_sql('$q_case')) < 8192;
+" {1 1 1 1 1 1 1}
+
+do_execsql_test limits-5.3 "
+  $q_toint;
+  $q_right;
+  $q_props;
+  $q_red;
+  $q_case;
+" {{[1]} a {{"a":1}} {[1]} 1}
+
+set q_mapproj "WITH {a: 1} AS m RETURN [nest {properties(} {m {.*, a: 1}} {)} 16] AS r"
+do_execsql_test limits-5.4 "
+  SELECT length(cypher_sql('$q_mapproj')) < 2048;
+  $q_mapproj;
+" {1 {{"a":1}}}
+
+# Translating a query whose SQL would exceed SQLITE_LIMIT_SQL_LENGTH fails
+# during translation with SQLITE_TOOBIG instead of allocating unbounded memory.
+do_catchsql_test limits-5.5 "
+  .open :memory:
+  .limit sql_length 500
+  RETURN [nest {[x IN } {[1]} { | x]} 4] AS r;
+" {1 {SyntaxError: statement too long (18)}}
+
+do_catchsql_test limits-5.6 "
+  .open :memory:
+  .limit sql_length 500
+  SELECT cypher_sql('RETURN [nest {[x IN } {[1]} { | x]} 4] AS r');
+" {1 {SyntaxError: statement too long}}
+
+do_catchsql_test limits-5.7 "
+  .open :memory:
+  .limit sql_length 500
+  CREATE (:N {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8}) RETURN 1;
+" {1 {SyntaxError: statement too long (18)}}
+
+# Non-indexed and indexed comparisons, regex, properties(), right(), collect()
+# and complex ORDER BY keep exact openCypher semantics.
+do_execsql_test limits-5.8 {
+  RETURN right('héllo', 3), right('abc', 0), right('abc', -2), right('abc', 99),
+         right(null, 2), right('abc', null),
+         'abc' =~ 'a.c', 'abc' =~ 'a.', 123 =~ '123', 'a' =~ 123,
+         properties({a: 1, b: null}), properties(null),
+         CASE 2 WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END,
+         CASE 0.0 / 0.0 WHEN 1 THEN 'a' WHEN 0.0 / 0.0 THEN 'b' ELSE 'c' END;
+} {llo {} {} abc {} {} true false {} {} {{"a":1,"b":null}} {} b c}
+
+do_execsql_test limits-5.9 {
+  UNWIND [3, null, 1, 0.0 / 0.0, 2] AS x
+  RETURN collect(x) AS all_vals, collect(DISTINCT x) AS dist_vals;
+} {{[3,1,{"_nan":1},2]} {[3,1,{"_nan":1},2]}}
+
+do_execsql_test limits-5.10 {
+  UNWIND [3, null, 1, 0.0 / 0.0, -2, 'a', false] AS x
+  RETURN valueType(x) ORDER BY coalesce(x, null);
+} {{STRING NOT NULL} {BOOLEAN NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {FLOAT NOT NULL} NULL}
+
 finish_test

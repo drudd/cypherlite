@@ -131,16 +131,36 @@ struct Col {
 /* Small helpers                                                    */
 /* --------------------------------------------------------------- */
 
+static void sqlTooBig(Translator *t){
+  if( t->p->rc==0 ){
+    t->p->rc = SQLITE_TOOBIG;
+    cypherParseError(t->p, "statement too long");
+  }
+}
+
+static void strInit(Translator *t, CypherStr *s){
+  cypherStrInit(s);
+  s->nMax = t->p->nMaxSql;
+}
+
 static char *tPrintf(Translator *t, const char *zFmt, ...){
   va_list ap;
   char *z, *zOut;
+  size_t n;
+  if( t->p->rc ) return "";
   va_start(ap, zFmt);
   z = sqlite3_vmprintf(zFmt, ap);
   va_end(ap);
-  if( z==0 ){ t->p->rc = SQLITE_NOMEM; return 0; }
-  zOut = cypherStrDup(t->p, z, -1);
+  if( z==0 ){ t->p->rc = SQLITE_NOMEM; return ""; }
+  n = strlen(z);
+  if( t->p->nMaxSql>0 && n>(size_t)t->p->nMaxSql ){
+    sqlite3_free(z);
+    sqlTooBig(t);
+    return "";
+  }
+  zOut = cypherStrDup(t->p, z, (int)n);
   sqlite3_free(z);
-  return zOut;
+  return zOut ? zOut : "";
 }
 
 static char *newAlias(Translator *t, const char *zPrefix){
@@ -151,9 +171,20 @@ static int tFailed(Translator *t){ return t->p->rc!=0; }
 
 /* Take the contents of a CypherStr as an arena string and reset it. */
 static char *strTake(Translator *t, CypherStr *s){
-  char *z = cypherStrDup(t->p, s->z ? s->z : "", s->n);
+  char *z;
+  if( s->oom==2 || (t->p->nMaxSql>0 && s->n>t->p->nMaxSql) ){
+    cypherStrFree(s);
+    sqlTooBig(t);
+    return "";
+  }
+  if( s->oom ){
+    cypherStrFree(s);
+    t->p->rc = SQLITE_NOMEM;
+    return "";
+  }
+  z = cypherStrDup(t->p, s->z ? s->z : "", s->n);
   cypherStrFree(s);
-  return z;
+  return z ? z : "";
 }
 
 static void strSet(CypherStr *s, const char *z){
@@ -341,7 +372,8 @@ static void labelExprSql(Translator *t, CypherStr *o, const char *zLabels, Cyphe
 
 static char *exprSql(Translator *t, CypherExpr *e){
   CypherStr s;
-  cypherStrInit(&s);
+  if( tFailed(t) ) return "";
+  strInit(t, &s);
   emitExpr(t, &s, e);
   return strTake(t, &s);
 }
@@ -384,6 +416,31 @@ static int containsAgg(CypherExpr *e){
   if( containsAgg(e->pLeft) || containsAgg(e->pRight) ) return 1;
   for(i=0; e->pList && i<e->pList->nExpr; i++){
     if( containsAgg(e->pList->apExpr[i]) ) return 1;
+  }
+  return 0;
+}
+
+static int namesVar(CypherExpr *e){
+  int i;
+  if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_VAR ) return 1;
+  if( namesVar(e->pLeft) || namesVar(e->pRight) ) return 1;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( namesVar(e->pList->apExpr[i]) ) return 1;
+  }
+  return 0;
+}
+
+/* True if e calls an aggregate that names no variable, such as count(*).
+** SQLite gives an aggregate to the query whose columns it reads, so one
+** that reads none belongs to the innermost query around it. */
+static int containsBareAgg(CypherExpr *e){
+  int i;
+  if( e==0 || e->eOp==CYPH_EXPR_PATTERN ) return 0;
+  if( e->eOp==CYPH_EXPR_FUNC && (isAggName(e->zStr) || e->iVal==1) ) return !namesVar(e);
+  if( containsBareAgg(e->pLeft) || containsBareAgg(e->pRight) ) return 1;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( containsBareAgg(e->pList->apExpr[i]) ) return 1;
   }
   return 0;
 }
@@ -493,12 +550,13 @@ static const char *const azFuncMap[] = {
   "toupper", "upper",     "tolower", "lower",
   "upper", "upper",       "lower", "lower",
   "trim", "trim",         "ltrim", "ltrim",       "rtrim", "rtrim",
-  "replace", "replace",   "abs", "abs",           "sqrt", "sqrt",
-  "exp", "exp",           "log", "ln",            "log10", "log10",
-  "sin", "sin",           "cos", "cos",           "tan", "tan",
-  "asin", "asin",         "acos", "acos",         "atan", "atan",
-  "atan2", "atan2",       "degrees", "degrees",   "radians", "radians",
-  "pi", "pi",             "sign", "sign",         "round", "round",
+  "replace", "replace",   "abs", "cypher_abs",    "sqrt", "cypher_sqrt",
+  "exp", "cypher_exp",    "log", "cypher_ln",     "log10", "cypher_log10",
+  "sin", "cypher_sin",    "cos", "cypher_cos",    "tan", "cypher_tan",
+  "asin", "cypher_asin",  "acos", "cypher_acos",  "atan", "cypher_atan",
+  "atan2", "cypher_atan2","degrees", "cypher_degrees", "radians", "cypher_radians",
+  "pi", "pi",             "sign", "cypher_sign",  "round", "cypher_round",
+  "ceil", "cypher_ceil",  "floor", "cypher_floor",
   "coalesce", "coalesce", "split", "cypher_split",
   "reverse", "cypher_reverse", "tostring", "cypher_tostring",
   "tointeger", "cypher_tointeger", "tofloat", "cypher_tofloat",
@@ -511,6 +569,44 @@ static const char *const azFuncMap[] = {
   "tobooleanornull", "cypher_tobooleanornull", "tostringornull", "cypher_tostringornull",
   0, 0
 };
+
+static int isCompareOp(int op);
+
+/* True if e can evaluate to a tagged NaN value that needs cypher_jval()
+** when embedded in a JSON array or object. */
+static int canBeNaN(Translator *t, CypherExpr *e){
+  Var *v;
+  if( e==0 ) return 0;
+  switch( e->eOp ){
+    case CYPH_EXPR_NULL: case CYPH_EXPR_INT: case CYPH_EXPR_FLOAT:
+    case CYPH_EXPR_STRING: case CYPH_EXPR_TRUE: case CYPH_EXPR_FALSE:
+    case CYPH_EXPR_LIST: case CYPH_EXPR_MAP: case CYPH_EXPR_MAPPROJ:
+    case CYPH_EXPR_LISTCOMP: case CYPH_EXPR_PATTERN: case CYPH_EXPR_PATCOMP:
+    case CYPH_EXPR_SLICE:
+    case CYPH_EXPR_AND: case CYPH_EXPR_OR: case CYPH_EXPR_XOR: case CYPH_EXPR_NOT:
+    case CYPH_EXPR_IS_NULL: case CYPH_EXPR_IS_NOT_NULL: case CYPH_EXPR_IN:
+    case CYPH_EXPR_STARTS: case CYPH_EXPR_ENDS: case CYPH_EXPR_CONTAINS:
+    case CYPH_EXPR_REGEX: case CYPH_EXPR_LABEL_TEST: case CYPH_EXPR_QUANT:
+      return 0;
+    case CYPH_EXPR_BINOP:
+      return !isCompareOp(e->iOp);
+    case CYPH_EXPR_VAR:
+      v = exprVar(t, e);
+      return !(v && (isEntity(v) || v->zPathLength));
+    default:
+      return 1;
+  }
+}
+
+static void emitJsonVal(Translator *t, CypherStr *o, CypherExpr *e){
+  if( canBeNaN(t, e) ){
+    cypherStrAppend(o, "cypher_jval(", -1);
+    emitExpr(t, o, e);
+    cypherStrAppend(o, ")", 1);
+  }else{
+    emitExpr(t, o, e);
+  }
+}
 
 static void emitArgs(Translator *t, CypherStr *o, CypherExpr *e, int iFirst){
   int i;
@@ -556,6 +652,37 @@ static int isUnsafeSqlFunc(Translator *t, const char *zName){
   return bUnsafe;
 }
 
+/*
+** An operand that a construct uses more than once, such as a list that is
+** tested for null and then scanned, is repeated in the SQL when it is short
+** and has no subquery: evaluating it again costs less than a one-row
+** subquery. A longer operand is bound once instead,
+**
+**   (SELECT ... cypher_unpack(b.v) ... FROM (SELECT cypher_pack(x) AS v
+**    LIMIT 1 OFFSET 0) b WHERE b.v IS NOT NULL)
+**
+** which keeps the SQL linear in the nesting depth of the query: only
+** operands of at most CYPHER_REPEAT_MAX bytes are ever copied.
+*/
+#define CYPHER_REPEAT_MAX 160
+static int sqlRepeatable(const char *z){
+  return strlen(z)<=CYPHER_REPEAT_MAX && strstr(z, "SELECT")==0;
+}
+
+/*
+** Whether the construct e binds its operand, whose SQL is z, rather than
+** repeat it. Aggregate calls in e decide first. In the one-row subquery,
+** count(*) would count that row, so e is never bound when it has such a
+** call. With bAgg, an operand with another aggregate, such as collect(x),
+** is always bound: reduce() folds its list in a recursive CTE, which cannot
+** hold an aggregate of the outer query.
+*/
+static int bindOperand(CypherExpr *e, const char *z, int bAgg){
+  if( containsBareAgg(e) ) return 0;
+  if( bAgg && containsAgg(e) ) return 1;
+  return !sqlRepeatable(z);
+}
+
 static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   const char *zFn = e->zStr;
   CypherExpr *a0 = arg(e, 0);
@@ -566,14 +693,24 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   if( nArg(e)==1 && (sqlite3_stricmp(zFn,"tointegerlist")==0 || sqlite3_stricmp(zFn,"tofloatlist")==0
        || sqlite3_stricmp(zFn,"tobooleanlist")==0 || sqlite3_stricmp(zFn,"tostringlist")==0) ){
     const char *zJ = newAlias(t, "j");
+    int bFloat = sqlite3_strnicmp(zFn+2, "float", 5)==0;
     const char *zConv = sqlite3_strnicmp(zFn+2, "integer", 7)==0 ? "cypher_tointegerornull"
-                      : sqlite3_strnicmp(zFn+2, "float", 5)==0 ? "cypher_tofloatornull"
+                      : bFloat ? "cypher_tofloatornull"
                       : sqlite3_strnicmp(zFn+2, "boolean", 7)==0 ? "cypher_tobooleanornull"
                       : "cypher_tostringornull";
     char *x = exprSql(t, a0);
-    cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT json_group_array(%s("
-                        "cypher_elem(%s.type,%s.value))) FROM json_each(cypher_list(%s)) %s) END)",
-                     x, zConv, zJ, zJ, x, zJ);
+    char *zConvList = tPrintf(t, "json_group_array(%s%s(cypher_elem(%s.type,%s.value))%s)",
+                              bFloat ? "cypher_jval(" : "", zConv, zJ, zJ, bFloat ? ")" : "");
+    if( !bindOperand(e, x, 0) ){
+      cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT %s"
+                          " FROM json_each(cypher_list(%s)) %s) END)", x, zConvList, x, zJ);
+    }else{
+      const char *zB = newAlias(t, "b");
+      cypherStrAppendf(o,
+        "(SELECT (SELECT %s FROM json_each(cypher_list(cypher_unpack(%s.v))) %s)"
+        " FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s WHERE %s.v IS NOT NULL)",
+        zConvList, zB, zJ, x, zB, zB);
+    }
     return;
   }
   if( sqlite3_stricmp(zFn,"elementid")==0 && nArg(e)==1 ){
@@ -648,13 +785,13 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     if( isEntity(v0) ){
       zMap = tPrintf(t, "%s.properties", v0->zAlias);
       bGuard = deletedGuardBegin(t, o, v0);
-    }else{
+    }else if( bKeys ){
       char *x = exprSql(t, a0);
-      if( bKeys ){
-        zArg = x;
-        x = "k.arg";
-      }
-      zMap = tPrintf(t, "coalesce(json_extract(%s,'$._props'),%s)", x, x);
+      zArg = x;
+      zMap = tPrintf(t, "coalesce(json_extract(k.arg,'$._props'),k.arg)");
+    }else{
+      cypherStrAppendf(o, "cypher_properties(%s)", exprSql(t, a0));
+      return;
     }
     if( bKeys ){
       /* An empty map has no keys; a missing map has a null result. Node and
@@ -725,9 +862,11 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     return;
   }
   if( sqlite3_stricmp(zFn,"right")==0 && nArg(e)==2 ){
-    char *s = exprSql(t, a0);
-    char *n = exprSql(t, arg(e,1));
-    cypherStrAppendf(o, "substr(%s,max(length(%s)-(%s)+1,1))", s, s, n);
+    cypherStrAppend(o, "cypher_right(", -1);
+    emitExpr(t, o, a0);
+    cypherStrAppend(o, ",", 1);
+    emitExpr(t, o, arg(e,1));
+    cypherStrAppend(o, ")", 1);
     return;
   }
 
@@ -796,7 +935,7 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   if( (sqlite3_stricmp(zFn,"percentileCont")==0 || sqlite3_stricmp(zFn,"percentileDisc")==0)
    && nArg(e)==2 ){
     cypherStrAppendf(o, "%s(", sqlite3_stricmp(zFn,"percentileCont")==0
-                     ? "percentile_cont" : "cypher_percentile_disc");
+                     ? "cypher_percentile_cont" : "cypher_percentile_disc");
     emitExpr(t, o, a0);
     cypherStrAppendf(o, ",cypher_fraction(%s))", exprSql(t, arg(e,1)));
     return;
@@ -821,13 +960,6 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   }
 
   /* Numbers. */
-  if( (sqlite3_stricmp(zFn,"ceil")==0 || sqlite3_stricmp(zFn,"floor")==0)
-   && nArg(e)==1 ){
-    cypherStrAppendf(o, "CAST(%s(", zFn);
-    emitExpr(t, o, a0);
-    cypherStrAppend(o, ") AS REAL)", -1);
-    return;
-  }
   if( sqlite3_stricmp(zFn,"rand")==0 && nArg(e)==0 ){
     cypherStrAppend(o, "((random() & 9007199254740991) / 9007199254740992.0)", -1);
     return;
@@ -847,9 +979,10 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     if( isEntity(v0) && !t->bDeleted ){
       cypherStrAppendf(o, "json_group_array(%s%s) FILTER (WHERE %s.id IS NOT NULL)",
                        e->iOp==1 ? "DISTINCT " : "", x, v0->zAlias);
+    }else if( e->iOp==1 && canBeNaN(t, a0) ){
+      cypherStrAppendf(o, "cypher_collect(DISTINCT cypher_jval(%s))", x);
     }else{
-      cypherStrAppendf(o, "json_group_array(%s%s) FILTER (WHERE %s IS NOT NULL)",
-                       e->iOp==1 ? "DISTINCT " : "", x, x);
+      cypherStrAppendf(o, "cypher_collect(%s%s)", e->iOp==1 ? "DISTINCT " : "", x);
     }
     return;
   }
@@ -865,10 +998,13 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     }
     return;
   }
-  if( sqlite3_stricmp(zFn,"sum")==0 && nArg(e)==1 ){
-    cypherStrAppendf(o, "coalesce(sum(%s", e->iOp==1 ? "DISTINCT " : "");
+  if( (sqlite3_stricmp(zFn,"sum")==0 || sqlite3_stricmp(zFn,"avg")==0) && nArg(e)==1 ){
+    /* SQLite's sum() and avg(), except that NaN propagates and sum() of
+    ** no rows is 0 */
+    cypherStrAppendf(o, "cypher_%s(%s", sqlite3_stricmp(zFn,"sum")==0 ? "sum" : "avg",
+                     e->iOp==1 ? "DISTINCT " : "");
     emitExpr(t, o, a0);
-    cypherStrAppend(o, "),0)", -1);
+    cypherStrAppend(o, ")", 1);
     return;
   }
 
@@ -1085,7 +1221,8 @@ static int patternVarsBound(Translator *t, CypherPattern *pat){
 
 static char *predSql(Translator *t, CypherExpr *e){
   CypherStr s;
-  cypherStrInit(&s);
+  if( tFailed(t) ) return "";
+  strInit(t, &s);
   emitPred(t, &s, e);
   return strTake(t, &s);
 }
@@ -1153,18 +1290,37 @@ static int scalarLitKind(CypherExpr *e){
   return 0;
 }
 
+/* True if e is a simple, non-nesting expression (variable, entity property,
+** id(entity), type(rel)) that SQLite can serve from an index or evaluate
+** cheaply without amplifying nested subexpressions. */
+static int isIndexableExpr(Translator *t, CypherExpr *e){
+  if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_VAR ) return 1;
+  if( e->eOp==CYPH_EXPR_PROP && e->pLeft && e->pLeft->eOp==CYPH_EXPR_VAR ){
+    return isEntity(exprVar(t, e->pLeft));
+  }
+  if( e->eOp==CYPH_EXPR_FUNC && nArg(e)==1 && arg(e,0)->eOp==CYPH_EXPR_VAR
+   && (sqlite3_stricmp(e->zStr,"id")==0 || sqlite3_stricmp(e->zStr,"type")==0) ){
+    return isEntity(exprVar(t, arg(e,0)));
+  }
+  return 0;
+}
+
 /*
 ** A comparison. As an SQL truth value (bValue==0), comparisons with a
-** literal stay plain SQL so that indexes apply, plus a type check for
-** ordering; others use cypher_eq()/cypher_cmp(), which follow Cypher's
-** typing (comparing values of different types gives null). With bValue,
-** the result is null rather than false for incomparable types.
+** literal stay plain SQL so that indexes apply, plus a type check that
+** repeats the other operand, when that operand is indexable or short (see
+** sqlRepeatable()). Others use cypher_eq()/cypher_cmp(), which follow
+** Cypher's typing (comparing values of different types gives null; NaN
+** equals nothing, and ordering it against a number gives false). With
+** bValue, the result is null rather than false for incomparable types.
 */
 static void emitCompare(Translator *t, CypherStr *o, CypherExpr *e, int bValue){
   Var *vl = exprVar(t, e->pLeft);
   Var *vr = exprVar(t, e->pRight);
   int op = e->iOp;
   int kl = scalarLitKind(e->pLeft), kr = scalarLitKind(e->pRight);
+  int bPropCol = 0;
   char *l, *r;
   if( (op=='=' || op==1) && isEntity(vl) && isEntity(vr) ){
     /* Nodes and relationships have separate id spaces. */
@@ -1185,42 +1341,65 @@ static void emitCompare(Translator *t, CypherStr *o, CypherExpr *e, int bValue){
     if( isEntity(vp) && hasPropColumn(t, vp->eKind==VK_REL, pP->zStr) ){
       char *zCol = tPrintf(t, "%s.\"prop_%w\"", vp->zAlias, pP->zStr);
       if( kr ) l = zCol; else r = zCol;
+      bPropCol = 1;
     }
   }
   if( op=='=' || op==1 ){
-    if( kl=='s' || kr=='s' ){
-      /* a string equals only a string (not a boolean or a date) */
+    if( !bValue && (kl=='s' || kr=='s')
+     && (isIndexableExpr(t, kr=='s' ? e->pLeft : e->pRight) || sqlRepeatable(kr=='s' ? l : r)) ){
+      /* a string equals only a string (not a boolean, date, or NaN) */
       const char *zOther = kr=='s' ? l : r;
       if( op=='=' ){
         cypherStrAppendf(o, "(%s = %s AND cypher_isstr(%s))", l, r, zOther);
       }else{
         cypherStrAppendf(o, "(%s <> %s OR NOT cypher_isstr(%s))", l, r, zOther);
       }
-    }else if( kl || kr ){
+    }else if( kl=='n' || kr=='n' ){
       cypherStrAppendf(o, "(%s %s %s)", l, cmpText(op), r);
+    }else if( (kl=='p' || kr=='p') && !bValue ){
+      /* A parameter can have any type. Plain SQL equality suits all but a
+      ** string parameter, which must not equal a boolean, a temporal or a
+      ** NaN (SQL text too). SQLite computes typeof($p) once. */
+      CypherExpr *pOther = kr=='p' ? e->pLeft : e->pRight;
+      const char *zP = kr=='p' ? r : l, *zOther = kr=='p' ? l : r;
+      int bId = pOther->eOp==CYPH_EXPR_FUNC && nArg(pOther)==1
+             && sqlite3_stricmp(pOther->zStr, "id")==0;
+      if( bPropCol || bId ){
+        cypherStrAppendf(o, "(%s %s %s)", l, cmpText(op), r);
+      }else if( isIndexableExpr(t, pOther) || sqlRepeatable(zOther) ){
+        if( op=='=' ){
+          cypherStrAppendf(o, "(%s = %s AND (typeof(%s)<>'text' OR cypher_isstr(%s)))",
+                           l, r, zP, zOther);
+        }else{
+          cypherStrAppendf(o, "(%s <> %s OR (typeof(%s)='text' AND NOT cypher_isstr(%s)))",
+                           l, r, zP, zOther);
+        }
+      }else{
+        cypherStrAppendf(o, "(%scypher_eq(%s,%s))", op==1 ? "NOT " : "", l, r);
+      }
     }else{
       cypherStrAppendf(o, "(%scypher_eq(%s,%s))", op==1 ? "NOT " : "", l, r);
     }
     return;
   }
-  if( (kl=='n' || kl=='s') || (kr=='n' || kr=='s') ){
+  if( !bValue && ((kl=='n' || kl=='s') || (kr=='n' || kr=='s')) ){
     /* Guard the other side: it must have the literal's type. */
     int kLit = (kr=='n' || kr=='s') ? kr : kl;
     const char *zGuard = kLit=='n' ? "cypher_isnum" : "cypher_isstr";
     const char *zOther = (kr=='n' || kr=='s') ? l : r;
-    if( bValue ){
-      cypherStrAppendf(o, "(CASE WHEN %s(%s) THEN %s %s %s END)", zGuard, zOther, l, cmpText(op), r);
-    }else{
+    if( isIndexableExpr(t, (kr=='n' || kr=='s') ? e->pLeft : e->pRight) || sqlRepeatable(zOther) ){
       cypherStrAppendf(o, "(%s %s %s AND %s(%s))", l, cmpText(op), r, zGuard, zOther);
+      return;
     }
-    return;
   }
-  cypherStrAppendf(o, "(cypher_cmp(%s,%s) %s 0)", l, r, cmpText(op));
+  cypherStrAppendf(o, "cypher_cmp(%s,%s,'%s')", l, r, cmpText(op));
 }
 
 /* A Cypher boolean expression as an SQL truth value (1, 0 or NULL). */
 static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
   int i;
+  if( tFailed(t) ) return;
+  if( o->oom ){ if( o->oom==2 ) sqlTooBig(t); else t->p->rc = SQLITE_NOMEM; return; }
   if( e==0 ){ cypherStrAppend(o, "NULL", 4); return; }
   checkExpr(t, e);
   if( isEntity(exprVar(t, e)) ){
@@ -1256,20 +1435,31 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
       return;
     }
     case CYPH_EXPR_IN: {
-      /* A list of literals: plain SQL IN, which an index can serve. */
+      /* A uniform list of number or string literals: plain SQL IN, which
+      ** an index can serve. String lists also guard cypher_isstr() so that
+      ** booleans, temporals and NaN never match a string literal. */
       CypherExpr *pL = e->pRight;
       int bLits = pL && pL->eOp==CYPH_EXPR_LIST && pL->pList && pL->pList->nExpr>0;
+      int bHasNum = 0, bHasStr = 0;
+      char *zl;
       for(i=0; bLits && i<pL->pList->nExpr; i++){
         int k = scalarLitKind(pL->pList->apExpr[i]);
-        if( k!='n' && k!='s' ) bLits = 0;
+        if( k=='n' ) bHasNum = 1;
+        else if( k=='s' ) bHasStr = 1;
+        else bLits = 0;
       }
-      if( bLits ){
-        cypherStrAppendf(o, "(%s IN (", exprSql(t, e->pLeft));
+      zl = bLits && !(bHasNum && bHasStr) ? exprSql(t, e->pLeft) : 0;
+      if( zl && (!bHasStr || isIndexableExpr(t, e->pLeft) || sqlRepeatable(zl)) ){
+        cypherStrAppendf(o, "(%s IN (", zl);
         for(i=0; i<pL->pList->nExpr; i++){
           if( i ) cypherStrAppend(o, ",", 1);
           emitExpr(t, o, pL->pList->apExpr[i]);
         }
-        cypherStrAppend(o, "))", 2);
+        if( bHasStr ){
+          cypherStrAppendf(o, ") AND cypher_isstr(%s))", zl);
+        }else{
+          cypherStrAppend(o, "))", 2);
+        }
       }else{
         emitBinary(t, o, "cypher_in(%s,cypher_list(%s))", e->pLeft, e->pRight);
       }
@@ -1284,20 +1474,18 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
     case CYPH_EXPR_CONTAINS:
       emitBinary(t, o, "cypher_contains(%s,%s)", e->pLeft, e->pRight);
       return;
-    case CYPH_EXPR_REGEX: {
+    case CYPH_EXPR_REGEX:
       /* =~ must match the whole string. */
-      char *zs = exprSql(t, e->pLeft);
-      char *zp = exprSql(t, e->pRight);
-      cypherStrAppendf(o, "(CASE WHEN cypher_isstr(%s) AND cypher_isstr(%s) THEN"
-                          " regexp('^('||(%s)||')$',%s) END)", zs, zp, zp, zs);
+      emitBinary(t, o, "cypher_regex(%s,%s)", e->pLeft, e->pRight);
       return;
-    }
     case CYPH_EXPR_LABEL_TEST: {
       /* A node has a set of labels, a relationship has one type. */
       CypherExpr *pBase = e;
       Var *v;
-      char *zLabels;
+      char *zLabels, *zBindSrc = 0;
+      const char *zB = 0;
       int k = 0;
+      int bMulti = e->pRight!=0 || (e->pLeft && e->pLeft->eOp==CYPH_EXPR_LABEL_TEST);
       while( pBase->eOp==CYPH_EXPR_LABEL_TEST && pBase->pLeft ) pBase = pBase->pLeft;
       v = exprVar(t, pBase);
       if( v && v->eKind==VK_NODE ){
@@ -1311,7 +1499,14 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
                           v->zAlias, v->zAlias);
       }else{
         zLabels = tPrintf(t, "cypher_match_labels(%s)", exprSql(t, pBase));
+        if( bMulti && bindOperand(e, zLabels, 0) ){
+          /* x:A:B on a long value: find its labels once */
+          zB = newAlias(t, "b");
+          zBindSrc = zLabels;
+          zLabels = tPrintf(t, "%s.l", zB);
+        }
       }
+      if( zBindSrc ) cypherStrAppend(o, "(SELECT ", -1);
       cypherStrAppend(o, "(", 1);
       for(pBase=e; pBase->eOp==CYPH_EXPR_LABEL_TEST && pBase->pLeft; pBase=pBase->pLeft){
         if( k++ ) cypherStrAppend(o, " AND ", 5);
@@ -1322,6 +1517,9 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
         }
       }
       cypherStrAppend(o, ")", 1);
+      if( zBindSrc ){
+        cypherStrAppendf(o, " FROM (SELECT %s AS l LIMIT 1 OFFSET 0) %s)", zBindSrc, zB);
+      }
       return;
     }
     case CYPH_EXPR_PATTERN: {
@@ -1355,13 +1553,11 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
       return;
     }
     case CYPH_EXPR_QUANT: {
-      /* The variable is bound to each element in a subquery over the list;
-      ** count the elements for which the predicate is true, false, null. */
+      /* The variable is bound to each element in a subquery over the list,
+      ** and cypher_all/any/none/single count the elements for which the
+      ** predicate is true, false and null. */
       static const char *const azQ[] = {
-        "CASE WHEN f>0 THEN 0 WHEN n>0 THEN NULL ELSE 1 END",            /* all */
-        "CASE WHEN t>0 THEN 1 WHEN n>0 THEN NULL ELSE 0 END",            /* any */
-        "CASE WHEN t>0 THEN 0 WHEN n>0 THEN NULL ELSE 1 END",            /* none */
-        "CASE WHEN t>1 THEN 0 WHEN n>0 THEN NULL WHEN t=1 THEN 1 ELSE 0 END" /* single */
+        "cypher_all", "cypher_any", "cypher_none", "cypher_single"
       };
       const char *zJ = newAlias(t, "j");
       char *zL = exprSql(t, e->pLeft);
@@ -1371,11 +1567,18 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
       scopeAdd(t, e->zStr, tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ), VK_VALUE);
       zP = predSql(t, e->pRight);
       t->nVar = nVar0;
-      cypherStrAppendf(o,
-        "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT %s FROM (SELECT"
-        " coalesce(sum((%s) IS 1),0) AS t, coalesce(sum((%s) IS 0),0) AS f,"
-        " coalesce(sum((%s) IS NULL),0) AS n FROM json_each(cypher_list(%s)) %s)) END)",
-        zL, azQ[e->iOp & 3], zP, zP, zP, zL, zJ);
+      if( !bindOperand(e, zL, 0) ){
+        cypherStrAppendf(o,
+          "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT %s(%s)"
+          " FROM json_each(cypher_list(%s)) %s) END)",
+          zL, azQ[e->iOp & 3], zP, zL, zJ);
+      }else{
+        const char *zB = newAlias(t, "b");
+        cypherStrAppendf(o,
+          "(SELECT (SELECT %s(%s) FROM json_each(cypher_list(cypher_unpack(%s.v))) %s)"
+          " FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s WHERE %s.v IS NOT NULL)",
+          azQ[e->iOp & 3], zP, zB, zJ, zL, zB, zB);
+      }
       return;
     }
     case CYPH_EXPR_BINOP:
@@ -1402,6 +1605,8 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
 
 static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
   int i;
+  if( tFailed(t) ) return;
+  if( o->oom ){ if( o->oom==2 ) sqlTooBig(t); else t->p->rc = SQLITE_NOMEM; return; }
   if( e==0 ){ cypherStrAppend(o, "NULL", 4); return; }
   if( isBoolKind(e) ){
     if( e->eOp==CYPH_EXPR_BINOP ){
@@ -1436,7 +1641,8 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       cypherStrAppend(o, "*", 1);
       break;
     case CYPH_EXPR_LIST:
-      cypherStrAppend(o, "json_array(", -1);
+      /* json_array() and json_object() would write a NaN as "NaN" */
+      cypherStrAppend(o, "cypher_jarray(", -1);
       for(i=0; e->pList && i<e->pList->nExpr; i++){
         if( i ) cypherStrAppend(o, ",", 1);
         emitExpr(t, o, e->pList->apExpr[i]);
@@ -1444,7 +1650,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       cypherStrAppend(o, ")", 1);
       break;
     case CYPH_EXPR_MAP:
-      cypherStrAppend(o, "json_object(", -1);
+      cypherStrAppend(o, "cypher_jobject(", -1);
       for(i=0; e->pList && i<e->pList->nExpr; i++){
         if( i ) cypherStrAppend(o, ",", 1);
         cypherStrAppendQuoted(o, e->azKeys[i], -1);
@@ -1479,19 +1685,27 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       break;
     }
     case CYPH_EXPR_POW:
-      emitBinary(t, o, "pow(%s,%s)", e->pLeft, e->pRight);
+      emitBinary(t, o, "cypher_pow(%s,%s)", e->pLeft, e->pRight);
       break;
     case CYPH_EXPR_UNARYOP:
       cypherStrAppendf(o, "cypher_neg(%s)", exprSql(t, e->pLeft));
       break;
     case CYPH_EXPR_CASE: {
       char *zTest = e->pLeft ? exprSql(t, e->pLeft) : 0;
+      const char *zB = 0;
+      char *zTestRef = zTest;
+      if( zTest && e->pList->nExpr>2 && bindOperand(e, zTest, 0) ){
+        /* a simple CASE compares its test with each WHEN value */
+        zB = newAlias(t, "b");
+        zTestRef = tPrintf(t, "cypher_unpack(%s.v)", zB);
+        cypherStrAppend(o, "cypher_unpack((SELECT cypher_pack(", -1);
+      }
       cypherStrAppend(o, "(CASE", -1);
       for(i=0; i+1<e->pList->nExpr; i+=2){
         cypherStrAppend(o, " WHEN ", -1);
         if( zTest ){
           /* simple CASE: Cypher equality */
-          cypherStrAppendf(o, "cypher_eq(%s,%s)", zTest, exprSql(t, e->pList->apExpr[i]));
+          cypherStrAppendf(o, "cypher_eq(%s,%s)", zTestRef, exprSql(t, e->pList->apExpr[i]));
         }else{
           emitPred(t, o, e->pList->apExpr[i]);
         }
@@ -1503,6 +1717,10 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
         emitExpr(t, o, e->pRight);
       }
       cypherStrAppend(o, " END)", -1);
+      if( zB ){
+        cypherStrAppendf(o, ") FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s))",
+                         zTest, zB);
+      }
       break;
     }
     case CYPH_EXPR_INDEX: {
@@ -1529,40 +1747,66 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       char *zL = exprSql(t, e->pList->apExpr[0]);
       char *zInit = exprSql(t, e->pLeft);
       int nVar0 = t->nVar;
-      char *zBody;
+      char *zBody, *zHead, *zTail;
       scopeAdd(t, e->zStr, tPrintf(t, "cypher_unpack(%s.acc)", zR), VK_VALUE);
       scopeAdd(t, e->azKeys[0], tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ), VK_VALUE);
       zBody = exprSql(t, e->pList->apExpr[1]);
       t->nVar = nVar0;
-      cypherStrAppendf(o,
-        "(CASE WHEN %s IS NULL THEN NULL ELSE cypher_unpack((WITH RECURSIVE %s(i, acc) AS"
+      /* the fold is zHead, the list, zTail */
+      zHead = tPrintf(t,
+        "cypher_unpack((WITH RECURSIVE %s(i, acc) AS"
         " (SELECT 0, cypher_pack(%s) UNION ALL SELECT %s.i+1, cypher_pack(%s) FROM %s"
-        " JOIN json_each(cypher_list(%s)) %s ON %s.key = %s.i)"
-        " SELECT acc FROM %s ORDER BY i DESC LIMIT 1)) END)",
-        zL, zR, zInit, zR, zBody, zR, zL, zJ, zJ, zR, zR);
+        " JOIN json_each(cypher_list(", zR, zInit, zR, zBody, zR);
+      zTail = tPrintf(t, ")) %s ON %s.key = %s.i) SELECT acc FROM %s ORDER BY i DESC LIMIT 1))",
+                      zJ, zJ, zR, zR);
+      if( !bindOperand(e, zL, 1) ){
+        cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE %s%s%s END)",
+                         zL, zHead, zL, zTail);
+      }else{
+        const char *zB = newAlias(t, "b");
+        cypherStrAppendf(o, "(SELECT %scypher_unpack(%s.v)%s"
+                            " FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s"
+                            " WHERE %s.v IS NOT NULL)", zHead, zB, zTail, zL, zB, zB);
+      }
       break;
     }
     case CYPH_EXPR_MAPPROJ: {
       /* n {.name, .*, key: expr}: json_set() on {} or on all the properties */
       Var *v = exprVar(t, e->pLeft);
       int bAll = 0;
-      char *zNull, *zBase;
       for(i=0; i<e->pList->nExpr; i++) if( strcmp(e->azKeys[i], ".*")==0 ) bAll = 1;
       if( isEntity(v) ){
-        zNull = tPrintf(t, "%s.id", v->zAlias);
-        zBase = bAll ? tPrintf(t, "%s.properties", v->zAlias) : "'{}'";
+        char *zNull = tPrintf(t, "%s.id", v->zAlias);
+        char *zBase = bAll ? tPrintf(t, "%s.properties", v->zAlias) : "'{}'";
+        cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE json_set(%s", zNull, zBase);
+        for(i=0; i<e->pList->nExpr; i++){
+          if( strcmp(e->azKeys[i], ".*")==0 ) continue;
+          cypherStrAppendf(o, ",'$.\"%q\"',", e->azKeys[i]);
+          emitJsonVal(t, o, e->pList->apExpr[i]);
+        }
+        cypherStrAppend(o, ") END)", -1);
       }else{
         char *x = exprSql(t, e->pLeft);
-        zNull = x;
-        zBase = bAll ? tPrintf(t, "coalesce(json_extract(%s,'$._props'),json(%s))", x, x) : "'{}'";
+        const char *zB = bindOperand(e, x, 0) ? newAlias(t, "b") : 0;
+        const char *zX = zB ? tPrintf(t, "cypher_unpack(%s.v)", zB) : x;
+        char *zBase = bAll ? tPrintf(t, "cypher_properties(%s)", zX) : "'{}'";
+        if( zB ){
+          cypherStrAppendf(o, "(SELECT json_set(%s", zBase);
+        }else{
+          cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE json_set(%s", x, zBase);
+        }
+        for(i=0; i<e->pList->nExpr; i++){
+          if( strcmp(e->azKeys[i], ".*")==0 ) continue;
+          cypherStrAppendf(o, ",'$.\"%q\"',", e->azKeys[i]);
+          emitJsonVal(t, o, e->pList->apExpr[i]);
+        }
+        if( zB ){
+          cypherStrAppendf(o, ") FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s"
+                              " WHERE %s.v IS NOT NULL)", x, zB, zB);
+        }else{
+          cypherStrAppend(o, ") END)", -1);
+        }
       }
-      cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE json_set(%s", zNull, zBase);
-      for(i=0; i<e->pList->nExpr; i++){
-        if( strcmp(e->azKeys[i], ".*")==0 ) continue;
-        cypherStrAppendf(o, ",'$.\"%q\"',", e->azKeys[i]);
-        emitExpr(t, o, e->pList->apExpr[i]);
-      }
-      cypherStrAppend(o, ") END)", -1);
       break;
     }
     case CYPH_EXPR_PATTERN: {
@@ -1603,7 +1847,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
         if( e->iOp==2 ){
           cypherStrAppendf(o, "(SELECT count(*) FROM (%s))", zSub ? zSub : "SELECT 1 WHERE 0");
         }else{
-          cypherStrAppendf(o, "json((SELECT json_group_array(cypher_unpack(c0)) FROM (%s)))",
+          cypherStrAppendf(o, "json((SELECT json_group_array(cypher_jval(cypher_unpack(c0))) FROM (%s)))",
                            zSub ? zSub : "SELECT NULL AS c0 WHERE 0");
         }
         break;
@@ -1622,7 +1866,9 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       if( e->iOp==2 ){
         cypherStrAppend(&q, "(SELECT count(*)", -1);
       }else{
-        zProj = exprSql(t, e->iOp==3 ? e->pLeft : e->pList->apExpr[0]);
+        CypherExpr *pP = e->iOp==3 ? e->pLeft : e->pList->apExpr[0];
+        zProj = exprSql(t, pP);
+        if( canBeNaN(t, pP) ) zProj = tPrintf(t, "cypher_jval(%s)", zProj);
         cypherStrAppendf(&q, "json((SELECT json_group_array(%s%s)",
                          e->iOp==3 && e->iVal ? "DISTINCT " : "", zProj);
       }
@@ -1648,12 +1894,27 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       checkLoopArith(t, e);
       scopeAdd(t, e->zStr, zElem, VK_VALUE);
       if( e->pRight ) zPred = predSql(t, e->pRight);
-      zProj = (e->pList && e->pList->nExpr) ? exprSql(t, e->pList->apExpr[0]) : zElem;
+      if( e->pList && e->pList->nExpr ){
+        CypherExpr *pP = e->pList->apExpr[0];
+        zProj = exprSql(t, pP);
+        if( canBeNaN(t, pP) ) zProj = tPrintf(t, "cypher_jval(%s)", zProj);
+      }else{
+        /* the element itself, kept as JSON (a NaN stays {"_nan":1}) */
+        zProj = tPrintf(t, "cypher_jelem(%s.type,%s.value)", zJ, zJ);
+      }
       t->nVar = nVar0;
-      cypherStrAppendf(o,
-        "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT json_group_array(%s)"
-        " FROM json_each(cypher_list(%s)) %s%s%s) END)",
-        zL, zProj, zL, zJ, zPred ? " WHERE " : "", zPred ? zPred : "");
+      if( !bindOperand(e, zL, 0) ){
+        cypherStrAppendf(o,
+          "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT json_group_array(%s)"
+          " FROM json_each(cypher_list(%s)) %s%s%s) END)",
+          zL, zProj, zL, zJ, zPred ? " WHERE " : "", zPred ? zPred : "");
+      }else{
+        const char *zB = newAlias(t, "b");
+        cypherStrAppendf(o,
+          "(SELECT (SELECT json_group_array(%s) FROM json_each(cypher_list(cypher_unpack(%s.v))) %s%s%s)"
+          " FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s WHERE %s.v IS NOT NULL)",
+          zProj, zB, zJ, zPred ? " WHERE " : "", zPred ? zPred : "", zL, zB, zB);
+      }
       break;
     }
     default:
@@ -3067,10 +3328,13 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
         const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC NULLS FIRST" : " NULLS LAST";
         if( isEntity(v) ){
           cypherStrAppendf(&tail, "%s.id%s", v->zAlias, zDir);
-        }else{
+        }else if( isIndexableExpr(t, e) ){
           char *x = exprSql(t, e);
           cypherStrAppendf(&tail, "cypher_typerank(%s)%s, coalesce(cypher_sortkey(%s),%s)%s",
                            x, zDir, x, x, zDir);
+        }else{
+          char *x = exprSql(t, e);
+          cypherStrAppendf(&tail, "cypher_orderkey(%s)%s", x, zDir);
         }
       }
     }
@@ -3964,8 +4228,9 @@ static Var *hiddenSlot(Translator *t, const char *zName, int *piSlot){
 
 /*
 ** openCypher forbids MERGE with a null property value: such a pattern
-** never matches, so every run would create it again. Raise if a property
-** in the pattern is null on a stored row that passes zFilter (or on any
+** never matches, so every run would create it again. NaN equals nothing
+** either, so it is refused the same way. Raise if a property in the
+** pattern is null or NaN on a stored row that passes zFilter (or on any
 ** row if zFilter is NULL). Non-null literals need no check, so a MERGE
 ** whose property values are all literals gets no extra statement.
 */
@@ -3984,9 +4249,12 @@ static void mergeNullCheck(Translator *t, CypherPattern *pat, const char *zFilte
       if( isLit(e, "ifsblm") ) continue;
       z = exprSql(t, e);
       cypherStrAppendf(&msg, " WHEN (%s) IS NULL THEN 'SemanticError: MergeReadOwnWrites:"
-          " Cannot merge %s using null property value for ''%q'''",
+          " Cannot merge %s using null property value for ''%q'''"
+          " WHEN cypher_isnum(%s,1)=2 THEN 'SemanticError: MergeReadOwnWrites:"
+          " Cannot merge %s using NaN property value for ''%q'''",
+          z, bRel ? "relationship" : "node", pm->azKeys[k],
           z, bRel ? "relationship" : "node", pm->azKeys[k]);
-      cypherStrAppendf(&cond, "%s(%s) IS NULL", cond.n ? " OR " : "", z);
+      cypherStrAppendf(&cond, "%s(%s) IS NULL OR cypher_isnum(%s,1)=2", cond.n ? " OR " : "", z, z);
     }
   }
   if( cond.n ){
@@ -4132,7 +4400,7 @@ static void mergePattern(Translator *t, CypherPattern *pat, int bActions){
       int iF = pFlag->iSlot;
       CypherStr key, q;
       cypherStrInit(&key);
-      cypherStrAppend(&key, "json_array(0", -1);
+      cypherStrAppend(&key, "cypher_jarray(0", -1);
       for(k=0; k<pat->nNode; k++){
         CypherNodePat *n = pat->apNode[k];
         Var *vb = n->zVar && !inList(n->zVar, azNew, nNew) ? scopeFind(t, n->zVar) : 0;
@@ -4956,7 +5224,7 @@ static char *compileReturn(Translator *t, CypherProjList *pj){
     CypherStr o;
     cypherStrInit(&o);
     cypherStrAppend(&o, "SELECT json_group_array(json_array(", -1);
-    for(i=0; i<n; i++) cypherStrAppendf(&o, "%so%d", i ? "," : "", i);
+    for(i=0; i<n; i++) cypherStrAppendf(&o, "%scypher_jval(o%d)", i ? "," : "", i);
     if( n==0 ) cypherStrAppend(&o, "NULL", 4);
     cypherStrAppendf(&o, ")) FROM (%s)", zFinal);
     zFinal = strTake(t, &o);
@@ -5306,7 +5574,7 @@ static char *compileWriteUnion(Translator *t){
     for(k=0; k<nFirst; k++) cypherStrAppendf(&t->script, "%sc%d", k ? "," : "", k);
     if( nFirst==0 ) cypherStrAppend(&t->script, "g", 1);
     cypherStrAppend(&t->script, ") SELECT ", -1);
-    for(k=0; k<nFirst; k++) cypherStrAppendf(&t->script, "%sjson_quote(o%d)", k ? "," : "", k);
+    for(k=0; k<nFirst; k++) cypherStrAppendf(&t->script, "%sjson_quote(cypher_jval(o%d))", k ? "," : "", k);
     if( nFirst==0 ) cypherStrAppend(&t->script, "0", 1);
     cypherStrAppendf(&t->script, " FROM (%s); ", t->zRawReturn);
     if( pEnd==0 ) break;
@@ -5321,7 +5589,7 @@ static char *compileWriteUnion(Translator *t){
   t->nOut = nFirst;
   cypherStrInit(&o);
   cypherStrAppend(&o, "SELECT json_group_array(json_array(", -1);
-  for(k=0; k<nFirst; k++) cypherStrAppendf(&o, "%scypher_value(c%d)", k ? "," : "", k);
+  for(k=0; k<nFirst; k++) cypherStrAppendf(&o, "%scypher_jval(cypher_value(c%d))", k ? "," : "", k);
   if( nFirst==0 ) cypherStrAppend(&o, "NULL", 4);
   cypherStrAppendf(&o, ")) FROM (SELECT %s", bAll ? "" : "DISTINCT ");
   for(k=0; k<nFirst; k++) cypherStrAppendf(&o, "%sc%d", k ? "," : "", k);
@@ -5336,6 +5604,11 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
   int bWrite = 0, bUnion = 0;
   memset(&t, 0, sizeof(t));
   t.p = p;
+  p->nMaxSql = p->db ? sqlite3_limit(p->db, SQLITE_LIMIT_SQL_LENGTH, -1) : 0;
+  pOut->nMax = p->nMaxSql;
+  t.from.nMax = p->nMaxSql;
+  t.where.nMax = p->nMaxSql;
+  t.script.nMax = p->nMaxSql;
 
   if( p->pAst==0 || p->pAst->pFirst==0 ){
     cypherParseError(p, "empty query");
@@ -5389,6 +5662,11 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
       cypherStrAppend(pOut, pEnd->bAll ? " UNION ALL " : " UNION ", -1);
       pStart = pEnd->pNext;
     }
+    if( pOut->oom==2 || t.from.oom==2 || t.where.oom==2 ){
+      sqlTooBig(&t);
+    }else if( pOut->oom ){
+      p->rc = SQLITE_NOMEM;
+    }
     resetTranslator(&t);
     return p->rc ? p->rc : SQLITE_OK;
   }
@@ -5410,6 +5688,8 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
       cypherStrAppend(&t.from, "FROM temp.cypher_rows s", -1);
       zFinal = compilePart(&t, p->pAst->pFirst, 0, 0);
     }
+    if( t.script.oom==2 || t.from.oom==2 || t.where.oom==2 ) sqlTooBig(&t);
+    else if( t.script.oom ) p->rc = SQLITE_NOMEM;
     if( zFinal==0 || p->rc ){
       resetTranslator(&t);
       cypherStrFree(&t.script);
@@ -5425,7 +5705,7 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
     }
 
     /* cypher_exec(token, script, final, 'names', $p1, $p2, ...) */
-    cypherStrInit(&args);
+    strInit(&t, &args);
     {
       char *z = sqlite3_mprintf("%Q, %Q, %Q, '", pConn->zExecToken, strZ(&t.script),
                                 zFinal[0] ? zFinal : 0);
@@ -5465,6 +5745,8 @@ int cypherTranslate(CypherParse *p, CypherStr *pOut){
       }
       if( n==0 ) cypherStrAppend(pOut, "NULL", 4);
     }
+    if( args.oom==2 || pOut->oom==2 ) sqlTooBig(&t);
+    else if( args.oom || pOut->oom ) p->rc = SQLITE_NOMEM;
     cypherStrFree(&args);
     cypherStrFree(&t.script);
     resetTranslator(&t);

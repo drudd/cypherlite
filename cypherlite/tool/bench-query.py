@@ -1,5 +1,5 @@
-"""Time list reads and comparisons, projections, paths, collected deletes,
-batched relationship merges and the first graph write.
+"""Time list reads and comparisons, projections, per-row expressions, paths,
+collected deletes, batched relationship merges and the first graph write.
 
 Run with Python 3. Set CYPHERLITE_LIB to select a different shared library.
 """
@@ -126,6 +126,25 @@ def main():
         query = "UNWIND range(1,10000) AS i WITH DISTINCT i RETURN sum(i)"
         samples = [sample(db, query, None, 50_005_000) for _ in range(10)]
         print(f"10,000 distinct integers through WITH: {median(samples[1:]):.3f} ms", flush=True)
+
+        # Expressions evaluated on every row.
+        for label, query, expected in (
+            ("any() over 100,000 three-element lists",
+             "UNWIND range(1,100000) AS i WITH [i, i+1, i+2] AS l "
+             "WHERE any(x IN l WHERE x % 5 = 0) RETURN count(*)", 60_000),
+            ("=~ on 200,000 strings",
+             "UNWIND range(1,200000) AS i WITH toString(i) AS s "
+             "WHERE s =~ '1.*9' RETURN count(*)", 11_111),
+            ("collect() of 200,000 strings",
+             "UNWIND range(1,200000) AS i RETURN size(collect(toString(i)))", 200_000),
+            ("Map projection of 100,000 maps",
+             "UNWIND range(1,100000) AS i WITH {a: i, b: 2} AS m "
+             "RETURN count(m {.*, c: 1})", 100_000),
+            ("200,000 three-element list literals",
+             "UNWIND range(1,200000) AS i RETURN count([i, i * 0.5, 'x'])", 200_000),
+        ):
+            samples = [sample(db, query, None, expected) for _ in range(6)]
+            print(f"{label}: {median(samples[1:]):.3f} ms", flush=True)
         benchmark_comparisons(db)
         benchmark_paths(db)
     benchmark_collected_delete()

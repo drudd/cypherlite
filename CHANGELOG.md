@@ -11,8 +11,23 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
+Official M23 compatibility increases from 3,784 to 3,861 of 3,897 scenarios
+(99.1%). The Neo4j manual suite reproduces the results of 793 of 1,369
+examples (57.9%).
+
 ### Added
 
+- Floating-point `NaN`, such as `0.0 / 0.0`, `sqrt(-1)` or
+  `toFloat('NaN')`, stays `NaN` instead of becoming null. It equals nothing,
+  and ordering it against a number is false; `ORDER BY` sorts it after every
+  number; `min()` and `max()` treat it as the largest number; `sum()`,
+  `avg()`, `stDev()`, `stDevP()`, `percentileCont()` and `percentileDisc()`
+  return `NaN` when they meet it; and properties, lists and maps hold it.
+  The Python and Node.js bindings return it as a native `NaN`. `MERGE` with
+  a `NaN` property value raises `SemanticError: MergeReadOwnWrites`, as
+  with null.
 - `EXISTS { }`, `COUNT { }` and `COLLECT { }` take full read subqueries,
   with `WITH`, `UNWIND`, `OPTIONAL MATCH`, `UNION`, `ORDER BY`, `SKIP`,
   `LIMIT` and aggregation. An update clause inside one is an
@@ -38,6 +53,23 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- The SQL of a query grew exponentially with its nesting, because list
+  comprehensions, quantifiers, `reduce()`, simple `CASE`, map projections
+  and list conversions repeated their operand: 16 nested list
+  comprehensions translated to 9.6 MB of SQL, and 12 nested `any()` to
+  92 MB. A long operand is now computed once, so these take 2 to 6 KB, and
+  a translation longer than SQLite's `SQLITE_LIMIT_SQL_LENGTH` stops with
+  `statement too long`.
+- `reduce()` over an aggregate, as in
+  `reduce(a = 0, y IN collect(x) | a + y)`, raised `misuse of aggregate`.
+- Quantifiers count their predicate with small aggregates, `=~` compiles its
+  pattern once, and `collect()`, map projections and list literals build
+  their JSON in one call: `any()` over 100,000 three-element lists takes
+  234 ms instead of 580 ms, `=~` on 200,000 strings 77 ms instead of 154 ms,
+  and `collect()` of 200,000 strings 69 ms instead of 115 ms.
+- A string parameter, or a list of string literals after `IN`, no longer
+  matches a boolean, a temporal or a `NaN` with the same spelling:
+  `n.flag = $p` with `$p = 'true'` matched `true`.
 - A relationship is matched at most once in one `MATCH`, also when a pattern
   is variable-length: reusing a relationship variable within a pattern raises
   `RelationshipUniquenessViolation`, and a variable-length walk never reuses
@@ -272,6 +304,7 @@ The first release: SQLite 3.54.0 with openCypher queries.
   README, the openCypher 9 examples, the openCypher TCK, and a corpus of
   about 16,000 queries from 15 other projects, reported by query category.
 
-[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/faridani/cypherlite/releases/tag/v0.3.0
 [0.2.0]: https://github.com/faridani/cypherlite/releases/tag/v0.2.0
 [0.1.0]: https://github.com/faridani/cypherlite/releases/tag/v0.1.0

@@ -42,7 +42,8 @@ struct CypherStr {
   char *z;
   int n;
   int nAlloc;
-  int oom;
+  int nMax;           /* maximum byte length (0 = unlimited) */
+  int oom;            /* 1 = OOM, 2 = exceeded nMax */
 };
 
 void cypherStrInit(CypherStr*);
@@ -288,6 +289,7 @@ struct CypherParse {
   const char *zPrevEnd;    /* end of the last token consumed */
   int nDepth;              /* current nesting, limited to CYPHER_MAX_DEPTH */
   int bTooDeep;            /* nDepth went past the limit */
+  int nMaxSql;             /* SQLITE_LIMIT_SQL_LENGTH cap for translated SQL */
 };
 
 /*
@@ -476,6 +478,11 @@ CypherConn *cypherConnGet(sqlite3 *db);
 
 /* Temporal values (cypher_temporal.c). */
 #define CYPHER_TEMPORAL_SUBTYPE 84  /* 'T' */
+#define CYPHER_NAN_SUBTYPE      78  /* 'N' */
+int cypherIsNaN(sqlite3_value *v);
+void cypherResultNaN(sqlite3_context *ctx);
+void cypherResultDouble(sqlite3_context *ctx, double r);
+double cypherQuietNaN(void);
 int cypherTemporalRegister(sqlite3 *db);
 sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);

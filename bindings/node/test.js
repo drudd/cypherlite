@@ -25,6 +25,20 @@ test('values are decoded', () => {
   assert.deepStrictEqual(row, { t: true, l: [1, 'a', null], m: { k: 1.5 }, f: false });
 });
 
+test('NaN values are decoded', () => {
+  const db = freshDb();
+  const [row] = db.query("RETURN 0.0/0.0 AS x, [1.0, 0.0/0.0] AS xs, {v: sqrt(-1)} AS m, isNaN(0.0/0.0) AS ok");
+  assert.strictEqual(Number.isNaN(row.x), true);
+  assert.strictEqual(row.xs[0], 1);
+  assert.strictEqual(Number.isNaN(row.xs[1]), true);
+  assert.strictEqual(Number.isNaN(row.m.v), true);
+  assert.strictEqual(row.ok, true);
+  db.query("CREATE (:Metric {v: 0.0/0.0})");
+  const [saved] = db.query("MATCH (m:Metric) RETURN m.v AS v, isNaN(m.v) AS ok");
+  assert.strictEqual(Number.isNaN(saved.v), true);
+  assert.strictEqual(saved.ok, true);
+});
+
 test('numbered Cypher parameters bind by name', () => {
   const db = freshDb();
   assert.deepStrictEqual(db.query('RETURN $12 - $1 AS n', {1: 4, 12: 9}), [{n: 5}]);

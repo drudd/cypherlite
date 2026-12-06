@@ -46,6 +46,7 @@ int cypherValuesRegister(sqlite3 *db);
 /* JSON text helpers                                                    */
 /* ------------------------------------------------------------------ */
 
+/* A JSON string, escaped as SQLite's JSON functions escape it. */
 static void jsonString(sqlite3_str *s, const char *z, int n){
   int i;
   sqlite3_str_appendchar(s, 1, '"');
@@ -56,6 +57,8 @@ static void jsonString(sqlite3_str *s, const char *z, int n){
       sqlite3_str_appendchar(s, 1, (char)c);
     }else if( c<0x20 ){
       switch( c ){
+        case '\b': sqlite3_str_appendall(s, "\\b"); break;
+        case '\f': sqlite3_str_appendall(s, "\\f"); break;
         case '\n': sqlite3_str_appendall(s, "\\n"); break;
         case '\r': sqlite3_str_appendall(s, "\\r"); break;
         case '\t': sqlite3_str_appendall(s, "\\t"); break;
@@ -68,15 +71,26 @@ static void jsonString(sqlite3_str *s, const char *z, int n){
   sqlite3_str_appendchar(s, 1, '"');
 }
 
+/* A JSON number, formatted as SQLite's JSON functions format it: the 0
+** flag writes an infinity as 9.0e+999, which JSON can hold. */
 static void appendReal(sqlite3_str *s, double r){
-  char *z = sqlite3_mprintf("%!.15g", r);
-  if( z ){
-    sqlite3_str_appendall(s, z);
-    if( strchr(z,'.')==0 && strchr(z,'e')==0 && strchr(z,'n')==0 && strchr(z,'I')==0 ){
-      sqlite3_str_appendall(s, ".0");
-    }
-    sqlite3_free(z);
+  int n0 = sqlite3_str_length(s), n;
+  const char *z;
+  sqlite3_str_appendf(s, "%!0.15g", r);
+  z = sqlite3_str_value(s);
+  n = sqlite3_str_length(s);
+  if( z && n>n0 && memchr(z+n0, '.', n-n0)==0 && memchr(z+n0, 'e', n-n0)==0 ){
+    sqlite3_str_append(s, ".0", 2);
   }
+}
+
+static void appendInt(sqlite3_str *s, sqlite3_int64 i){
+  char buf[24];
+  int k = (int)sizeof(buf);
+  sqlite3_uint64 u = i<0 ? (sqlite3_uint64)0 - (sqlite3_uint64)i : (sqlite3_uint64)i;
+  do{ buf[--k] = (char)('0' + (int)(u%10)); u /= 10; }while( u );
+  if( i<0 ) buf[--k] = '-';
+  sqlite3_str_append(s, buf+k, (int)sizeof(buf)-k);
 }
 
 static int isJson(sqlite3_value *v){
@@ -108,13 +122,17 @@ static int isList(sqlite3_value *v){
 
 /* Append v as a JSON value. */
 static void jsonValue(sqlite3_str *s, sqlite3_value *v){
+  if( cypherIsNaN(v) ){
+    sqlite3_str_appendall(s, "{\"_nan\":1}");
+    return;
+  }
   switch( sqlite3_value_type(v) ){
     case SQLITE_NULL:    sqlite3_str_appendall(s, "null"); break;
-    case SQLITE_INTEGER: sqlite3_str_appendf(s, "%lld", sqlite3_value_int64(v)); break;
+    case SQLITE_INTEGER: appendInt(s, sqlite3_value_int64(v)); break;
     case SQLITE_FLOAT:   appendReal(s, sqlite3_value_double(v)); break;
     case SQLITE_TEXT:
       if( isJson(v) ){
-        sqlite3_str_appendall(s, (const char*)sqlite3_value_text(v));
+        sqlite3_str_append(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
       }else{
         jsonString(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
       }
@@ -122,6 +140,150 @@ static void jsonValue(sqlite3_str *s, sqlite3_value *v){
     default:
       jsonString(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
   }
+}
+
+/*
+** cypher_jarray(v, ...) and cypher_jobject(key, v, ...): list and map
+** literals. They write what json_array() and json_object() write, and also
+** keep a NaN as {"_nan":1}. Literals are short and built on every row, so
+** they are written into a buffer on the stack, as json_array() does, and
+** copied once into the result.
+*/
+typedef struct JOut JOut;
+struct JOut {
+  char *z;                /* aSpace, or memory from sqlite3_malloc64() */
+  sqlite3_int64 n, nAlloc;
+  int bOom;
+  char aSpace[256];
+};
+static void joInit(JOut *p){
+  p->z = p->aSpace; p->n = 0; p->nAlloc = (sqlite3_int64)sizeof(p->aSpace); p->bOom = 0;
+}
+static int joGrow(JOut *p, sqlite3_int64 need){
+  sqlite3_int64 nNew;
+  char *zNew;
+  if( p->bOom ) return 1;
+  if( p->n+need<=p->nAlloc ) return 0;
+  nNew = (p->nAlloc + need)*2;
+  if( p->z==p->aSpace ){
+    zNew = (char*)sqlite3_malloc64(nNew);
+    if( zNew ) memcpy(zNew, p->z, (size_t)p->n);
+  }else{
+    zNew = (char*)sqlite3_realloc64(p->z, nNew);
+  }
+  if( zNew==0 ){ p->bOom = 1; return 1; }
+  p->z = zNew; p->nAlloc = nNew;
+  return 0;
+}
+static void joAppend(JOut *p, const char *z, sqlite3_int64 n){
+  if( n>0 && z && joGrow(p, n)==0 ){ memcpy(p->z+p->n, z, (size_t)n); p->n += n; }
+}
+static void joChar(JOut *p, char c){
+  if( joGrow(p, 1)==0 ) p->z[p->n++] = c;
+}
+/* Escaped as jsonString() escapes it. */
+static void joString(JOut *p, const unsigned char *z, int n){
+  int i, k = 0;
+  joChar(p, '"');
+  for(i=0; i<n; i++){
+    unsigned char c = z[i];
+    if( c>=0x20 && c!='"' && c!='\\' ) continue;
+    joAppend(p, (const char*)z+k, i-k);
+    k = i+1;
+    switch( c ){
+      case '"':  joAppend(p, "\\\"", 2); break;
+      case '\\': joAppend(p, "\\\\", 2); break;
+      case '\b': joAppend(p, "\\b", 2); break;
+      case '\f': joAppend(p, "\\f", 2); break;
+      case '\n': joAppend(p, "\\n", 2); break;
+      case '\r': joAppend(p, "\\r", 2); break;
+      case '\t': joAppend(p, "\\t", 2); break;
+      default: {
+        char buf[8];
+        sqlite3_snprintf(sizeof(buf), buf, "\\u%04x", c);
+        joAppend(p, buf, 6);
+      }
+    }
+  }
+  joAppend(p, (const char*)z+k, n-k);
+  joChar(p, '"');
+}
+/* As jsonValue() writes v. */
+static void joValue(JOut *p, sqlite3_value *v){
+  char buf[48];
+  switch( sqlite3_value_type(v) ){
+    case SQLITE_NULL:
+      joAppend(p, "null", 4);
+      break;
+    case SQLITE_INTEGER: {
+      sqlite3_int64 i = sqlite3_value_int64(v);
+      sqlite3_uint64 u = i<0 ? (sqlite3_uint64)0 - (sqlite3_uint64)i : (sqlite3_uint64)i;
+      int k = 24;
+      do{ buf[--k] = (char)('0' + (int)(u%10)); u /= 10; }while( u );
+      if( i<0 ) buf[--k] = '-';
+      joAppend(p, buf+k, 24-k);
+      break;
+    }
+    case SQLITE_FLOAT: {
+      int n;
+      sqlite3_snprintf(sizeof(buf), buf, "%!0.15g", sqlite3_value_double(v));
+      n = (int)strlen(buf);
+      joAppend(p, buf, n);
+      if( memchr(buf, '.', n)==0 && memchr(buf, 'e', n)==0 ) joAppend(p, ".0", 2);
+      break;
+    }
+    case SQLITE_TEXT:
+      if( cypherIsNaN(v) ){
+        joAppend(p, "{\"_nan\":1}", 10);
+      }else if( isJson(v) ){
+        joAppend(p, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
+      }else{
+        joString(p, sqlite3_value_text(v), sqlite3_value_bytes(v));
+      }
+      break;
+    default:
+      joString(p, sqlite3_value_text(v), sqlite3_value_bytes(v));
+  }
+}
+static void joResult(sqlite3_context *ctx, JOut *p){
+  if( p->bOom ){
+    sqlite3_result_error_nomem(ctx);
+  }else if( p->z==p->aSpace ){
+    sqlite3_result_text64(ctx, p->z, (sqlite3_uint64)p->n, SQLITE_TRANSIENT, SQLITE_UTF8);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }else{
+    sqlite3_result_text64(ctx, p->z, (sqlite3_uint64)p->n, sqlite3_free, SQLITE_UTF8);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  if( p->z!=p->aSpace ) sqlite3_free(p->z);
+}
+static void fnJArray(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  JOut o;
+  int i;
+  joInit(&o);
+  joChar(&o, '[');
+  for(i=0; i<argc; i++){
+    if( i ) joChar(&o, ',');
+    joValue(&o, argv[i]);
+  }
+  joChar(&o, ']');
+  joResult(ctx, &o);
+}
+static void fnJObject(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  JOut o;
+  int i;
+  joInit(&o);
+  joChar(&o, '{');
+  for(i=0; i+1<argc; i+=2){
+    if( i ) joChar(&o, ',');
+    joString(&o, sqlite3_value_text(argv[i]), sqlite3_value_bytes(argv[i]));
+    joChar(&o, ':');
+    joValue(&o, argv[i+1]);
+  }
+  joChar(&o, '}');
+  joResult(ctx, &o);
 }
 
 /* Call x(z, n) for each top-level element of the JSON array z. */
@@ -213,6 +375,10 @@ static void fnRel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_str *s;
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){
+    sqlite3_result_error(ctx, "TypeError: reverse() expects a string or a list", -1);
+    return;
+  }
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
   sqlite3_str_appendf(s, "{\"_id\":%lld,\"_type\":", sqlite3_value_int64(argv[0]));
   jsonValue(s, argv[1]);
@@ -283,8 +449,11 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     resultJson(ctx, b.s);
     return;
   }
-  if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT) && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT) ){
-    if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
+  if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT || cypherIsNaN(argv[0]))
+   && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT || cypherIsNaN(argv[1])) ){
+    if( cypherIsNaN(argv[0]) || cypherIsNaN(argv[1]) ){
+      cypherResultNaN(ctx);
+    }else if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
       sqlite3_int64 a = sqlite3_value_int64(argv[0]);
       sqlite3_int64 b = sqlite3_value_int64(argv[1]);
       if( (b>0 && a>0x7fffffffffffffffLL-b) || (b<0 && a<(-0x7fffffffffffffffLL-1)-b) ){
@@ -293,7 +462,7 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       }
       sqlite3_result_int64(ctx, a+b);
     }else{
-      sqlite3_result_double(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
+      cypherResultDouble(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
     }
     return;
   }
@@ -315,7 +484,9 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 /* For STARTS WITH, ENDS WITH, CONTAINS: NULL unless both are strings. */
 static int bothText(sqlite3_value **argv){
   return sqlite3_value_type(argv[0])==SQLITE_TEXT && sqlite3_value_type(argv[1])==SQLITE_TEXT
-      && !isJson(argv[0]) && !isJson(argv[1]);
+      && !isJson(argv[0]) && !isJson(argv[1])
+      && !cypherIsNaN(argv[0]) && !cypherIsNaN(argv[1])
+      && !cypherIsTemporal(argv[0]) && !cypherIsTemporal(argv[1]);
 }
 static void fnStartsWith(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int n0, n1;
@@ -368,6 +539,59 @@ static int utf8Len(const unsigned char *z, int n){
   return len;
 }
 
+static void fnRight(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const unsigned char *z;
+  int nb, len, skip, i = 0;
+  sqlite3_int64 n;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL
+   || sqlite3_value_type(argv[1])==SQLITE_NULL ) return;
+  z = sqlite3_value_text(argv[0]);
+  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  nb = sqlite3_value_bytes(argv[0]);
+  n = sqlite3_value_int64(argv[1]);
+  if( n<=0 ){ sqlite3_result_text(ctx, "", 0, SQLITE_STATIC); return; }
+  len = utf8Len(z, nb);
+  if( n>=len ){ sqlite3_result_text(ctx, (const char*)z, nb, SQLITE_TRANSIENT); return; }
+  skip = len - (int)n;
+  while( i<nb && skip>0 ){
+    i++;
+    while( i<nb && (z[i]&0xc0)==0x80 ) i++;
+    skip--;
+  }
+  sqlite3_result_text(ctx, (const char*)z + i, nb - i, SQLITE_TRANSIENT);
+}
+
+typedef struct CollectCtx CollectCtx;
+struct CollectCtx {
+  sqlite3_str *s;
+  int n;
+};
+static void collectStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CollectCtx *c;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  c = (CollectCtx*)sqlite3_aggregate_context(ctx, (int)sizeof(CollectCtx));
+  if( c==0 ) return;
+  if( c->s==0 ){
+    c->s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+    if( c->s==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_str_appendchar(c->s, 1, '[');
+  }
+  if( c->n++ ) sqlite3_str_appendchar(c->s, 1, ',');
+  jsonValue(c->s, argv[0]);
+}
+static void collectFinal(sqlite3_context *ctx){
+  CollectCtx *c = (CollectCtx*)sqlite3_aggregate_context(ctx, 0);
+  if( c==0 || c->s==0 ){
+    sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  sqlite3_str_appendchar(c->s, 1, ']');
+  resultJson(ctx, c->s);
+}
+
 static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   switch( sqlite3_value_type(argv[0]) ){
@@ -377,7 +601,7 @@ static void fnSize(sqlite3_context *ctx, int argc, sqlite3_value **argv){
         int n = jsonEach((const char*)sqlite3_value_text(argv[0]), 0, 0);
         if( n>=0 ){ sqlite3_result_int(ctx, n); return; }
       }
-      if( isJson(argv[0]) ) break;
+      if( isJson(argv[0]) || cypherIsNaN(argv[0]) ) break;
       sqlite3_result_int(ctx, utf8Len(sqlite3_value_text(argv[0]), sqlite3_value_bytes(argv[0])));
       return;
     default: break;
@@ -442,6 +666,10 @@ static void fnReverse(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_str *s;
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
+  if( cypherIsNaN(argv[0]) ){
+    sqlite3_result_error(ctx, "TypeError: reverse() expects a string or a list", -1);
+    return;
+  }
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
   if( isList(argv[0]) ){
     PieceList l;
@@ -535,6 +763,7 @@ static void fnToInteger(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     case SQLITE_INTEGER: sqlite3_result_value(ctx, argv[0]); return;
     case SQLITE_FLOAT: r = sqlite3_value_double(argv[0]); break;
     case SQLITE_TEXT:
+      if( cypherIsNaN(argv[0]) ) return;
       if( isBool(argv[0]) ){
         sqlite3_result_int(ctx, sqlite3_value_text(argv[0])[0]=='t');
         return;
@@ -563,15 +792,19 @@ static void fnToFloat(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   switch( sqlite3_value_type(argv[0]) ){
     case SQLITE_INTEGER:
-    case SQLITE_FLOAT: sqlite3_result_double(ctx, sqlite3_value_double(argv[0])); return;
+    case SQLITE_FLOAT: cypherResultDouble(ctx, sqlite3_value_double(argv[0])); return;
     case SQLITE_TEXT:
+      if( cypherIsNaN(argv[0]) ){
+        cypherResultNaN(ctx);
+        return;
+      }
       if( isJson(argv[0]) ){
         sqlite3_result_error(ctx, "TypeError: toFloat() expects a number or string", -1);
         return;
       }
       switch( parseNumber((const char*)sqlite3_value_text(argv[0]), &i, &r) ){
-        case 1: sqlite3_result_double(ctx, (double)i); return;
-        case 2: case 3: sqlite3_result_double(ctx, r); return;
+        case 1: cypherResultDouble(ctx, (double)i); return;
+        case 2: case 3: cypherResultDouble(ctx, r); return;
       }
       return;
   }
@@ -588,6 +821,10 @@ static void fnToBoolean(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     case SQLITE_INTEGER: resultBool(ctx, sqlite3_value_int64(argv[0])!=0); return;
     case SQLITE_TEXT: {
       const char *z = (const char*)sqlite3_value_text(argv[0]);
+      if( cypherIsNaN(argv[0]) ){
+        sqlite3_result_error(ctx, "TypeError: toBoolean() cannot convert a float", -1);
+        return;
+      }
       if( isJson(argv[0]) && !isBool(argv[0]) ){
         sqlite3_result_error(ctx, "TypeError: toBoolean() cannot convert a list or map", -1);
         return;
@@ -613,7 +850,7 @@ static void fnToFloatOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv
   fnToFloat(ctx, argc, argv);
 }
 static void fnToBooleanOrNull(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  if( sqlite3_value_type(argv[0])==SQLITE_FLOAT ) return;
+  if( sqlite3_value_type(argv[0])==SQLITE_FLOAT || cypherIsNaN(argv[0]) ) return;
   if( sqlite3_value_type(argv[0])==SQLITE_TEXT && isJson(argv[0]) && !isBool(argv[0]) ) return;
   fnToBoolean(ctx, argc, argv);
 }
@@ -1519,15 +1756,18 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_ends_with",     2, DET|SQLITE_SUBTYPE, fnEndsWith },
     { "cypher_contains",      2, DET|SQLITE_SUBTYPE, fnContains },
     { "cypher_list",          1, DET|SUB, fnList },
+    { "cypher_jarray",       -1, DET|SUB, fnJArray },
+    { "cypher_jobject",      -1, DET|SUB, fnJObject },
     { "cypher_size",          1, DET|SQLITE_SUBTYPE, fnSize },
+    { "cypher_right",         2, DET, fnRight },
     { "cypher_split",         2, DET|SQLITE_RESULT_SUBTYPE, fnSplit },
     { "cypher_reverse",       1, DET|SUB, fnReverse },
     { "cypher_tostring",      1, DET|SQLITE_SUBTYPE, fnToString },
     { "cypher_tointeger",     1, DET|SQLITE_SUBTYPE, fnToInteger },
-    { "cypher_tofloat",       1, DET|SQLITE_SUBTYPE, fnToFloat },
+    { "cypher_tofloat",       1, DET|SUB, fnToFloat },
     { "cypher_toboolean",     1, DET|SUB, fnToBoolean },
     { "cypher_tointegerornull", 1, DET|SQLITE_SUBTYPE, fnToIntegerOrNull },
-    { "cypher_tofloatornull",   1, DET|SQLITE_SUBTYPE, fnToFloatOrNull },
+    { "cypher_tofloatornull",   1, DET|SUB, fnToFloatOrNull },
     { "cypher_tobooleanornull", 1, DET|SUB, fnToBooleanOrNull },
     { "cypher_tostringornull",  1, DET|SQLITE_SUBTYPE, fnToStringOrNull },
     { "cypher_range",         2, DET|SQLITE_RESULT_SUBTYPE, fnRange },
@@ -1555,6 +1795,10 @@ int cypherFuncsRegister(sqlite3 *db){
   }
   rc = sqlite3_create_function(db, "org.opencypher.function.example.longestString", 1,
                                SQLITE_UTF8|SQLITE_INNOCUOUS, 0, 0, longestStep, longestFinal);
+  if( rc!=SQLITE_OK ) return rc;
+  rc = sqlite3_create_function(db, "cypher_collect", 1,
+                               SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE,
+                               0, 0, collectStep, collectFinal);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_module(db, "cypher_procedure", &procModule, 0);
   if( rc!=SQLITE_OK ) return rc;

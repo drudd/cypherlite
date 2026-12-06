@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
 [![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-[![openCypher 9 compatibility passing (98.8%)](https://img.shields.io/badge/openCypher%209%20compatibility-98.8%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
+[![openCypher 9 compatibility passing (99.1%)](https://img.shields.io/badge/openCypher%209%20compatibility-99.1%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> **Cypherlite passes 100% of openCypher 9 reference-example tests and 98.8% of the official openCypher 9 compatibility scenarios.**
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 99.1% of the official openCypher 9 compatibility scenarios.**
 >
-> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,851/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,861/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 <!-- END CI conformance -->
 
@@ -209,6 +209,21 @@ package instead, as the Python binding does.
 
 ## Query performance
 
+Quantifiers (`any()`, `all()`, `none()`, `single()`) count their predicate
+with small aggregates, `=~` compiles its pattern once, and `collect()`, map
+projections and list literals build their JSON in one call. These timings are
+medians of six alternating runs of
+[`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64 with MSVC
+`/O2`:
+
+| In-memory workload | Before (`08aefe4`) | After | Speedup |
+|---|---:|---:|---:|
+| `any()` over 100,000 three-element lists | 580 ms | 234 ms | 2.5× |
+| `=~` on 200,000 strings | 154 ms | 77 ms | 2.0× |
+| `collect()` of 200,000 strings | 115 ms | 69 ms | 1.7× |
+| Map projection of 100,000 maps | 145 ms | 113 ms | 1.3× |
+| 200,000 three-element list literals | 78 ms | 66 ms | 1.2× |
+
 List slices (`xs[a..b]`) and `tail(xs)` read the list where it is, instead of
 re-parsing all of it through `json()` first, and a slice stops reading at its
 upper bound. `DELETE` of nodes, relationships or paths held in values, such as
@@ -271,7 +286,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **859/859 tests on Linux** and **857/857 on Windows**.
+The core suite passes **896/896 tests on Linux** and **894/894 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.
@@ -281,7 +296,7 @@ A separate time-zone test passes 43,018 checks across all 598 IANA zone
 names, using Python's `zoneinfo` as an independent implementation.
 [Time-zone checks](cypherlite/test/check_timezones.py)
 
-The Python binding passes **16/16 tests (100%)**, including 100 slice-bound
+The Python binding passes **18/18 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
 Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
@@ -514,7 +529,14 @@ PROPERTY COLUMN`. See
 the design. The opencypher9 and tck suites measure exactly how much works, and
 the tutorial's
 [chapter 19](docs/tutorial.md#19-what-cypherlite-does-not-support-yet)
-covers remaining gaps including `NaN` and some type errors. One openCypher 9 rule is kept over the newer TCK: a pattern
+covers remaining gaps. A floating-point `NaN`, such as `0.0 / 0.0` or
+`sqrt(-1)`, stays `NaN` where SQLite would make it null: it equals nothing,
+ordering it against a number is false, `ORDER BY` puts it after every
+number, an aggregate that meets it returns `NaN`, and properties, lists and
+maps can hold it. `MERGE` refuses a `NaN` property value, as it refuses
+null. The Python and Node.js bindings return it as a native `NaN` (they
+also decode the string `'NaN'`, as they decode `'true'`). One openCypher 9
+rule is kept over the newer TCK: a pattern
 used as a value, `RETURN (a)-->()`, is the list of its paths, as the
 reference says, where the TCK expects an error (scenarios Pattern1 [22] and
 [23]). Beyond openCypher 9 it also reads the parts of Neo4j
@@ -538,8 +560,12 @@ does the work: a property read is `cypher_get(properties, 'key')` on the
 node's row, which `CREATE INDEX FOR` indexes; a label is found through the
 `cypher_node_labels` table; and a variable-length pattern walks only from the
 nodes it can start at (see the tutorial's
-[chapter 17](docs/tutorial.md#17-making-queries-fast)). A query that writes
-runs as one statement, so it is atomic; it can end with `RETURN`.
+[chapter 17](docs/tutorial.md#17-making-queries-fast)). The SQL grows
+linearly with the nesting of the query: an operand used twice, such as the
+list of a comprehension, is repeated only when it is short and otherwise
+computed once. A translation longer than SQLite's `SQLITE_LIMIT_SQL_LENGTH`
+stops with `statement too long` (`SQLITE_TOOBIG`). A query that writes runs
+as one statement, so it is atomic; it can end with `RETURN`.
 
 ## Contributing
 

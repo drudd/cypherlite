@@ -1847,8 +1847,9 @@ Cypherlite runs every example in the openCypher 9 reference: every clause
 `DETACH DELETE`, `FOREACH`), named and shortest paths, list and pattern
 comprehensions, map projections, quantifiers, `reduce`, full read subqueries in
 `EXISTS { }`, `COUNT { }` and `COLLECT { }`,
-temporal values, and the string, list, number, statistics and conversion
-functions. The test suites measure exactly how much: run `make test` and open
+temporal values, `NaN` (`0.0 / 0.0` stays `NaN` in comparisons, sorting,
+aggregates and stored properties), and the string, list, number, statistics
+and conversion functions. The test suites measure exactly how much: run `make test` and open
 `build/cypherlite/test-report.md`, or see the latest results on the project's
 GitHub Actions page.
 
@@ -1857,7 +1858,6 @@ Notable gaps today:
 | Feature | Status |
 |---------|--------|
 | Procedures that change the graph | a procedure you define is a `SELECT` (see [Your own procedures](#your-own-procedures)), so it can read but not write; the only built-in one that writes is the reference's example `addNodeToIndex()` |
-| `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
 | Variable-length relationships (`*`) | correct, but they enumerate every path; give an upper bound such as `*1..5` on large, densely connected graphs |
 
