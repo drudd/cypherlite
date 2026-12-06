@@ -1136,8 +1136,10 @@ static int comparisonOp(int e){
 ** left-deep chain as written; longer runs, such as the OR lists that
 ** query builders write, are split in halves so that the tree is about
 ** log2(n) deep rather than n. AND, OR and XOR are associative in
-** three-valued logic, and AND and OR still evaluate (and short-circuit)
-** their operands left to right, so the result is the same. */
+** three-valued logic, so the result is the same. Which operands SQLite
+** evaluates can change for a long run, since it may evaluate a cheaper
+** right side first; that only matters when an operand raises an error,
+** and openCypher does not define the order. */
 static CypherExpr *joinTerms(CypherParse *p, int eOp, CypherExpr **a, int n){
   CypherExpr *l;
   int i;
