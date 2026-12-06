@@ -839,36 +839,167 @@ static void fnIndex(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   typeError(ctx, "only lists and maps can be indexed");
 }
 
-/* Copy the contiguous span of JSON elements selected by [first..end). */
-typedef struct SliceArg SliceArg;
-struct SliceArg {
-  sqlite3_int64 first, end;
-  int i;
-  const char *zFirst, *zEnd;
-};
-static int sliceElem(void *pArg, const char *z, int n){
-  SliceArg *p = (SliceArg*)pArg;
-  if( p->i>=p->first ){
-    if( p->zFirst==0 ) p->zFirst = z;
-    p->zEnd = z+n;
-  }
-  return ++p->i>=p->end;
+static int isHexDigit(unsigned char c){
+  return (c>='0' && c<='9') || (c>='a' && c<='f') || (c>='A' && c<='F');
 }
 
-/* The translator passes a validated JSON array. A missing upper bound
-** omits the third argument, while an explicitly null bound yields null. */
+static int jIsWs(char c){
+  return c==' ' || c=='\t' || c=='\n' || c=='\r';
+}
+
+/* Validate one RFC 8259 JSON value spanning z..zEnd (no outer whitespace).
+** Depth-bounded by CYPHER_JSON_MAX_DEPTH to match the rest of this file. */
+static int jValidValue(const char *z, const char *zEnd, int depth){
+  const char *p;
+  if( z>=zEnd || depth>CYPHER_JSON_MAX_DEPTH ) return 0;
+  switch( *z ){
+    case 't': return (zEnd-z)==4 && memcmp(z, "true", 4)==0;
+    case 'f': return (zEnd-z)==5 && memcmp(z, "false", 5)==0;
+    case 'n': return (zEnd-z)==4 && memcmp(z, "null", 4)==0;
+    case '"':
+      if( (zEnd-z)<2 || zEnd[-1]!='"' ) return 0;
+      for(p=z+1; p<zEnd-1; p++){
+        unsigned char c = (unsigned char)*p;
+        if( c<0x20 || c=='"' ) return 0;
+        if( c=='\\' ){
+          p++;
+          if( p>=zEnd-1 ) return 0;
+          switch( *p ){
+            case '"': case '\\': case '/': case 'b':
+            case 'f': case 'n':  case 'r': case 't':
+              break;
+            case 'u':
+              if( p+4>=zEnd-1 ) return 0;
+              if( !isHexDigit((unsigned char)p[1]) || !isHexDigit((unsigned char)p[2])
+               || !isHexDigit((unsigned char)p[3]) || !isHexDigit((unsigned char)p[4]) ){
+                return 0;
+              }
+              p += 4;
+              break;
+            default:
+              return 0;
+          }
+        }
+      }
+      return 1;
+    case '[':
+      if( (zEnd-z)<2 || zEnd[-1]!=']' ) return 0;
+      p = jWs(z+1, zEnd-1);
+      if( p==zEnd-1 ) return 1;
+      for(;;){
+        const char *q = jSkip(p, zEnd-1);
+        if( q==0 || q==p || !jValidValue(p, q, depth+1) ) return 0;
+        p = jWs(q, zEnd-1);
+        if( p==zEnd-1 ) return 1;
+        if( *p!=',' ) return 0;
+        p = jWs(p+1, zEnd-1);
+        if( p>=zEnd-1 ) return 0;
+      }
+    case '{':
+      if( (zEnd-z)<2 || zEnd[-1]!='}' ) return 0;
+      p = jWs(z+1, zEnd-1);
+      if( p==zEnd-1 ) return 1;
+      for(;;){
+        const char *q;
+        if( *p!='"' ) return 0;
+        q = jSkip(p, zEnd-1);
+        if( q==0 || q==p || !jValidValue(p, q, depth+1) ) return 0;
+        p = jWs(q, zEnd-1);
+        if( p>=zEnd-1 || *p!=':' ) return 0;
+        p = jWs(p+1, zEnd-1);
+        q = jSkip(p, zEnd-1);
+        if( q==0 || q==p || !jValidValue(p, q, depth+1) ) return 0;
+        p = jWs(q, zEnd-1);
+        if( p==zEnd-1 ) return 1;
+        if( *p!=',' ) return 0;
+        p = jWs(p+1, zEnd-1);
+        if( p>=zEnd-1 ) return 0;
+      }
+    default:
+      p = z;
+      if( *p=='-' ){
+        p++;
+        if( p>=zEnd ) return 0;
+      }
+      if( *p=='0' ){
+        p++;
+      }else if( *p>='1' && *p<='9' ){
+        p++;
+        while( p<zEnd && *p>='0' && *p<='9' ) p++;
+      }else{
+        return 0;
+      }
+      if( p<zEnd && *p=='.' ){
+        p++;
+        if( p>=zEnd || *p<'0' || *p>'9' ) return 0;
+        while( p<zEnd && *p>='0' && *p<='9' ) p++;
+      }
+      if( p<zEnd && (*p=='e' || *p=='E') ){
+        p++;
+        if( p<zEnd && (*p=='+' || *p=='-') ) p++;
+        if( p>=zEnd || *p<'0' || *p>'9' ) return 0;
+        while( p<zEnd && *p>='0' && *p<='9' ) p++;
+      }
+      return p==zEnd;
+  }
+}
+
+/* Emit '[' + zFirst..zLast + ']' as a JSON array without printf overhead. */
+static void sliceEmitSpan(sqlite3_context *ctx, const char *zFirst, const char *zLast){
+  sqlite3_int64 nSpan = (sqlite3_int64)(zLast - zFirst);
+  if( nSpan<=0 ){
+    sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  if( nSpan<=254 ){
+    char aBuf[256];
+    aBuf[0] = '[';
+    memcpy(aBuf+1, zFirst, (size_t)nSpan);
+    aBuf[nSpan+1] = ']';
+    sqlite3_result_text(ctx, aBuf, (int)nSpan+2, SQLITE_TRANSIENT);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  {
+    char *zOut = (char*)sqlite3_malloc64((sqlite3_uint64)nSpan + 3);
+    if( zOut==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    zOut[0] = '[';
+    memcpy(zOut+1, zFirst, (size_t)nSpan);
+    zOut[nSpan+1] = ']';
+    zOut[nSpan+2] = 0;
+    sqlite3_result_text64(ctx, zOut, (sqlite3_uint64)nSpan + 2, sqlite3_free, SQLITE_UTF8);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+  }
+}
+
+/* Slice a JSON array [first..end). A missing upper bound omits the third
+** argument, while an explicitly null bound yields null. Accepts both
+** JSON-typed lists and JSON-array text parameters directly, scanning only
+** as far as needed instead of re-parsing the whole array through json(). */
 static void fnSlice(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  SliceArg a = {0};
-  const char *z;
-  int i, n;
-  char *zResult;
+  const char *zRaw, *z, *zEnd, *p;
+  const char *zSliceFirst = 0, *zSliceEnd = 0;
+  int i, nRaw, bOrigJson, bValidated, bHasEnd = (argc==3), bCompact = 1, idx = 0;
+  sqlite3_int64 first, end;
+  sqlite3_str *s = 0;
   for(i=0; i<argc; i++){
     if( sqlite3_value_type(argv[i])==SQLITE_NULL ) return;
   }
-  z = (const char*)sqlite3_value_text(argv[0]);
-  if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
-  if( sqlite3_value_subtype(argv[0])!=JSON_SUBTYPE || z[0]!='[' ){
-    typeError(ctx, "list slicing expects a JSON array");
+  if( sqlite3_value_type(argv[0])!=SQLITE_TEXT ){
+    typeError(ctx, "list slicing expects a list");
+    return;
+  }
+  zRaw = (const char*)sqlite3_value_text(argv[0]);
+  if( zRaw==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  nRaw = sqlite3_value_bytes(argv[0]);
+  bOrigJson = (sqlite3_value_subtype(argv[0])==JSON_SUBTYPE);
+  bValidated = bOrigJson;
+  z = jWs(zRaw, zRaw+nRaw);
+  zEnd = zRaw+nRaw;
+  while( zEnd>z && jIsWs(zEnd[-1]) ) zEnd--;
+  if( z>=zEnd || *z!='[' || zEnd[-1]!=']' ){
+    typeError(ctx, "list slicing expects a list");
     return;
   }
   for(i=1; i<argc; i++){
@@ -877,24 +1008,152 @@ static void fnSlice(sqlite3_context *ctx, int argc, sqlite3_value **argv){
       return;
     }
   }
-  n = sqlite3_value_bytes(argv[0]);
-  a.first = sqlite3_value_int64(argv[1]);
-  a.end = argc==3 ? sqlite3_value_int64(argv[2]) : n;
-  if( a.first<0 || a.end<0 ){
-    int len = jArrayEach(z, z+n, 0, 0);
-    if( len<0 ) return;
-    if( a.first<0 ) a.first += len;
-    if( a.end<0 ) a.end += len;
+  first = sqlite3_value_int64(argv[1]);
+  end = bHasEnd ? sqlite3_value_int64(argv[2]) : (sqlite3_int64)(zEnd - z);
+  if( first<0 || end<0 ){
+    int len = 0;
+    p = jWs(z+1, zEnd);
+    if( p<zEnd && *p==']' ){
+      if( p!=zEnd-1 ){ typeError(ctx, "list slicing expects a list"); return; }
+    }else{
+      for(;;){
+        const char *q = jSkip(p, zEnd);
+        if( q==0 || q==p ){ typeError(ctx, "list slicing expects a list"); return; }
+        if( !bValidated && !jValidValue(p, q, 0) ){
+          typeError(ctx, "list slicing expects a list");
+          return;
+        }
+        len++;
+        p = jWs(q, zEnd);
+        if( p>=zEnd ){ typeError(ctx, "list slicing expects a list"); return; }
+        if( *p==']' ){
+          if( p!=zEnd-1 ){ typeError(ctx, "list slicing expects a list"); return; }
+          break;
+        }
+        if( *p!=',' ){ typeError(ctx, "list slicing expects a list"); return; }
+        p = jWs(p+1, zEnd);
+        if( p>=zEnd || *p==']' ){ typeError(ctx, "list slicing expects a list"); return; }
+      }
+    }
+    bValidated = 1;
+    if( first<0 ) first += len;
+    if( end<0 ) end += len;
   }
-  if( a.end>0 && a.first<a.end && a.first<n ) jArrayEach(z, z+n, sliceElem, &a);
-  if( a.zFirst ){
-    zResult = sqlite3_mprintf("[%.*s]", (int)(a.zEnd-a.zFirst), a.zFirst);
-    if( zResult==0 ){ sqlite3_result_error_nomem(ctx); return; }
-    sqlite3_result_text(ctx, zResult, (int)(a.zEnd-a.zFirst)+2, sqlite3_free);
+  if( first<0 ) first = 0;
+  if( end<=0 || first>=end || first>=(sqlite3_int64)(zEnd - z) ){
+    sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  /* Fast path for implicit upper bound (tail(xs), xs[k..]) on an already
+  ** validated JSON list: skip `first` elements and copy straight to ']'. */
+  if( !bHasEnd && bOrigJson ){
+    if( first==0 ){
+      if( z==zRaw && zEnd==zRaw+nRaw ){
+        sqlite3_result_value(ctx, argv[0]);
+      }else{
+        sqlite3_result_text(ctx, z, (int)(zEnd-z), SQLITE_TRANSIENT);
+      }
+      sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+      return;
+    }
+    p = jWs(z+1, zEnd);
+    while( p<zEnd && *p!=']' ){
+      const char *q;
+      if( (sqlite3_int64)idx==first ){
+        const char *zLast = zEnd - 1;
+        while( zLast>p && jIsWs(zLast[-1]) ) zLast--;
+        sliceEmitSpan(ctx, p, zLast);
+        return;
+      }
+      q = jSkip(p, zEnd);
+      if( q==0 || q==p ) break;
+      idx++;
+      p = jWs(q, zEnd);
+      if( p<zEnd && *p==',' ) p = jWs(p+1, zEnd);
+    }
+    sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  p = jWs(z+1, zEnd);
+  if( p<zEnd && *p==']' ){
+    if( p!=zEnd-1 ){ typeError(ctx, "list slicing expects a list"); return; }
+  }else{
+    for(;;){
+      const char *q = jSkip(p, zEnd);
+      if( q==0 || q==p ){
+        if( s ) sqlite3_str_free(s);
+        typeError(ctx, "list slicing expects a list");
+        return;
+      }
+      if( !bValidated && !jValidValue(p, q, 0) ){
+        if( s ) sqlite3_str_free(s);
+        typeError(ctx, "list slicing expects a list");
+        return;
+      }
+      if( (sqlite3_int64)idx>=first ){
+        if( bCompact ){
+          if( zSliceFirst==0 ){
+            zSliceFirst = p;
+          }else if( p!=zSliceEnd+1 || zSliceEnd[0]!=',' ){
+            bCompact = 0;
+            s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+            sqlite3_str_appendchar(s, 1, '[');
+            sqlite3_str_append(s, zSliceFirst, (int)(zSliceEnd-zSliceFirst));
+            sqlite3_str_appendchar(s, 1, ',');
+            sqlite3_str_append(s, p, (int)(q-p));
+          }
+          zSliceEnd = q;
+        }else{
+          sqlite3_str_appendchar(s, 1, ',');
+          sqlite3_str_append(s, p, (int)(q-p));
+        }
+      }
+      idx++;
+      p = jWs(q, zEnd);
+      if( p>=zEnd ){
+        if( s ) sqlite3_str_free(s);
+        typeError(ctx, "list slicing expects a list");
+        return;
+      }
+      if( *p==']' ){
+        if( p!=zEnd-1 ){
+          if( s ) sqlite3_str_free(s);
+          typeError(ctx, "list slicing expects a list");
+          return;
+        }
+        break;
+      }
+      if( *p!=',' ){
+        if( s ) sqlite3_str_free(s);
+        typeError(ctx, "list slicing expects a list");
+        return;
+      }
+      p = jWs(p+1, zEnd);
+      if( p>=zEnd || *p==']' ){
+        if( s ) sqlite3_str_free(s);
+        typeError(ctx, "list slicing expects a list");
+        return;
+      }
+      if( (sqlite3_int64)idx>=end ) break;
+    }
+  }
+  if( !bCompact ){
+    int nOut;
+    char *zOut;
+    sqlite3_str_appendchar(s, 1, ']');
+    nOut = sqlite3_str_length(s);
+    zOut = sqlite3_str_finish(s);
+    if( zOut==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    sqlite3_result_text(ctx, zOut, nOut, sqlite3_free);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+  }else if( zSliceFirst ){
+    sliceEmitSpan(ctx, zSliceFirst, zSliceEnd);
   }else{
     sqlite3_result_text(ctx, "[]", 2, SQLITE_STATIC);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
   }
-  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
 }
 
 /* SQL truth value (1, 0, NULL) -> Cypher boolean. */
@@ -1135,6 +1394,52 @@ static void fnSortKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   z = sqlite3_str_finish(s);
   if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
   sqlite3_result_blob(ctx, z, n, sqlite3_free);
+}
+
+/* cypher_paths_disjoint(p1, p2): 1 if two ',id1,id2,' edge-id paths share
+** no edge id (0-hop ',' is disjoint from every path), 0 otherwise. */
+static void fnPathsDisjoint(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  const char *zA, *zB, *p;
+  int nA, nB;
+  (void)argc;
+  if( sqlite3_value_type(argv[0])==SQLITE_NULL || sqlite3_value_type(argv[1])==SQLITE_NULL ){
+    sqlite3_result_int(ctx, 1);
+    return;
+  }
+  zA = (const char*)sqlite3_value_text(argv[0]);
+  zB = (const char*)sqlite3_value_text(argv[1]);
+  if( zA==0 || zB==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  nA = sqlite3_value_bytes(argv[0]);
+  nB = sqlite3_value_bytes(argv[1]);
+  if( nA<=1 || nB<=1 ){ sqlite3_result_int(ctx, 1); return; }
+  if( nA>nB ){
+    const char *zt = zA; int nt = nA;
+    zA = zB; nA = nB; zB = zt; nB = nt;
+  }
+  p = zA;
+  while( p < zA + nA ){
+    const char *q;
+    int nTok;
+    if( *p!=',' ){ p++; continue; }
+    q = p + 1;
+    while( q < zA + nA && *q!=',' ) q++;
+    if( q >= zA + nA ) break;
+    nTok = (int)(q - p + 1);
+    if( nTok>2 && nTok<=nB ){
+      const char *s = zB, *sEnd = zB + nB - nTok + 1;
+      while( s < sEnd ){
+        const char *hit = (const char*)memchr(s, ',', (size_t)(sEnd - s));
+        if( hit==0 ) break;
+        if( memcmp(hit, p, (size_t)nTok)==0 ){
+          sqlite3_result_int(ctx, 0);
+          return;
+        }
+        s = hit + 1;
+      }
+    }
+    p = q;
+  }
+  sqlite3_result_int(ctx, 1);
 }
 
 /* cypher_idlist(',1,5,9,', skipFirst): the JSON list [1,5,9] (or [5,9]). */
@@ -1700,6 +2005,7 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_eqkey",    1, DET|SQLITE_SUBTYPE, fnEqKey },
     { "cypher_sortkey",  1, DET|SQLITE_SUBTYPE, fnSortKey },
     { "cypher_idlist",   2, DET|SQLITE_RESULT_SUBTYPE, fnIdList },
+    { "cypher_paths_disjoint", 2, DET, fnPathsDisjoint },
     { "cypher_length",   1, DET|SQLITE_SUBTYPE, fnLength },
     { "cypher_fraction", 1, DET, fnFraction },
     { "cypher_sub",      2, DET|SUB, fnSub },

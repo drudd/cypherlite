@@ -131,6 +131,7 @@ struct CypherExpr {
   CypherExprList *pList;  /* function args, list elements, map values */
   char **azKeys;          /* for MAP: keys aligned with pList entries */
   CypherPattern *pPattern;/* for PATTERN */
+  CypherClause *pSub;     /* for full EXISTS / COUNT / COLLECT { ... } subqueries */
 };
 
 struct CypherExprList {

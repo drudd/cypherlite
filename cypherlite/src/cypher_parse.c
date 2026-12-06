@@ -709,10 +709,35 @@ static CypherExpr *parseMapProjection(CypherParse *p, CypherExpr *pBase){
   return e;
 }
 
+static int exprHasFunc(CypherExpr *e){
+  int i;
+  if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_FUNC ) return 1;
+  if( exprHasFunc(e->pLeft) || exprHasFunc(e->pRight) ) return 1;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( exprHasFunc(e->pList->apExpr[i]) ) return 1;
+  }
+  return 0;
+}
+
+static int clauseHasWriteOrMand(CypherClause *c){
+  for(; c; c=c->pNext){
+    switch( c->eClause ){
+      case CYPH_CLAUSE_CREATE: case CYPH_CLAUSE_MERGE:
+      case CYPH_CLAUSE_SET: case CYPH_CLAUSE_REMOVE:
+      case CYPH_CLAUSE_DELETE: case CYPH_CLAUSE_DETACH_DELETE:
+      case CYPH_CLAUSE_FOREACH: case CYPH_CLAUSE_MANDATORY_MATCH:
+        return 1;
+    }
+    if( c->pSub && clauseHasWriteOrMand(c->pSub) ) return 1;
+  }
+  return 0;
+}
+
 /* EXISTS { ... }, COUNT { ... } (iKind 1, 2) over a pattern with an optional
-** WHERE, or MATCH clauses with an optional final RETURN; COLLECT { MATCH ...
-** RETURN x } (iKind 3). Parsed as a PATCOMP over all the patterns, with
-** the WHERE conditions in pRight. */
+** WHERE, or a read subquery (simple MATCH* [RETURN] uses the PATCOMP fast
+** path; general read queries with WITH, UNWIND, OPTIONAL MATCH, UNION,
+** ORDER BY/SKIP/LIMIT or RETURN aggregation are stored in e->pSub). */
 static CypherExpr *parseSubqueryExpr(CypherParse *p, int iKind){
   static const char *const azKind[] = {"", "EXISTS", "COUNT", "COLLECT"};
   CypherExpr *e = newExpr(p, CYPH_EXPR_PATCOMP);
@@ -727,45 +752,64 @@ static CypherExpr *parseSubqueryExpr(CypherParse *p, int iKind){
   }else{
     CypherClause *c = parseClauseList(p, CYPH_TK_RC), *x;
     CypherExpr *pWhere = 0;
+    int bSimple = 1;
+    if( p->rc==0 && clauseHasWriteOrMand(c) ){
+      cypherParseError(p, "InvalidClauseComposition: %s { } cannot contain update clauses", azKind[iKind]);
+      return e;
+    }
     for(x=c; x && p->rc==0; x=x->pNext){
-      int i;
       if( x->eClause==CYPH_CLAUSE_RETURN && x->pNext==0 ){
         CypherProjList *pj = x->pProj;
-        if( iKind!=3 ) break;     /* EXISTS and COUNT ignore what is returned */
-        if( pj->bStar || pj->nItem!=1 || pj->pOrderBy || pj->pSkip || pj->pLimit ){
-          cypherParseError(p, "COLLECT { } must RETURN exactly one column"
-                              " (ORDER BY, SKIP and LIMIT are not supported)");
-          return e;
+        int k;
+        if( pj->pOrderBy || pj->pSkip || pj->pLimit || (iKind!=3 && pj->bDistinct) ){
+          bSimple = 0;
+        }else if( iKind==3 && (pj->bStar || pj->nItem!=1) ){
+          bSimple = 0;
         }
-        e->pLeft = pj->apItem[0]->pExpr;
-        e->iVal = pj->bDistinct;
-        break;
+        for(k=0; bSimple && k<pj->nItem; k++){
+          if( exprHasFunc(pj->apItem[k]->pExpr) ) bSimple = 0;
+        }
+        continue;
       }
       if( x->eClause!=CYPH_CLAUSE_MATCH ){
-        cypherParseError(p, "%s { } supports MATCH, WHERE and RETURN only", azKind[iKind]);
-        return e;
-      }
-      for(i=0; i<x->nPattern; i++){
-        CypherExpr *pp = newExpr(p, CYPH_EXPR_PATTERN);
-        if( pp==0 ) return e;
-        pp->pPattern = x->apPattern[i];
-        if( pPats==0 ) pPats = newExprList(p);
-        exprListAppend(p, pPats, pp);
-      }
-      if( x->pWhere ){
-        if( pWhere ){
-          CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
-          if( a ){ a->pLeft = pWhere; a->pRight = x->pWhere; }
-          pWhere = a;
-        }else{
-          pWhere = x->pWhere;
-        }
+        bSimple = 0;
+        break;
       }
     }
-    e->pList = pPats;
-    e->pRight = pWhere;
-    if( iKind==3 && e->pLeft==0 && p->rc==0 ){
-      cypherParseError(p, "COLLECT { } must end with RETURN");
+    if( bSimple && p->rc==0 ){
+      for(x=c; x && p->rc==0; x=x->pNext){
+        int i;
+        if( x->eClause==CYPH_CLAUSE_RETURN && x->pNext==0 ){
+          CypherProjList *pj = x->pProj;
+          if( iKind!=3 ) break;     /* EXISTS and COUNT ignore what is returned */
+          e->pLeft = pj->apItem[0]->pExpr;
+          e->iVal = pj->bDistinct;
+          break;
+        }
+        for(i=0; i<x->nPattern; i++){
+          CypherExpr *pp = newExpr(p, CYPH_EXPR_PATTERN);
+          if( pp==0 ) return e;
+          pp->pPattern = x->apPattern[i];
+          if( pPats==0 ) pPats = newExprList(p);
+          exprListAppend(p, pPats, pp);
+        }
+        if( x->pWhere ){
+          if( pWhere ){
+            CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
+            if( a ){ a->pLeft = pWhere; a->pRight = x->pWhere; }
+            pWhere = a;
+          }else{
+            pWhere = x->pWhere;
+          }
+        }
+      }
+      e->pList = pPats;
+      e->pRight = pWhere;
+      if( iKind==3 && e->pLeft==0 && p->rc==0 ){
+        cypherParseError(p, "COLLECT { } must end with RETURN");
+      }
+    }else if( p->rc==0 ){
+      e->pSub = c;
     }
   }
   expect(p, CYPH_TK_RC, "'}'");
@@ -2440,6 +2484,7 @@ static int listTooDeep(CypherExprList *pList, int iDepth){
   }
   return 0;
 }
+static int clauseTooDeep(CypherClause *c, int iDepth);
 static int exprTooDeep(CypherExpr *e, int iDepth){
   if( e==0 ) return 0;
   if( e->eOp==CYPH_EXPR_IS_NULL || e->eOp==CYPH_EXPR_IS_NOT_NULL ){
@@ -2447,7 +2492,8 @@ static int exprTooDeep(CypherExpr *e, int iDepth){
   }
   if( iDepth>CYPHER_MAX_EXPR_DEPTH ) return 1;
   return exprTooDeep(e->pLeft, iDepth+1) || exprTooDeep(e->pRight, iDepth+1)
-      || listTooDeep(e->pList, iDepth+1) || patternTooDeep(e->pPattern, iDepth+1);
+      || listTooDeep(e->pList, iDepth+1) || patternTooDeep(e->pPattern, iDepth+1)
+      || clauseTooDeep(e->pSub, iDepth+2);
 }
 static int projTooDeep(CypherProjList *pj, int iDepth){
   int i;

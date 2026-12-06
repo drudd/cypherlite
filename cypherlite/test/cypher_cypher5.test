@@ -223,4 +223,91 @@ do_catchsql_test c5-11.5 {
   UNWIND [1,2] AS x RETURN sum(count(x));
 } {1 {SyntaxError: NestedAggregation: Cannot nest aggregating functions}}
 
+# --- Full read subqueries in EXISTS { }, COUNT { }, COLLECT { } -----------------------
+do_execsql_test c5-12.0 {
+  MATCH (n)
+  WHERE EXISTS {
+    WITH n.age AS a
+    WHERE a > 25
+    RETURN a
+  }
+  RETURN n.name;
+} {a}
+
+do_execsql_test c5-12.1 {
+  MATCH (n:A {name: 'a'})
+  RETURN EXISTS {
+    MATCH (n)-[:R]->(m)
+    RETURN m.name AS x
+    UNION
+    MATCH (n)-[:S]->(m)
+    RETURN m.name AS x
+  } AS has_out,
+  COUNT {
+    MATCH (n)-[:R]->(m)
+    RETURN m.name AS x
+    UNION
+    MATCH (n)-[:S]->(m)
+    RETURN m.name AS x
+  } AS distinct_targets,
+  COUNT {
+    MATCH (n)-[:R]->(m)
+    RETURN m.name AS x
+    UNION ALL
+    MATCH (n)-[:R]->(m)
+    RETURN m.name AS x
+  } AS dup_targets;
+} {true 2 2}
+
+do_execsql_test c5-12.2 {
+  MATCH (n:A {name: 'a'})
+  RETURN COLLECT {
+    MATCH (n)-[r]->(m)
+    WITH m.name AS nm, r.w AS w
+    ORDER BY w DESC
+    LIMIT 2
+    RETURN nm
+  } AS top2;
+} {{["c","b"]}}
+
+do_execsql_test c5-12.3 {
+  UNWIND [1, 2, 3] AS x
+  RETURN x,
+    COLLECT {
+      UNWIND [x, x * 10] AS v
+      RETURN v
+      UNION
+      RETURN x AS v
+    } AS vals
+  ORDER BY x;
+} {1 {[1,10]} 2 {[2,20]} 3 {[3,30]}}
+
+do_execsql_test c5-12.4 {
+  MATCH (n)
+  RETURN n.name,
+    EXISTS { MATCH (n)-[r]->() WITH count(r) AS c WHERE c > 0 RETURN c } AS any_out
+  ORDER BY n.name;
+} {a true ab false b true c false}
+
+do_catchsql_test c5-12.5 {
+  MATCH (n)
+  WHERE EXISTS { WITH 1 AS n RETURN n }
+  RETURN n;
+} {1 {SyntaxError: Variable `n` already declared}}
+
+do_catchsql_test c5-12.6 {
+  MATCH (n)
+  WHERE EXISTS { CREATE (m:Tmp) RETURN m }
+  RETURN n;
+} {1 {SyntaxError: InvalidClauseComposition: EXISTS { } cannot contain update clauses}}
+
+do_catchsql_test c5-12.7 {
+  MATCH (n)
+  RETURN COUNT { MATCH (n) SET n.x = 1 RETURN n };
+} {1 {SyntaxError: InvalidClauseComposition: COUNT { } cannot contain update clauses}}
+
+do_catchsql_test c5-12.8 {
+  RETURN COLLECT { MATCH (n) RETURN n.name, n.age };
+} {1 {SyntaxError: COLLECT { } must RETURN exactly one column}}
+
 finish_test

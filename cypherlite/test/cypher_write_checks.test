@@ -221,4 +221,56 @@ do_execsql_test write-checks-4.8 {
   MATCH (n:RepeatedMergeRollback) RETURN count(n);
 } {0}
 
+# type(r) remains readable on a deleted relationship across WITH, materialization,
+# OPTIONAL MATCH, CALL { } and EXISTS { }, while null stays null.
+do_execsql_test write-checks-5.0 {
+  .open :memory:
+  CREATE (:A)-[:T]->(:B);
+  MATCH ()-[r:T]->() DELETE r RETURN type(r);
+} {T}
+
+do_execsql_test write-checks-5.1 {
+  .open :memory:
+  CREATE (:A)-[:T]->(:B);
+  MATCH ()-[r:T]->() DELETE r WITH r AS r2, count(*) AS c RETURN type(r2), c;
+} {T 1}
+
+do_execsql_test write-checks-5.2 {
+  .open :memory:
+  CREATE (:A)-[:T]->(:B);
+  MATCH ()-[r:T]->() DELETE r
+  UNWIND [1] AS u CREATE (:C)
+  OPTIONAL MATCH (x:Absent)
+  CALL { WITH r RETURN type(r) AS ty }
+  RETURN type(r), ty, EXISTS { WITH 1 AS k WHERE type(r) = 'T' RETURN k };
+} {T T true}
+
+do_execsql_test write-checks-5.3 {
+  .open :memory:
+  OPTIONAL MATCH ()-[r:T]->() DELETE r RETURN type(r) IS NULL;
+} {true}
+
+# CREATE relationship pattern referencing a node held in a value variable.
+do_execsql_test write-checks-5.4 {
+  .open :memory:
+  CREATE (a:A {k: 1}), (b:B {k: 2});
+  MATCH (a:A), (b:B)
+  WITH [a][0] AS na, CASE WHEN b.k = 2 THEN b ELSE null END AS nb
+  CREATE (na)-[r:LINK {v: 7}]->(nb)
+  RETURN type(r), r.v;
+  MATCH (:A)-[:LINK]->(:B) RETURN count(*);
+} {LINK 7 1}
+
+do_catchsql_test write-checks-5.5 {
+  .open :memory:
+  WITH 42 AS not_a_node
+  CREATE (not_a_node)-[:LINK]->(:B);
+} {1 {SyntaxError: Variable `not_a_node` already declared}}
+
+do_catchsql_test write-checks-5.6 {
+  .open :memory:
+  WITH [42][0] AS not_a_node
+  CREATE (not_a_node)-[:LINK]->(:B);
+} {1 {TypeError: CREATE expects a node, but got INTEGER NOT NULL}}
+
 finish_test
