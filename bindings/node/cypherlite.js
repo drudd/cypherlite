@@ -74,7 +74,10 @@ class Database {
   /* Run one or more statements; return the rows of the last one that
    * returns rows, as objects keyed by column name. */
   query(text, params = {}) {
-    const args = [this.file, '-json', '-bail', '-cmd', '.parameter init'];
+    /* -safe: the shell refuses the SQL functions and dot-commands that
+     * reach outside the database (writefile(), .shell, ATTACH, ...), so
+     * query text, which may be plain SQL, cannot use them either. */
+    const args = [this.file, '-safe', '-json', '-bail', '-cmd', '.parameter init'];
     for (const [name, value] of Object.entries(params)) {
       /* The name goes into a dot-command as is (the value is encoded), so
        * a quote in it could end the command early and run SQL. */

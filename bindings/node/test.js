@@ -60,3 +60,10 @@ test('query text is never a shell command or script', () => {
   assert.deepStrictEqual(db.query("MATCH (n) RETURN count(n) AS c"), [{ c: 0 }]);
   assert.throws(() => db.query("SELECT * FROM ran"), /no such table/);
 });
+
+test('query text that is plain SQL cannot reach the shell-only functions', () => {
+  const db = freshDb();
+  const out = path.join(path.dirname(db.file), 'sql-write.txt');
+  assert.throws(() => db.query(`SELECT writefile('${out}', 'x')`), /safe mode/);
+  assert.strictEqual(fs.existsSync(out), false);
+});

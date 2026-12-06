@@ -35,6 +35,7 @@ foreach {call name} {
   {shell_putsnl('x')}                          shell_putsnl
   {usleep(1000)}                               usleep
   {cypher_sql('RETURN 1')}                     cypher_sql
+  {sqlite_expert_rem(1, 2)}                    sqlite_expert_rem
 } {
   do_catchsql_test unsafe-1.$n "RETURN $call AS r;" \
     [list 1 "SyntaxError: Unknown function '$name'"]

@@ -21,8 +21,10 @@ Each release's binaries for Windows and Linux are on the
   arbitrary SQL with `cypher_exec()` and the token that `EXPLAIN` shows.
   Functions registered `SQLITE_DIRECTONLY` are refused as well.
 - The Node.js binding rejects parameter names that are not identifiers (a
-  quote in a name could run SQL in the shell) and no longer lets query text
-  run as a shell dot-command or script.
+  quote in a name could run SQL in the shell), no longer lets query text
+  run as a shell dot-command or script, and runs the shell in safe mode, so
+  plain SQL text cannot call `writefile()` and the like either. Safe mode
+  also refuses `ATTACH` and `DETACH` through the binding.
 
 ## [0.2.0] - 2026-12-05
 

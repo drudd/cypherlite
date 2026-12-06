@@ -441,7 +441,8 @@ static void emitArgs(Translator *t, CypherStr *o, CypherExpr *e, int iFirst){
 ** writefile() and realpath() use the file system, edit() runs a program,
 ** sha1_query()/sha3_query() run an SQL string (which could call any of the
 ** others), the shell_*() helpers reveal the user, host and paths or write
-** to the output, and usleep() stalls the process. cypher_exec() runs the
+** to the output, sqlite_expert_*() belong to the shell's .expert, and
+** usleep() stalls the process. cypher_exec() runs the
 ** scripts the translator writes; its token stops a forged script, but
 ** EXPLAIN shows the token. Any function registered SQLITE_DIRECTONLY is
 ** refused too: its author marked it unsafe outside top-level SQL, and that
@@ -457,6 +458,7 @@ static int isUnsafeSqlFunc(Translator *t, const char *zName){
     if( sqlite3_stricmp(zName, azUnsafe[i])==0 ) return 1;
   }
   if( sqlite3_strnicmp(zName, "shell_", 6)==0 ) return 1;
+  if( sqlite3_strnicmp(zName, "sqlite_expert_", 14)==0 ) return 1;
   /* pragma_function_list may be compiled out; then the names above are
   ** the whole check. */
   if( sqlite3_prepare_v2(t->p->db, "SELECT 1 FROM pragma_function_list"
