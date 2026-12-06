@@ -11,12 +11,6 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
-### Fixed
-
-- Type errors for a list of maps, nodes or relationships set as a property
-  (`SET n.key = [{...}]`; `CREATE` and `SET n = {...}` / `SET n += {...}`
-  still accept one), a node or relationship as a predicate (`WHERE n`), and
-  a property of a path.
 ### Added
 
 - `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
@@ -32,6 +26,10 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- Type errors for a list of maps, nodes or relationships set as a property
+  (`SET n.key = [{...}]`; `CREATE` and `SET n = {...}` / `SET n += {...}`
+  still accept one), a node or relationship as a predicate (`WHERE n`), and
+  a property of a path.
 - An expression that aggregates may use outside its aggregating functions only
   grouping keys that are variables or property accesses
   (`AmbiguousAggregationExpression`), and `ORDER BY` after `DISTINCT` or
