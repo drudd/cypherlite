@@ -113,6 +113,9 @@ jobs:
     name: Windows (MSVC) - core and tutorial tests
     runs-on: windows-latest
     steps:
+      - name: Preserve SQLite source bytes on checkout
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - uses: ilammy/msvc-dev-cmd@v1

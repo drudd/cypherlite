@@ -8,6 +8,13 @@ code follows, and how changes and releases are made.
 You need a C compiler and Tcl (`tclsh`). See [Building](README.md#building)
 in the README for the details on each platform.
 
+On Windows, preserve upstream line endings when cloning. SQLite verifies
+the file bytes when it computes its source ID.
+
+```sh
+git clone --config core.autocrlf=false https://github.com/faridani/cypherlite.git
+```
+
 ```sh
 make            # Windows: nmake /f Makefile.msc
 make test       # all test suites
