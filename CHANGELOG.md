@@ -11,6 +11,14 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- A write no longer stores values that the rest of the query does not use.
+  Deleting or updating nodes through a collected list that is not used after
+  `UNWIND` copied the whole list into every row, which took time and space
+  quadratic in its length: deleting 2,000 nodes that way took about a second,
+  and now takes a few milliseconds.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility

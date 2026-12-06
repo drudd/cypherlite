@@ -61,6 +61,13 @@ struct Var {
   const char *zPathLength; /* Named path: hop-count SQL, or "" after materialization */
 };
 
+/* A name in the query text and where it last appears; see srcIndex(). */
+typedef struct SrcName SrcName;
+struct SrcName {
+  const char *z;     /* the last occurrence */
+  int n;             /* its length */
+};
+
 typedef struct Translator Translator;
 struct Translator {
   CypherParse *p;
@@ -93,6 +100,12 @@ struct Translator {
   char **azProcOut;   /* the variables a CALL procedure YIELDed */
   int nProcOut;
   char *zRawReturn;   /* the final RETURN's plain SELECT (see compileReturn) */
+  CypherClause *pCur; /* the top-level clause being compiled */
+  int bSrcIndexed;    /* srcIndex() has run */
+  SrcName *aSrcName;  /* each name in the query text, by name: see srcIndex() */
+  int nSrcName;
+  const char *zLastStar;  /* the last * that projects every variable, or NULL */
+  const char *zSrcEnd;    /* the end of the query text */
 };
 
 typedef struct Col Col;
@@ -2089,13 +2102,187 @@ static char *selectCarried(Translator *t, Var **apVar, int n, const char *zExtra
   return strTake(t, &o);
 }
 
-/* Close the current block, keeping every carried variable. */
+/* The next token of the Cypher text at *pz, for the index below. Sets
+** *pzTok and *pn to its text and returns its kind: 'n' a name or keyword,
+** 'q' a `quoted` name (without the backticks), 's' a string, 'p' a
+** parameter, 'x' anything else, or 0 at the end. Comments, strings and
+** names are recognised as the lexer (cypher_tokenize.c) does. A number is
+** only its leading digits, so that "0..n" or "1RETURN" yields the name
+** after it: splitting a token here can add a mention, never hide one. */
+static int srcToken(const char **pz, const char **pzTok, int *pn){
+  const char *z = *pz;
+  int k;
+  for(;;){
+    while( *z==' ' || *z=='\t' || *z=='\r' || *z=='\n' ) z++;
+    if( z[0]=='/' && z[1]=='/' ){
+      while( *z && *z!='\n' ) z++;
+    }else if( z[0]=='/' && z[1]=='*' ){
+      z += 2;
+      while( *z && !(z[0]=='*' && z[1]=='/') ) z++;
+      if( *z ) z += 2;
+    }else{
+      break;
+    }
+  }
+  *pzTok = z;
+  if( *z==0 ){
+    k = 0;
+  }else if( isalpha((unsigned char)*z) || *z=='_' || *z=='$' ){
+    k = *z=='$' ? 'p' : 'n';
+    if( *z=='$' ) z++;
+    while( isalnum((unsigned char)*z) || *z=='_' ) z++;
+  }else if( isdigit((unsigned char)*z) ){
+    k = 'x';
+    while( isdigit((unsigned char)*z) ) z++;
+  }else if( *z=='`' ){
+    k = 'q';
+    *pzTok = ++z;
+    while( *z && *z!='`' ) z++;
+    *pn = (int)(z - *pzTok);
+    if( *z ) z++;
+    *pz = z;
+    return k;
+  }else if( *z=='\'' || *z=='"' ){
+    char q = *z++;
+    k = 's';
+    while( *z && *z!=q ){
+      z += (z[0]=='\\' && z[1]) ? 2 : 1;
+    }
+    if( *z ) z++;
+  }else{
+    k = 'x';
+    z++;
+  }
+  *pn = (int)(z - *pzTok);
+  *pz = z;
+  return k;
+}
+
+/* Order SrcName entries by text, then by position. */
+static int srcNameCmp(const char *zA, int nA, const char *zB, int nB){
+  if( nA!=nB ) return nA<nB ? -1 : 1;
+  return memcmp(zA, zB, nA);
+}
+static int srcNameSort(const void *pA, const void *pB){
+  const SrcName *a = (const SrcName*)pA, *b = (const SrcName*)pB;
+  int c = srcNameCmp(a->z, a->n, b->z, b->n);
+  if( c ) return c;
+  return a->z < b->z ? -1 : (a->z > b->z);
+}
+
+/* Index the query text once: for each name, where it last appears, and
+** where the last * that imports or projects every variable appears (WITH
+** *, RETURN [DISTINCT] *, YIELD *, CALL (*)). A name counts wherever it
+** appears as a name, also as a property key, a label or in another
+** scope: the index may keep a variable that is not used, never drop one
+** that is. */
+static void srcIndex(Translator *t){
+  const char *z = t->p->zSrc, *zTok, *zPrev = 0, *zPrev2 = 0;
+  int n, nPrev = 0, nPrev2 = 0, k, nAlloc = 0, i, j;
+  SrcName *a = 0;
+  t->bSrcIndexed = 1;
+  if( z==0 ) return;
+  while( (k = srcToken(&z, &zTok, &n))!=0 ){
+    if( k=='n' || k=='q' ){
+      if( t->nSrcName>=nAlloc ){
+        SrcName *aNew;
+        nAlloc = nAlloc ? nAlloc*2 : 64;
+        aNew = (SrcName*)cypherAlloc(t->p, sizeof(SrcName)*nAlloc);
+        if( aNew==0 ) return;
+        if( a ) memcpy(aNew, a, sizeof(SrcName)*t->nSrcName);
+        a = aNew;
+      }
+      a[t->nSrcName].z = zTok;
+      a[t->nSrcName].n = n;
+      t->nSrcName++;
+    }else if( n==1 && zTok[0]=='*' && zPrev ){
+      if( (nPrev==4 && sqlite3_strnicmp(zPrev, "WITH", 4)==0)
+       || (nPrev==6 && sqlite3_strnicmp(zPrev, "RETURN", 6)==0)
+       || (nPrev==8 && sqlite3_strnicmp(zPrev, "DISTINCT", 8)==0)
+       || (nPrev==5 && sqlite3_strnicmp(zPrev, "YIELD", 5)==0)
+       || (nPrev==1 && zPrev[0]=='(' && zPrev2
+           && nPrev2==4 && sqlite3_strnicmp(zPrev2, "CALL", 4)==0) ){
+        t->zLastStar = zTok;
+      }
+    }
+    zPrev2 = zPrev; nPrev2 = nPrev;
+    zPrev = zTok; nPrev = n;
+  }
+  t->zSrcEnd = z;
+  if( a==0 ) return;
+  /* Sort, then keep the last occurrence of each name. */
+  qsort(a, t->nSrcName, sizeof(SrcName), srcNameSort);
+  for(i=j=0; i<t->nSrcName; i++){
+    if( i+1<t->nSrcName && srcNameCmp(a[i].z, a[i].n, a[i+1].z, a[i+1].n)==0 ) continue;
+    a[j++] = a[i];
+  }
+  t->nSrcName = j;
+  t->aSrcName = a;
+}
+
+/* Is zName named at or after z in the query text? */
+static int srcNamedFrom(Translator *t, const char *zName, const char *z){
+  int lo = 0, hi = t->nSrcName-1, n = (int)strlen(zName);
+  while( lo<=hi ){
+    int mid = (lo+hi)/2;
+    int c = srcNameCmp(t->aSrcName[mid].z, t->aSrcName[mid].n, zName, n);
+    if( c==0 ) return t->aSrcName[mid].z >= z;
+    if( c<0 ) lo = mid+1; else hi = mid-1;
+  }
+  return 0;
+}
+
+/* Write mode: can value variables that the rest of the query never names
+** be left out of the stored rows? Only at the top level of the query
+** (not inside CALL { } or FOREACH, whose rows are saved and restored),
+** and not when a later * might project them. */
+static int canDropDead(Translator *t){
+  const char *z = t->pCur ? t->pCur->zSrc : 0;
+  if( !t->bWrite || z==0 || t->nCall || t->nSave ) return 0;
+  if( !t->bSrcIndexed ) srcIndex(t);
+  if( tFailed(t) || t->zSrcEnd==0 || z<t->p->zSrc || z>=t->zSrcEnd ) return 0;
+  return t->zLastStar==0 || t->zLastStar<z;
+}
+
+/* Is v a value variable (a list, map or scalar, not a node, relationship
+** or path) that is not named anywhere from the current clause on? It need
+** not be stored. Storing it copies it into every row, which is quadratic
+** for a collected list that UNWIND then turns into rows. */
+static int isDeadValue(Translator *t, Var *v){
+  return v->eKind==VK_VALUE && !v->bHidden && !v->bShadow && !v->bOuter
+      && v->zPathLength==0 && v->zName[0]!=' '
+      && !srcNamedFrom(t, v->zName, t->pCur->zSrc);
+}
+
+/* Close the current block, keeping every carried variable. In write mode,
+** a value variable that is no longer used is not stored, but it stays in
+** scope as NULL, so that declaring the name again is still an error. */
 static void materialize(Translator *t){
   Col *aCol;
-  Var **apVar;
+  Var **apVar, **apDead = 0;
   int n = carriedCols(t, &aCol, &apVar);
-  char *zSel = selectCarried(t, apVar, n, 0);
+  int nDead = 0, i, k;
+  char *zSel;
+  if( n>0 && canDropDead(t) ){
+    apDead = (Var**)cypherAlloc(t->p, sizeof(Var*)*n);
+    if( apDead==0 ) return;
+    for(i=k=0; i<n; i++){
+      if( isDeadValue(t, apVar[i]) ){
+        apDead[nDead++] = apVar[i];
+      }else{
+        aCol[k] = aCol[i];
+        apVar[k] = apVar[i];
+        k++;
+      }
+    }
+    n = k;
+  }
+  zSel = selectCarried(t, apVar, n, 0);
   stageFrom(t, zSel, aCol, n);
+  for(i=0; i<nDead; i++){
+    Var *v = scopeAdd(t, apDead[i]->zName, "NULL", VK_VALUE);
+    if( v ) v->bNotNode = 1;
+  }
 }
 
 /* Write mode: make sure the current rows are the stored rows. */
@@ -3853,10 +4040,23 @@ static char *compileReturn(Translator *t, CypherProjList *pj){
   return zFinal;
 }
 
+static char *compilePartClauses(Translator*, CypherClause*, CypherClause*, int);
+
+/* Compile the clauses pFirst up to pEnd. t->pCur (see canDropDead) is
+** restored afterwards, so that a nested part does not leave it pointing
+** into the middle of the enclosing clause. */
 static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd, int bInner){
+  CypherClause *pCur0 = t->pCur;
+  char *zFinal = compilePartClauses(t, pFirst, pEnd, bInner);
+  t->pCur = pCur0;
+  return zFinal;
+}
+
+static char *compilePartClauses(Translator *t, CypherClause *pFirst, CypherClause *pEnd, int bInner){
   CypherClause *c;
   char *zFinal = "";
   for(c=pFirst; c!=pEnd && !tFailed(t); c=c->pNext){
+    if( !bInner ) t->pCur = c;
     if( bInner==2 && !isWriteClause(c->eClause) && c->eClause!=CYPH_CLAUSE_FOREACH ){
       cypherParseError(t->p, "FOREACH may contain only update clauses");
       return 0;

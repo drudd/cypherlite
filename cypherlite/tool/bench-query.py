@@ -1,4 +1,5 @@
-"""Time list reads and comparisons, projections, paths and the first graph write.
+"""Time list reads and comparisons, projections, paths, writes over collected lists
+and the first graph write.
 
 Run with Python 3. Set CYPHERLITE_LIB to select a different shared library.
 """
@@ -72,6 +73,21 @@ def benchmark_comparisons(db):
         print(f"{label} (32 pairs): {median(samples[1:]):.3f} ms", flush=True)
 
 
+def benchmark_collected_delete():
+    # The collected list is not used after UNWIND. Each sample gets a fresh
+    # database, and creating its nodes is not timed.
+    count = 2000
+    query = ("MATCH (y:Item) WITH collect(y) AS ys UNWIND ys AS y "
+             "DETACH DELETE y RETURN count(*)")
+    samples = []
+    for _ in range(10):
+        with cypherlite.connect(":memory:") as db:
+            db.execute(f"UNWIND range(1,{count}) AS i CREATE (:Item {{i:i}})")
+            samples.append(sample(db, query, None, count))
+    print(f"Delete {count:,} nodes through a collected list: "
+          f"{median(samples[1:]):.3f} ms", flush=True)
+
+
 def main():
     # Encode once so changes in Python's JSON encoder do not affect the timing.
     params = {"items": json.dumps(list(range(10_000)), separators=(",", ":"))}
@@ -96,6 +112,7 @@ def main():
         print(f"10,000 distinct integers through WITH: {median(samples[1:]):.3f} ms", flush=True)
         benchmark_comparisons(db)
         benchmark_paths(db)
+    benchmark_collected_delete()
 
     samples = []
     for _ in range(55):
