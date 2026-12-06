@@ -448,6 +448,42 @@ static void emitArgs(Translator *t, CypherStr *o, CypherExpr *e, int iFirst){
   }
 }
 
+/* Is zName an SQL function that a Cypher query must not call? These have
+** effects outside the database: load_extension() loads native code;
+** fts3_tokenizer() takes a raw pointer; the shell's readfile(),
+** writefile() and realpath() use the file system, edit() runs a program,
+** sha1_query()/sha3_query() run an SQL string (which could call any of the
+** others), the shell_*() helpers reveal the user, host and paths or write
+** to the output, sqlite_expert_*() belong to the shell's .expert, and
+** usleep() stalls the process. cypher_exec() runs the
+** scripts the translator writes; its token stops a forged script, but
+** EXPLAIN shows the token. Any function registered SQLITE_DIRECTONLY is
+** refused too: its author marked it unsafe outside top-level SQL, and that
+** also covers such functions a host application or extension adds. */
+static int isUnsafeSqlFunc(Translator *t, const char *zName){
+  static const char *const azUnsafe[] = {
+    "load_extension", "fts3_tokenizer", "readfile", "writefile", "realpath",
+    "edit", "sha1_query", "sha3_query", "usleep", "cypher_exec", 0
+  };
+  sqlite3_stmt *pStmt = 0;
+  int i, bUnsafe = 0;
+  for(i=0; azUnsafe[i]; i++){
+    if( sqlite3_stricmp(zName, azUnsafe[i])==0 ) return 1;
+  }
+  if( sqlite3_strnicmp(zName, "shell_", 6)==0 ) return 1;
+  if( sqlite3_strnicmp(zName, "sqlite_expert_", 14)==0 ) return 1;
+  /* pragma_function_list may be compiled out; then the names above are
+  ** the whole check. */
+  if( sqlite3_prepare_v2(t->p->db, "SELECT 1 FROM pragma_function_list"
+        " WHERE name = lower(?1) AND (flags & ?2)<>0", -1, &pStmt, 0)==SQLITE_OK ){
+    sqlite3_bind_text(pStmt, 1, zName, -1, SQLITE_STATIC);
+    sqlite3_bind_int(pStmt, 2, SQLITE_DIRECTONLY);
+    bUnsafe = sqlite3_step(pStmt)==SQLITE_ROW;
+  }
+  sqlite3_finalize(pStmt);
+  return bUnsafe;
+}
+
 static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   const char *zFn = e->zStr;
   CypherExpr *a0 = arg(e, 0);
@@ -748,6 +784,15 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
       cypherStrAppend(o, ")", 1);
       return;
     }
+  }
+
+  /* SQL functions that reach outside the database are never passed
+  ** through: a Cypher query must not read or write files, run programs,
+  ** load code or run SQL of its own. The cypherlite shell, which the
+  ** Node.js binding runs for every query, registers several of them. */
+  if( isUnsafeSqlFunc(t, zFn) ){
+    cypherParseError(t->p, "Unknown function '%s'", zFn);
+    return;
   }
 
   /* Anything else is passed to SQL under its own name, so avg, min, max,

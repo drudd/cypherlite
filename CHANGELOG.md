@@ -11,6 +11,20 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Security
+
+- A Cypher query can no longer call SQL functions that reach outside the
+  database. Cypher passes unknown function names to SQL, so through the
+  `cypherlite` shell, which the Node.js binding runs, a query could read and
+  write files (`readfile()`, `writefile()`), run a program (`edit()`) or load
+  native code (`load_extension()`), and through any connection it could run
+  arbitrary SQL with `cypher_exec()` and the token that `EXPLAIN` shows.
+  Functions registered `SQLITE_DIRECTONLY` are refused as well.
+- The Node.js binding rejects parameter names that are not identifiers (a
+  quote in a name could run SQL in the shell), no longer lets query text
+  run as a shell dot-command or script, and runs the shell in safe mode, so
+  plain SQL text cannot call `writefile()` and the like either. Safe mode
+  also refuses `ATTACH` and `DETACH` through the binding.
 ### Added
 
 - `DELETE` and `DETACH DELETE` accept any expression that holds a node, a
