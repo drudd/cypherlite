@@ -435,6 +435,26 @@ static void emitArgs(Translator *t, CypherStr *o, CypherExpr *e, int iFirst){
   }
 }
 
+/* Is zName an SQL function that a Cypher query must not call? These have
+** effects outside the database: load_extension() loads native code;
+** fts3_tokenizer() takes a raw pointer; the shell's readfile(),
+** writefile() and realpath() use the file system, edit() runs a program,
+** and sha1_query()/sha3_query() run an SQL string (which could call any
+** of the others). cypher_exec() runs the scripts the translator writes;
+** its token stops a forged script, but EXPLAIN shows the token, so a query
+** must not be able to call it either. */
+static int isUnsafeSqlFunc(const char *zName){
+  static const char *const azUnsafe[] = {
+    "load_extension", "fts3_tokenizer", "readfile", "writefile", "realpath",
+    "edit", "sha1_query", "sha3_query", "cypher_exec", 0
+  };
+  int i;
+  for(i=0; azUnsafe[i]; i++){
+    if( sqlite3_stricmp(zName, azUnsafe[i])==0 ) return 1;
+  }
+  return 0;
+}
+
 static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   const char *zFn = e->zStr;
   CypherExpr *a0 = arg(e, 0);
@@ -735,6 +755,15 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
       cypherStrAppend(o, ")", 1);
       return;
     }
+  }
+
+  /* SQL functions that reach outside the database are never passed
+  ** through: a Cypher query must not read or write files, run programs,
+  ** load code or run SQL of its own. The cypherlite shell, which the
+  ** Node.js binding runs for every query, registers several of them. */
+  if( isUnsafeSqlFunc(zFn) ){
+    cypherParseError(t->p, "Unknown function '%s'", zFn);
+    return;
   }
 
   /* Anything else is passed to SQL under its own name, so avg, min, max,

@@ -11,6 +11,15 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Security
+
+- A Cypher query can no longer call SQL functions that reach outside the
+  database. Cypher passes unknown function names to SQL, so through the
+  `cypherlite` shell, which the Node.js binding runs, a query could read and
+  write files (`readfile()`, `writefile()`), run a program (`edit()`) or load
+  native code (`load_extension()`), and through any connection it could run
+  arbitrary SQL with `cypher_exec()` and the token that `EXPLAIN` shows.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility
