@@ -203,7 +203,7 @@ static int ensureTable(sqlite3 *db, const char *zTable, const char *zKeyCols, in
   return rc;
 }
 
-int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave){
+int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave, int bNeedDel){
   int i;
   int rc = ensureTable(db, "cypher_rows", "rid INTEGER PRIMARY KEY, g INTEGER",
                        nRowCols<16 ? 16 : nRowCols);
@@ -218,6 +218,12 @@ int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave){
   if( rc==SQLITE_OK ){
     rc = sqlite3_exec(db, "CREATE TEMP TABLE IF NOT EXISTS cypher_keys("
                           "id INTEGER PRIMARY KEY, rid INTEGER) WITHOUT ROWID", 0, 0, 0);
+  }
+  /* temp.cypher_del: distinct (kind, id) targets extracted in one pass for
+  ** DELETE / DETACH DELETE of value expressions (kind 1 = node, 2 = rel). */
+  if( rc==SQLITE_OK && bNeedDel ){
+    rc = sqlite3_exec(db, "CREATE TEMP TABLE IF NOT EXISTS cypher_del("
+                          "kind INTEGER, id INTEGER, PRIMARY KEY(kind, id)) WITHOUT ROWID", 0, 0, 0);
   }
   /* temp.cypher_save1, 2, ...: rows set aside by FOREACH and CALL { } */
   for(i=1; i<=nSave && rc==SQLITE_OK; i++){

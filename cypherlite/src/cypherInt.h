@@ -131,6 +131,7 @@ struct CypherExpr {
   CypherExprList *pList;  /* function args, list elements, map values */
   char **azKeys;          /* for MAP: keys aligned with pList entries */
   CypherPattern *pPattern;/* for PATTERN */
+  CypherClause *pSub;     /* for full EXISTS / COUNT / COLLECT { ... } subqueries */
 };
 
 struct CypherExprList {
@@ -418,6 +419,7 @@ int cypherIsCypherKeyword(const char *z, int n);
 ** success; on error sets p->zErrMsg and returns a non-zero code.
 */
 int cypherParse(CypherParse *p);
+int cypherIsAggName(const char *zName);
 int cypherFiniteFloatLiteral(const char *z);
 int cypherJsonNumber(const char *z, int n, sqlite3_int64 *pInt, double *pReal);
 int cypherIntFloatCompare(sqlite3_int64 i, double r);
@@ -435,7 +437,7 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut);
 */
 int cypherTranslate(CypherParse *p, CypherStr *pOut);
 int cypherEnsureSchema(sqlite3 *db);
-int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave);
+int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave, int bNeedDel);
 
 /* Most value columns (c0..) a write may use in temp.cypher_rows and
 ** temp.cypher_out; the tables grow as needed (SQLite allows 2000). */
@@ -478,6 +480,7 @@ int cypherTemporalRegister(sqlite3 *db);
 sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);
 int cypherTemporalRank(sqlite3_value *v);
+int cypherTemporalTextRank(const char *z);
 int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq);
 void cypherTemporalSortKey(sqlite3_value *v, sqlite3_str *s);
 int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_value *b);

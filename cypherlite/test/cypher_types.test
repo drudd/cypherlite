@@ -464,4 +464,99 @@ do_execsql_test types-13.14 {
          any(x IN ['a', true] WHERE x ^ 2 IS NULL);
 } {true {["P2D","P4D"]} {["P1D"]} true}
 
+# --- Direct list slicing and tail() -----------------------------------------
+# Slicing and tail() call cypher_slice() directly without re-parsing the
+# entire array through json(cypher_list(...)).
+do_execsql_test types-14.0 {
+  SELECT cypher_sql('WITH $xs AS xs RETURN xs[1..4]') NOT LIKE '%json(cypher_list(%',
+         cypher_sql('WITH $xs AS xs RETURN tail(xs)') NOT LIKE '%json(cypher_list(%';
+} {1 1}
+
+do_execsql_test types-14.1 {
+  WITH [10, 20, 30, 40] AS xs
+  RETURN xs[1..3], xs[..2], xs[2..], xs[..], tail(xs), tail(tail(xs)),
+         xs[-3..-1], xs[-10..2], xs[-2..], xs[3..1], xs[0..0], xs[5..10],
+         [][0..2], tail([]);
+} {{[20,30]} {[10,20]} {[30,40]} {[10,20,30,40]} {[20,30,40]} {[30,40]} {[20,30]} {[10,20]} {[30,40]} {[]} {[]} {[]} {[]} {[]}}
+
+do_execsql_test types-14.2 {
+  WITH range(0, 9999) AS xs
+  RETURN xs[5..8], size(tail(xs)), head(tail(xs)), last(tail(xs)),
+         size(xs[9997..]), xs[-2..];
+} {{[5,6,7]} 9999 1 9999 3 {[9998,9999]}}
+
+# Parameterized JSON-array text (compact and with whitespace) slices cleanly
+# and emits compact JSON arrays.
+do_execsql_test types-14.3 {
+  .parameter init
+  REPLACE INTO temp.sqlite_parameters(key, value) VALUES('$xs', ' [ 10 , 20 , 30 , 40 ] ');
+  WITH $xs AS xs
+  RETURN xs[1..3], xs[2..], tail(xs), xs[-3..-1], xs[-2..], xs[0..1];
+} {{[20,30]} {[30,40]} {[20,30,40]} {[20,30]} {[30,40]} {[10]}}
+
+do_execsql_test types-14.4 {
+  .parameter init
+  REPLACE INTO temp.sqlite_parameters(key, value)
+    VALUES('$xs', ' [ {"a": 1, "b": [true, false, null]}, "x\n\u0041", -1.5e+2 ] ');
+  WITH $xs AS xs
+  RETURN size(xs[0..2]), xs[1..3][1], xs[0..1][0].b[1];
+} {2 -150.0 false}
+
+do_execsql_test types-14.5 {
+  WITH [1, 2, 3] AS xs
+  RETURN null[0..2], tail(null), xs[null..2], xs[0..null], xs[null..null],
+         xs[..null], xs[null..];
+} {{} {} {} {} {} {} {}}
+
+# Non-list values and non-integer bounds raise TypeError.
+do_catchsql_test types-14.6 {
+  WITH 123 AS x RETURN x[0..1];
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.7 {
+  WITH 'hello' AS x RETURN x[0..1];
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.8 {
+  WITH {a: 1} AS x RETURN tail(x);
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.9 {
+  WITH true AS x RETURN tail(x);
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.10 {
+  WITH [1, 2, 3] AS xs RETURN xs[1.5..2];
+} {1 {TypeError: list slice bounds must be integers}}
+
+do_catchsql_test types-14.11 {
+  WITH [1, 2, 3] AS xs RETURN xs[0..'2'];
+} {1 {TypeError: list slice bounds must be integers}}
+
+# Malformed JSON text that happens to start with '[' is rejected instead of
+# producing invalid JSON with the JSON subtype.
+foreach {id bad} {
+  a {[not json}
+  b {[foo]}
+  c {[1, 2}
+  d {[1, 2,]}
+  e {[1, 2] [3]}
+  f {[01]}
+  g {["\x"]}
+  h {[1,2]extra}
+} {
+  do_catchsql_test types-14.12.$id "
+    SELECT cypher_slice('$bad', 0, 2);
+  " {1 {TypeError: list slicing expects a list}}
+}
+
+do_catchsql_test types-14.13 {
+  SELECT cypher_slice('[bad]', 1);
+} {1 {TypeError: list slicing expects a list}}
+
+# Deeply nested untrusted JSON text stays within CYPHER_JSON_MAX_DEPTH.
+do_catchsql_test types-14.14 "
+  SELECT cypher_slice('[string repeat {[} 1005][string repeat {]} 1005]', 0, 1);
+" {1 {TypeError: list slicing expects a list}}
+
 finish_test

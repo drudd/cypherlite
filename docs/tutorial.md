@@ -1264,6 +1264,37 @@ RETURN p.name AS reader, average ORDER BY reader;
 ╰────────┴─────────╯
 ```
 
+`EXISTS { ... }`, `COUNT { ... }` and `COLLECT { ... }` evaluate full
+read subqueries (including `WITH`, `UNWIND`, `OPTIONAL MATCH`, `UNION`,
+`ORDER BY`, `LIMIT` and aggregation) as expressions:
+
+```cypher
+MATCH (p:Person)
+WHERE EXISTS {
+  MATCH (p)-[r:READ]->(b:Book)
+  WITH avg(r.rating) AS avg_rating
+  WHERE avg_rating >= 4.5
+  RETURN avg_rating
+}
+RETURN p.name AS reader,
+       COLLECT {
+         MATCH (p)-[r:READ]->(b:Book)
+         WITH b.title AS title, r.rating AS rating
+         ORDER BY rating DESC, title
+         RETURN title
+       } AS books
+ORDER BY reader;
+```
+
+```text
+╭────────┬────────────────────────╮
+│ reader │         books          │
+╞════════╪════════════════════════╡
+│ Ada    │ ["Dune"]               │
+│ Cleo   │ ["Neuromancer","Dune"] │
+╰────────┴────────────────────────╯
+```
+
 `FOREACH` runs updates for each element of a list. Mark everyone on the
 chain of friends from Ada to Dev, check, and remove the mark again:
 
@@ -1814,7 +1845,8 @@ Cypherlite runs every example in the openCypher 9 reference: every clause
 (`MATCH`, `OPTIONAL MATCH`, `MANDATORY MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CALL { }`,
 `CREATE`, `MERGE` with `ON CREATE`/`ON MATCH`, `SET`, `REMOVE`, `DELETE`,
 `DETACH DELETE`, `FOREACH`), named and shortest paths, list and pattern
-comprehensions, map projections, quantifiers, `reduce`, `EXISTS { }`,
+comprehensions, map projections, quantifiers, `reduce`, full read subqueries in
+`EXISTS { }`, `COUNT { }` and `COLLECT { }`,
 temporal values, and the string, list, number, statistics and conversion
 functions. The test suites measure exactly how much: run `make test` and open
 `build/cypherlite/test-report.md`, or see the latest results on the project's

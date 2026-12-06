@@ -171,15 +171,42 @@ static void resultJson(sqlite3_context *ctx, sqlite3_str *s){
 /* ------------------------------------------------------------------ */
 
 static void fnNode(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  sqlite3_str *s;
+  char zHead[48];
+  const char *zLab, *zProp;
+  int nHead, nLab, nProp;
+  sqlite3_uint64 nTot;
+  char *zOut, *p;
   (void)argc;
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
-  s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
-  sqlite3_str_appendf(s, "{\"_id\":%lld,\"_labels\":%s,\"_props\":%s}",
-      sqlite3_value_int64(argv[0]),
-      sqlite3_value_type(argv[1])==SQLITE_NULL ? "[]" : (const char*)sqlite3_value_text(argv[1]),
-      sqlite3_value_type(argv[2])==SQLITE_NULL ? "{}" : (const char*)sqlite3_value_text(argv[2]));
-  resultJson(ctx, s);
+  if( sqlite3_value_type(argv[1])==SQLITE_NULL ){
+    zLab = "[]"; nLab = 2;
+  }else{
+    zLab = (const char*)sqlite3_value_text(argv[1]);
+    if( zLab==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    nLab = sqlite3_value_bytes(argv[1]);
+  }
+  if( sqlite3_value_type(argv[2])==SQLITE_NULL ){
+    zProp = "{}"; nProp = 2;
+  }else{
+    zProp = (const char*)sqlite3_value_text(argv[2]);
+    if( zProp==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    nProp = sqlite3_value_bytes(argv[2]);
+  }
+  sqlite3_snprintf(sizeof(zHead), zHead, "{\"_id\":%lld,\"_labels\":",
+                   sqlite3_value_int64(argv[0]));
+  nHead = (int)strlen(zHead);
+  nTot = (sqlite3_uint64)nHead + (sqlite3_uint64)nLab + 10 + (sqlite3_uint64)nProp + 1;
+  zOut = (char*)sqlite3_malloc64(nTot + 1);
+  if( zOut==0 ){ sqlite3_result_error_nomem(ctx); return; }
+  p = zOut;
+  memcpy(p, zHead, (size_t)nHead); p += nHead;
+  memcpy(p, zLab, (size_t)nLab); p += nLab;
+  memcpy(p, ",\"_props\":", 10); p += 10;
+  memcpy(p, zProp, (size_t)nProp); p += nProp;
+  *p++ = '}';
+  *p = 0;
+  sqlite3_result_text64(ctx, zOut, nTot, sqlite3_free, SQLITE_UTF8);
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
 }
 
 static void fnRel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
