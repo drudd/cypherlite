@@ -428,9 +428,12 @@ proc tck::execute {shell steps} {
     }
   }
   if {[llength $params]} {
+    # Insert the values with SQL: ".parameter set" strips the quotes of
+    # a string, so that the string '1' would become the integer 1.
     append script ".parameter init\n"
     foreach {k v} $params {
-      append script ".parameter set \$$k [tck::param_sql $v]\n"
+      append script "REPLACE INTO temp.sqlite_parameters(key,value)\
+        VALUES([tck::sqlquote \$$k],[tck::param_sql $v]);\n"
     }
   }
   set ranges {}

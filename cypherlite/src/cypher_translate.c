@@ -879,9 +879,13 @@ static void checkExpr(Translator *t, CypherExpr *e){
     case CYPH_EXPR_IN:
       if( isLit(e->pRight, "ifsbm") ) typeError(t, "IN expects a list");
       break;
-    case CYPH_EXPR_PROP:
-      if( isLit(e->pLeft, "ifsbl") ) typeError(t, "property access needs a map, node or relationship");
+    case CYPH_EXPR_PROP: {
+      Var *v = exprVar(t, e->pLeft);
+      if( isLit(e->pLeft, "ifsbl") || (v && v->zPathLength) ){
+        typeError(t, "property access needs a map, node or relationship");
+      }
       break;
+    }
     case CYPH_EXPR_INDEX:
       if( isLit(e->pLeft, "ifsb") ) typeError(t, "expected a list or a map");
       else if( isLit(e->pLeft, "l") && isLit(e->pRight, "fsblm") ) typeError(t, "list index must be an integer");
@@ -1112,6 +1116,11 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
   int i;
   if( e==0 ){ cypherStrAppend(o, "NULL", 4); return; }
   checkExpr(t, e);
+  if( isEntity(exprVar(t, e)) ){
+    /* WHERE n, or WHERE (n): (n) alone is not a pattern predicate */
+    typeError(t, "expected a boolean, not a node or relationship");
+    return;
+  }
   switch( e->eOp ){
     case CYPH_EXPR_TRUE:  cypherStrAppend(o, "1", 1); return;
     case CYPH_EXPR_FALSE: cypherStrAppend(o, "0", 1); return;
@@ -3283,10 +3292,11 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
       if( si->eKind!=0 && isEntity(vv) ){
         cypherStrAppendf(&val, "json(%s.properties)", vv->zAlias);
       }else{
-        /* a map given as JSON text (a parameter) is read as a map */
-        if( si->eKind!=0 ) cypherStrAppend(&val, "json(", -1);
+        /* n.key = x: x must be a valid property value. n = x, n += x: a
+        ** map given as JSON text (a parameter) is read as a map. */
+        cypherStrAppend(&val, si->eKind!=0 ? "json(" : "cypher_propvalue(", -1);
         emitExpr(t, &val, si->pValue);
-        if( si->eKind!=0 ) cypherStrAppend(&val, ")", 1);
+        cypherStrAppend(&val, ")", 1);
       }
       cypherStrAppend(&val, ")", 1);
       emitBlockFiltered(t, &val, "s.rid = (SELECT k.rid FROM temp.cypher_keys k WHERE k.id = tgt.id)");
