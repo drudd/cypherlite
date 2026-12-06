@@ -117,4 +117,18 @@ do_execsql_test projscope-2.16 {
   MATCH (n:Sp) RETURN n.name ORDER BY n.age, n.name;
 } {b a c}
 
+# An alias whose original variable is still a grouping key, RETURN * and
+# WITH * with an aggregate, and a variable carried into CALL { }.
+do_execsql_test projscope-2.17 {
+  MATCH (n:Sp) RETURN DISTINCT n AS m ORDER BY n.name LIMIT 1;
+} {{{"_id":1,"_labels":["Sp"],"_props":{"name":"a","age":30}}}}
+
+do_execsql_test projscope-2.18 {
+  MATCH (n:Sp) WITH *, count(*) AS c RETURN n.name, c ORDER BY n.name;
+} {a 1 b 1 c 1}
+
+do_execsql_test projscope-2.19 {
+  MATCH (n:Sp) CALL (n) { RETURN n.age + count(*) AS v } RETURN n.name, v ORDER BY n.name;
+} {a 31 b 21 c 31}
+
 finish_test

@@ -2291,7 +2291,8 @@ static int isAggCall(CypherExpr *e){
   return e->eOp==CYPH_EXPR_FUNC && (isAggName(e->zStr) || e->iVal==1);
 }
 
-/* Are a and b the same expression? Unsure means no. */
+/* Are a and b the same expression? False only when the trees differ:
+** every field is compared. */
 static int exprSame(CypherExpr *a, CypherExpr *b){
   int i;
   if( a==0 || b==0 ) return a==b;
