@@ -246,7 +246,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **538/538 tests**. Its multigraph cases cross-check Cypher
+The core suite passes **598/598 tests**. Its multigraph cases cross-check Cypher
 against SQL joins over parallel tracks, self-loops and an isolated stop. They
 also check path identity, traversal depth and nullable label predicates.
 [Multigraph tests](cypherlite/test/cypher_multigraph.test)
@@ -255,7 +255,7 @@ A separate time-zone test passes 43,018 checks across all 598 IANA zone
 names, using Python's `zoneinfo` as an independent implementation.
 [Time-zone checks](cypherlite/test/check_timezones.py)
 
-The Python binding passes **11/11 tests (100%)**, including 100 slice-bound
+The Python binding passes **16/16 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
 Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
