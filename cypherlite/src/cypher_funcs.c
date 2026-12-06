@@ -259,6 +259,41 @@ static void joResult(sqlite3_context *ctx, JOut *p){
   }
   if( p->z!=p->aSpace ) sqlite3_free(p->z);
 }
+
+/* cypher_listelem(x): x as it reads back from a list that joValue() wrote,
+** for quantifiers that evaluate a short list without building it. A float
+** keeps 15 significant digits, as JSON stores it, and any other string but
+** a NaN or JSON (a temporal, say) becomes a plain string. */
+static void fnListElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_value *v = argv[0];
+  (void)argc;
+  switch( sqlite3_value_type(v) ){
+    case SQLITE_FLOAT: {
+      char buf[48];
+      sqlite3_snprintf(sizeof(buf), buf, "%!0.15g", sqlite3_value_double(v));
+      sqlite3_result_double(ctx, strtod(buf, 0));
+      break;
+    }
+    case SQLITE_TEXT:
+      if( cypherIsNaN(v) ){
+        cypherResultNaN(ctx);
+      }else if( isJson(v) ){
+        sqlite3_result_value(ctx, v);
+        sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+      }else{
+        sqlite3_result_text(ctx, (const char*)sqlite3_value_text(v),
+                            sqlite3_value_bytes(v), SQLITE_TRANSIENT);
+      }
+      break;
+    case SQLITE_BLOB:
+      sqlite3_result_text(ctx, (const char*)sqlite3_value_text(v),
+                          sqlite3_value_bytes(v), SQLITE_TRANSIENT);
+      break;
+    default:
+      sqlite3_result_value(ctx, v);
+  }
+}
+
 static void fnJArray(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   JOut o;
   int i;
@@ -1760,6 +1795,7 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_contains",      2, DET|SQLITE_SUBTYPE, fnContains },
     { "cypher_list",          1, DET|SUB, fnList },
     { "cypher_jarray",       -1, DET|SUB, fnJArray },
+    { "cypher_listelem",      1, DET|SUB, fnListElem },
     { "cypher_jobject",      -1, DET|SUB, fnJObject },
     { "cypher_size",          1, DET|SQLITE_SUBTYPE, fnSize },
     { "cypher_right",         2, DET, fnRight },

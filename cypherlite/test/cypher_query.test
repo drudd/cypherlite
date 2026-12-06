@@ -425,11 +425,30 @@ do_execsql_test query-18.5 {
 } {6}
 
 do_execsql_test query-18.6 {
-  RETURN any(x IN [date('2024-01-01'), date('2024-01-02')] WHERE x > date('2024-01-01')),
-         any(x IN [0.0 / 0.0, 1] WHERE x = 1),
+  RETURN any(x IN [0.0 / 0.0, 1] WHERE x = 1),
          all(x IN [0.0 / 0.0, 1] WHERE x = x),
          any(x IN [true, false] WHERE x = 'true');
-} {true true false false}
+} {true false false}
+
+# A list of up to 8 elements is unrolled and a longer one is read from JSON;
+# both give the same answers for values that JSON changes (a float keeps 15
+# significant digits, a temporal becomes a string).
+do_test query-18.6.1 {
+  set q {
+    WITH date('2024-01-02') AS d, 0.1 + 0.2 AS f, {a: 0.1 + 0.2} AS m
+    RETURN any(x IN [@D] WHERE x > date('2024-01-01')),
+           any(x IN [@D] WHERE x = '2024-01-02'),
+           any(x IN [@F] WHERE x = 0.3), any(x IN [@F] WHERE x = f),
+           any(x IN [@M] WHERE x.a = 0.3), any(x IN [@L] WHERE x = 123456789.123456789)
+  }
+  set short [string map {@D d @F f @M m @L 123456789.123456789} $q]
+  set long [string map {@D d,d,d,d,d,d,d,d,d @F f,f,f,f,f,f,f,f,f @M m,m,m,m,m,m,m,m,m
+                        @L 123456789.123456789,1,2,3,4,5,6,7,8} $q]
+  set sqlShort [execsql "SELECT cypher_sql('[string map {' ''} $short]')"]
+  set sqlLong [execsql "SELECT cypher_sql('[string map {' ''} $long]')"]
+  list [expr {[execsql $short] eq [execsql $long]}] [llength [execsql $short]] \
+       [string match *json_each* $sqlShort] [string match *json_each* $sqlLong]
+} {1 6 0 1}
 
 do_execsql_test query-18.7 {
   MATCH (a:Person {name: 'Ann'}), (b:Person {name: 'Bob'})

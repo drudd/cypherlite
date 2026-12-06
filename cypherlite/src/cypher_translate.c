@@ -58,6 +58,7 @@ struct Var {
   int bShadow;       /* inside CALL { }: carried along, but not visible */
   int bOuter;        /* inside CALL { }: a variable of the enclosing query */
   int bNotNode;      /* VALUE: certainly not a node (a path, a literal, ...) */
+  int bInt;          /* VALUE: certainly an integer (an element of range()) */
   const char *zPathLength; /* Named path: hop-count SQL, or "" after materialization */
   char *zRelTypeVar; /* REL: hidden var name holding saved type after DELETE */
 };
@@ -1519,12 +1520,59 @@ static int quantElemSafe(CypherExpr *e){
   return !containsAgg(e) && quantPredBudget(e, 16)<=16;
 }
 
+/* An unrolled element is evaluated wherever the predicate reads it, so it
+** must be short and give the same value each time: no subquery, no random
+** or real-time function, and no user-defined function ("name"(...)). */
 static int quantElemSqlSafe(const char *z){
   return z && strlen(z)<=QUANT_ELEM_REPEAT_MAX
       && strstr(z, "SELECT")==0
       && strstr(z, "random(")==0
       && strstr(z, "randomblob(")==0
-      && strstr(z, "cypher_temporal_realtime(")==0;
+      && strstr(z, "cypher_temporal_realtime(")==0
+      && strstr(z, "\"(")==0;
+}
+
+/* Is e certainly an integer (or an error)? An integer literal, an element
+** of range(), and + - * / % of those. A name that a WITH alias may stand
+** for is not looked at. */
+static int isIntExpr(Translator *t, CypherExpr *e){
+  if( e==0 ) return 0;
+  switch( e->eOp ){
+    case CYPH_EXPR_INT:
+      return 1;
+    case CYPH_EXPR_VAR: {
+      Var *v;
+      if( t->pAliasProj && !t->bInAlias ){
+        int i;
+        for(i=0; i<t->pAliasProj->nItem; i++){
+          const char *zA = t->pAliasProj->apItem[i]->zAlias;
+          if( zA && strcmp(zA, e->zStr)==0 ) return 0;
+        }
+      }
+      v = scopeLookup(t, e->zStr);
+      return v && v->eKind==VK_VALUE && v->bInt;
+    }
+    case CYPH_EXPR_BINOP:
+      return (e->iOp=='+' || e->iOp=='-' || e->iOp=='*' || e->iOp=='/' || e->iOp=='%')
+          && isIntExpr(t, e->pLeft) && isIntExpr(t, e->pRight);
+    default:
+      return 0;
+  }
+}
+
+/* Does the value of e survive a trip through a JSON list unchanged? Other
+** elements go through cypher_listelem(), so that a short unrolled list
+** gives the same answer as a longer one read from JSON. */
+static int quantElemExact(Translator *t, CypherExpr *e){
+  switch( e->eOp ){
+    case CYPH_EXPR_NULL:
+    case CYPH_EXPR_TRUE:
+    case CYPH_EXPR_FALSE:
+    case CYPH_EXPR_STRING:
+      return 1;
+    default:
+      return isIntExpr(t, e);
+  }
 }
 
 static CypherExpr *resolveAliasExpr(Translator *t, CypherExpr *e, int *pbFromAlias){
@@ -1751,6 +1799,9 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
                 ok = 0;
                 break;
               }
+              if( !quantElemExact(t, pL->apExpr[k]) ){
+                azElem[k] = tPrintf(t, "cypher_listelem(%s)", azElem[k]);
+              }
             }
             t->bInAlias = bInAlias0;
             if( tFailed(t) ) return;
@@ -1794,7 +1845,7 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
         emitArgs(t, &args, pSrc, 0);
         t->bInAlias = bInAlias0;
         v = scopeAdd(t, e->zStr, tPrintf(t, "%s.value", zU), VK_VALUE);
-        if( v ) v->bNotNode = 1;
+        if( v ) v->bNotNode = v->bInt = 1;
         zP = predSql(t, e->pRight);
         t->nVar = nVar0;
         cypherStrAppendf(o, "(SELECT %s(%s) FROM cypher_range_each(%s) %s)",
@@ -3835,7 +3886,7 @@ static void compileUnwind(Translator *t, CypherClause *c){
     blkJoin(t, tPrintf(t, "cypher_range_each(%s) %s", strZ(&args), zU));
     cypherStrFree(&args);
     v = scopeAdd(t, c->zUnwindAlias, tPrintf(t, "%s.value", zU), VK_VALUE);
-    if( v ) v->bNotNode = 1;
+    if( v ) v->bNotNode = v->bInt = 1;
   }else{
     char *x, *elem = tPrintf(t, "cypher_elem(%s.type,%s.value)", zU, zU);
     int i, n = e && e->eOp==CYPH_EXPR_LIST && e->pList ? e->pList->nExpr : 0;
