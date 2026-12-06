@@ -531,6 +531,9 @@ char *cypherJsonOut(const char *z, int n, int *pn);
 int cypherCsvRegister(sqlite3 *db);
 int cypherCsvSetImportDir(sqlite3 *db, const char *zDir, char **pzErr);
 
+/* Native bidirectional BFS (cypher_bfs.c). */
+int cypherBfsRegister(sqlite3 *db);
+
 /*
 ** Identifier validator. Cypher allows letters, digits, and underscores
 ** in identifiers but we additionally enforce that translated SQL is

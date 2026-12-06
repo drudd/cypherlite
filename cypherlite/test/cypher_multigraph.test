@@ -212,4 +212,66 @@ do_execsql_test multigraph-5.10 {
          cypher_has_label(json_array('a"b','c'), 'a');
 } {1 1 0}
 
+# --- Native bidirectional / single-source BFS (cypher_bfs) edge cases -----------------------
+do_test multigraph-6.0 {
+  set sql [execsql {
+    SELECT cypher_sql('MATCH p=shortestPath((:Stop {code:''A''})-[:TRACK|FERRY*]->(:Stop {code:''C''})) RETURN length(p)');
+  }]
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH p=shortestPath((:Stop {code:'A'})-[:TRACK|FERRY*]->(:Stop {code:'C'}))
+    RETURN length(p);
+  }]
+  list [string match {*cypher_bfs(*} $sql] [string match {*VIRTUAL TABLE INDEX 3:*} $plan]
+} {1 1}
+
+# Multi-type and duplicate-type deduplication.
+do_execsql_test multigraph-6.1 {
+  MATCH p=allShortestPaths((:Stop {code:'A'})-[:TRACK|FERRY|TRACK*]->(:Stop {code:'C'}))
+  RETURN length(p), count(*);
+} {2 2}
+
+# Reverse single-source BFS (destination constrained, source unconstrained).
+do_execsql_test multigraph-6.2 {
+  MATCH p=allShortestPaths((s:Stop)-[:TRACK|FERRY*]->(:Stop {code:'C'}))
+  RETURN s.code AS src, length(p) AS hops, count(*) AS ways
+  ORDER BY src;
+} {A 2 2 B 1 1 C 3 2}
+
+# Undirected 4-cycle, 5-cycle, lollipop (must NOT reuse bridge), and directed cycle.
+do_execsql_test multigraph-6.3 {
+  CREATE (e0:Even {i:0})-[:E]->(:Even {i:1})-[:E]->(:Even {i:2})-[:E]->(:Even {i:3})-[:E]->(e0);
+  CREATE (o0:Odd {i:0})-[:O]->(:Odd {i:1})-[:O]->(:Odd {i:2})-[:O]->(:Odd {i:3})-[:O]->(:Odd {i:4})-[:O]->(o0);
+  CREATE (l0:Lolli {i:0})-[:L]->(lm:Lolli {i:1})-[:L]->(la:Lolli {i:2})-[:L]->(lb:Lolli {i:3})-[:L]->(lm);
+} {}
+
+do_execsql_test multigraph-6.4 {
+  MATCH p=allShortestPaths((a:Even {i:0})-[:E*]-(a))
+  RETURN length(p), count(*);
+} {4 2}
+
+do_execsql_test multigraph-6.5 {
+  MATCH p=allShortestPaths((a:Even {i:0})-[:E*]->(a))
+  RETURN length(p), count(*);
+} {4 1}
+
+do_execsql_test multigraph-6.6 {
+  MATCH p=allShortestPaths((a:Odd {i:0})-[:O*]-(a))
+  RETURN length(p), count(*);
+} {5 2}
+
+do_execsql_test multigraph-6.7 {
+  MATCH p=allShortestPaths((a:Lolli {i:0})-[:L*]-(a))
+  RETURN count(*);
+} {0}
+
+# Lollipop plus an asymmetric 5-cycle through l0 must skip the invalid lollipop
+# and find the true shortest simple cycle (l0-lm-lb-x5-x4-l0 and reverse).
+do_execsql_test multigraph-6.8 {
+  MATCH (l0:Lolli {i:0}), (lb:Lolli {i:3})
+  CREATE (l0)-[:L]->(:Lolli {i:4})-[:L]->(:Lolli {i:5})-[:L]->(lb);
+  MATCH p=allShortestPaths((a:Lolli {i:0})-[:L*]-(a))
+  RETURN length(p), count(*);
+} {5 2}
+
 finish_test

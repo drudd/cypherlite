@@ -3103,6 +3103,31 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
   static const char *const azDirFilter[] = {"", " AND e.src<>e.dst"};
   Var *pRelList = 0;
   const char *zW = newAlias(t, "w");
+  if( eShortest && rel->pProps==0 && rel->iMin<=1 ){
+    /* Native C bidirectional / single-source BFS via cypher_bfs(). */
+    CypherStr types;
+    int i;
+    cypherStrInit(&types);
+    if( rel->nType>0 ){
+      cypherStrAppend(&types, "[", 1);
+      for(i=0; i<rel->nType; i++){
+        const char *z;
+        if( i ) cypherStrAppend(&types, ",", 1);
+        cypherStrAppend(&types, "\"", 1);
+        for(z=rel->azTypes[i]; *z; z++){
+          if( *z=='\\' || *z=='"' ) cypherStrAppend(&types, "\\", 1);
+          cypherStrAppend(&types, z, 1);
+        }
+        cypherStrAppend(&types, "\"", 1);
+      }
+      cypherStrAppend(&types, "]", 1);
+    }
+    blkJoin(t, tPrintf(t, "cypher_bfs(%d,'%q',%d,%d,%d) %s",
+                       rel->eDir, strZ(&types), rel->iMin, rel->iMax, eShortest, zW));
+    cypherStrFree(&types);
+    blkWhere(t, tPrintf(t, "%s.st = %s.id", zW, zPrev));
+    blkWhere(t, tPrintf(t, "%s.en = %s.id", zW, zNext));
+  }else{
   CypherStr flt, sub;
   int i, d;
   int nDir = rel->eDir==0 ? 2 : 1;
@@ -3148,7 +3173,7 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
     const char *zTo = bRev ? "src" : "dst";
     cypherStrAppendf(&sub,
       " UNION ALL SELECT w.st, e.%s, w.depth+1, w.path||e.id||',', w.npath||e.%s||','"
-      " FROM %s_t w JOIN cypher_edges e ON e.%s = w.en WHERE %s%s AND instr(w.path, ','||e.id||',')=0",
+      " FROM %s_t w CROSS JOIN cypher_edges e ON e.%s = w.en WHERE %s%s AND instr(w.path, ','||e.id||',')=0",
       zTo, zTo, zW, zFrom, strZ(&flt), azDirFilter[d]);
     if( rel->iMax>=0 ) cypherStrAppendf(&sub, " AND w.depth < %d", rel->iMax);
     if( eShortest && rel->iMin<=1 ){
@@ -3186,6 +3211,7 @@ static const char *matchVarLength(Translator *t, CypherRelPat *rel,
   blkWhere(t, tPrintf(t, "%s.en = %s.id", zW, zNext));
   cypherStrFree(&flt);
   cypherStrFree(&sub);
+  }
   if( rel->zVar ){
     char *zWalkRels = tPrintf(t,
       "json((SELECT json_group_array(cypher_rel(e.id,e.type,e.src,e.dst,e.properties))"
