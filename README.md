@@ -258,7 +258,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **769/769 tests on Linux** and **767/767 on Windows**.
+The core suite passes **794/794 tests on Linux** and **792/792 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.

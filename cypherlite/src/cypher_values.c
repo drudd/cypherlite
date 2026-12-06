@@ -28,6 +28,7 @@
 **   cypher_bool(x)            SQL truth value -> Cypher boolean
 **   cypher_truthy(x)          Cypher value -> SQL truth value (for WHERE)
 **   cypher_eq(a, b)           Cypher a = b  (1, 0 or NULL)
+**   cypher_eqkey(x)           a lookup key, equal whenever cypher_eq() is 1
 **   cypher_cmp(a, b)          -1, 0, 1, or NULL if a and b are not comparable
 **   cypher_isnum(x), cypher_isstr(x)   1, 0, or NULL for NULL
 **   cypher_in(x, list)        Cypher x IN list
@@ -1006,6 +1007,55 @@ static void fnTypeRank(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 }
 
 /*
+** cypher_eqkey(x): a key that is equal (SQL =) for any two values that
+** Cypher's = calls equal, so that the translator can look values up in an
+** index and leave the exact test to cypher_eq(). A number gives its value
+** as a real (1 and 1.0 meet; an integer equal to a float converts to that
+** float exactly), a string its decoded text, a boolean one byte. Every other
+** kind gives one key per kind: coarse, but never wrong. Null gives null.
+*/
+static void fnEqKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  unsigned char c;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  switch( v.k ){
+    case K_NULL:
+      return;
+    case K_NUM:
+      sqlite3_result_double(ctx, v.bInt ? (double)v.i : v.r);
+      return;
+    case K_STRING:
+      if( !v.bJsonStr ){
+        sqlite3_result_text(ctx, v.z ? v.z : "", v.n, SQLITE_TRANSIENT);
+      }else if( v.n>=2 && memchr(v.z+1, '\\', v.n-2)==0 ){
+        sqlite3_result_text(ctx, v.z+1, v.n-2, SQLITE_TRANSIENT);
+      }else{
+        sqlite3_str *s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+        int n;
+        char *z;
+        jDecodeString(s, v.z, v.n);
+        n = sqlite3_str_length(s);
+        z = sqlite3_str_finish(s);
+        if( z==0 ){
+          if( n==0 ) sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
+          else sqlite3_result_error_nomem(ctx);
+          return;
+        }
+        sqlite3_result_text(ctx, z, n, sqlite3_free);
+      }
+      return;
+    case K_BOOL:
+      c = v.z[0]=='t';
+      sqlite3_result_blob(ctx, &c, 1, SQLITE_TRANSIENT);
+      return;
+    default:
+      c = (unsigned char)(0x10 + v.k);
+      sqlite3_result_blob(ctx, &c, 1, SQLITE_TRANSIENT);
+  }
+}
+
+/*
 ** An order-preserving byte key for x, for sorting lists element by element
 ** (other values sort correctly by type rank and their SQL value).
 ** Element keys are self-delimiting: a rank byte, then a big-endian number,
@@ -1647,6 +1697,7 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_isstr",    1, DET|SQLITE_SUBTYPE, fnIsStr },
     { "cypher_in",       2, DET|SQLITE_SUBTYPE, fnIn },
     { "cypher_typerank", 1, DET|SQLITE_SUBTYPE, fnTypeRank },
+    { "cypher_eqkey",    1, DET|SQLITE_SUBTYPE, fnEqKey },
     { "cypher_sortkey",  1, DET|SQLITE_SUBTYPE, fnSortKey },
     { "cypher_idlist",   2, DET|SQLITE_RESULT_SUBTYPE, fnIdList },
     { "cypher_length",   1, DET|SQLITE_SUBTYPE, fnLength },
