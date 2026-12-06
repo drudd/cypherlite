@@ -246,7 +246,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **609/609 tests**. Its multigraph cases cross-check Cypher
+The core suite passes **635/635 tests**. Its multigraph cases cross-check Cypher
 against SQL joins over parallel tracks, self-loops and an isolated stop. They
 also check path identity, traversal depth and nullable label predicates.
 [Multigraph tests](cypherlite/test/cypher_multigraph.test)
@@ -327,7 +327,7 @@ results the manual shows. Results as of this commit:
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 56.8% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 57.0% |
 
 Cypherlite compiles 3,536 of the 6,182 Kuzu queries. One dialect difference
 is `labels(r)` for a relationship. Cypher uses `type(r)` to return its type
@@ -377,8 +377,8 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 70.6% |
 | Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 100% |
-| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | **14,636** | **90.6%** | **76.4%** | **1,369** | **56.8%** |
+| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 58.6% |
+| **All** | **14,636** | **90.6%** | **76.4%** | **1,369** | **57.0%** |
 
 #### By query category and source
 
@@ -401,7 +401,7 @@ queries in that category.
 | Paths and variable length | 100% (342) | 49% (362) | 99% (200) | 40% (15) | 36% (14) | 100% (7) | 100% (4) | | 86% (7) | 0% (2) | 100% (3) | 100% (12) | 100% (11) | 100% (4) | 41.0% (78) |
 | List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 63% (35) |
 | `UNWIND` | 92.9% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 72.5% (51) |
-| Aggregation | 99.9% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
+| Aggregation | 99.9% (1370) | 89% (574) | 96% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
 | `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 59.7% (154) |
 | `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 65% (17) |
 | Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 16.3% (98) |
@@ -411,8 +411,8 @@ queries in that category.
 | Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 70.0% (50) | 86% (22) | 89% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 70.6% (143) |
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 100.0% (1) |
-| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
-| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **56.8%** |
+| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 59% (58) |
+| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **57.0%** |
 
 What the categories show:
 
