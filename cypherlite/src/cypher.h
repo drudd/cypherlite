@@ -21,7 +21,7 @@ extern "C" {
 ** Cypherlite's version, as in the VERSION file at the top of the repository
 ** (Semantic Versioning). SQL can read it with cypherlite_version().
 */
-#define CYPHERLITE_VERSION "0.2.0"
+#define CYPHERLITE_VERSION "0.3.0"
 
 /*
 ** Module entry point. Registers helper SQL functions used by translated

@@ -1847,9 +1847,9 @@ Cypherlite runs every example in the openCypher 9 reference: every clause
 `DETACH DELETE`, `FOREACH`), named and shortest paths, list and pattern
 comprehensions, map projections, quantifiers, `reduce`, full read subqueries in
 `EXISTS { }`, `COUNT { }` and `COLLECT { }`,
-temporal values, IEEE-754 `NaN` values (`0.0 / 0.0`, `isNaN()`, comparisons,
-sorting and stored properties), and the string, list, number, statistics and conversion
-functions. The test suites measure exactly how much: run `make test` and open
+temporal values, `NaN` (`0.0 / 0.0` stays `NaN` in comparisons, sorting,
+aggregates and stored properties), and the string, list, number, statistics
+and conversion functions. The test suites measure exactly how much: run `make test` and open
 `build/cypherlite/test-report.md`, or see the latest results on the project's
 GitHub Actions page.
 
