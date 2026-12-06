@@ -154,4 +154,43 @@ do_execsql_test keyed-4.4 {
   MATCH ()-[r:NEXT]->() RETURN count(*);
 } {3}
 
+# --- Persistent-index batch MATCH / MERGE --------------------------------------------------
+# When a declared index covers the lookup property, UNWIND ... MATCH and
+# UNWIND ... MERGE probe the persistent index directly instead of building an
+# automatic temporary index over every node with the label, while keeping exact
+# Cypher equality semantics across numbers, booleans, lists, dates, and null.
+do_test keyed-5.0 {
+  execsql {CREATE INDEX k_v FOR (n:K) ON (n.v);}
+  set plan [execsql {EXPLAIN QUERY PLAN UNWIND [1, 2] AS x MATCH (n:K {v: x}) RETURN n.v;}]
+  list [string match {*USING INDEX k_v*} $plan] [expr {![string match {*AUTOMATIC*INDEX*} $plan]}]
+} {1 1}
+
+do_test keyed-5.1 {
+  set xs {[date('2020-01-01'), '2020-01-01', 1, 1.0, '1', true, [1, 2], [1.0, 2],
+           null, 2.5, 'a"b\tc', 9007199254740992, 9007199254740993, 0.0/0.0]}
+  set a [execsql "UNWIND $xs AS x MATCH (n:K {v: x}) RETURN count(*);"]
+  set b [execsql "UNWIND $xs AS x MATCH (n:K) WHERE n.v = x RETURN count(*);"]
+  list [expr {$a == $b}] $a
+} {1 10}
+
+do_execsql_test keyed-5.2 {
+  UNWIND [true, 'true', 1, 1.0, [1.0, 2.0], null] AS x
+  MATCH (n:K {v: x}) RETURN valueType(n.v) ORDER BY valueType(n.v);
+} {{BOOLEAN NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {LIST<INTEGER NOT NULL> NOT NULL}}
+
+do_execsql_test keyed-5.3 {
+  UNWIND [10, 10, 11, 1, 1.0] AS x
+  MERGE (n:K {v: x})
+  ON CREATE SET n.made = true
+  RETURN x, n.made ORDER BY x;
+} {1 {} 1.0 {} 10 true 10 true 11 true}
+
+do_execsql_test keyed-5.4 {
+  MATCH (n:K) WHERE n.v IN [10, 11] RETURN n.v, count(*) ORDER BY n.v;
+} {10 1 11 1}
+
+do_execsql_test keyed-5.5 {
+  DROP INDEX k_v;
+} {}
+
 finish_test

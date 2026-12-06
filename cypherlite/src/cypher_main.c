@@ -549,9 +549,23 @@ int cypherIsCypherKeyword(const char *z, int n){
 
 static const char zConnKey[] = "org.cypherlite.connection";
 
+void cypherConnClearIdx(CypherConn *pConn){
+  int i;
+  if( pConn==0 ) return;
+  for(i=0; i<pConn->nIdx; i++){
+    sqlite3_free(pConn->aIdx[i].zName);
+    sqlite3_free(pConn->aIdx[i].zScope);
+    sqlite3_free(pConn->aIdx[i].zProp);
+  }
+  sqlite3_free(pConn->aIdx);
+  pConn->aIdx = 0;
+  pConn->nIdx = 0;
+}
+
 static void freeConn(void *p){
   CypherConn *pConn = (CypherConn*)p;
   sqlite3_free(pConn->zPropCols);
+  cypherConnClearIdx(pConn);
   sqlite3_free(pConn->zImportDir);
   sqlite3_free(pConn);
 }

@@ -141,15 +141,15 @@ do_execsql_test types-6.0 {
   CREATE INDEX item_name FOR (i:Item) ON (i.name);
   CREATE INDEX IF NOT EXISTS item_name FOR (i:Item) ON (i.name);
   SELECT sql FROM sqlite_schema WHERE name = 'item_name';
-} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name'))}}
+} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name')) WHERE cypher_has_label(labels,'Item')}}
 
 do_test types-6.1 {
   set plan [execsql {
     .eqp on
     MATCH (i:Item {name: 'b'}) RETURN i.n;
   }]
-  list [string match {*USING INDEX item_name*} $plan] [lindex $plan end]
-} {1 2}
+  list [string match {*USING INDEX item_name*} $plan] [expr {![string match {*cypher_node_labels*} $plan]}] [lindex $plan end]
+} {1 1 2}
 
 do_execsql_test types-6.2 {
   CREATE INDEX FOR ()-[r:LINK]-() ON (r.weight, r.kind);
@@ -192,6 +192,14 @@ do_execsql_test types-6.3 {
   CREATE (:Item {code: 'X1'});
   CREATE (:Other {code: 'X1'});
 } {}
+
+do_test types-6.3.1 {
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH (i:Item {code: 'X1'}) RETURN i.code;
+  }]
+  list [string match {*USING INDEX item_code*} $plan] [expr {![string match {*cypher_node_labels*} $plan]}]
+} {1 1}
 
 do_catchsql_test types-6.4 {
   CREATE (:Item {code: 'X1'});

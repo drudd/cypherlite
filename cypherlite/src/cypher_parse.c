@@ -2445,7 +2445,7 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
             strZ0(&cols));
         if( bRel ){
           cypherStrAppendf(pOut, " WHERE type = '%q'", zLabel);
-        }else if( bConstraint ){
+        }else{
           cypherStrAppendf(pOut, " WHERE cypher_has_label(labels,'%q')", zLabel);
         }
       }

@@ -1627,9 +1627,7 @@ MATCH (p:Person) WHERE p.name = 'Ada' RETURN p.born AS born;
 
 ```text
 QUERY PLAN
-|--SEARCH n1 USING INDEX person_name (<expr>=? AND rowid=?)
-`--LIST SUBQUERY 1
-   `--SEARCH cypher_node_labels USING PRIMARY KEY (label=?)
+`--SEARCH n1 USING INDEX person_name (<expr>=?)
 ╭──────╮
 │ born │
 ╞══════╡
@@ -1641,7 +1639,9 @@ QUERY PLAN
 .eqp off
 ```
 
-The plan also shows how `(p:Person)` is found: through
+`CREATE INDEX FOR (p:Person) ON (p.name)` creates a partial index scoped to
+`:Person` nodes, so SQLite seeks `person_name` directly without scanning
+`cypher_node_labels`. For queries without a property index, `(n:Label)` uses
 `cypher_node_labels`, a table of (label, node) pairs that Cypherlite keeps up
 to date, so that a label alone is enough to find nodes quickly.
 

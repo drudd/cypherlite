@@ -94,6 +94,7 @@ struct Translator {
   int nSlotMax;      /* write mode: most slots used at once */
   CypherExpr *pPreWhere;  /* WITH's WHERE, applied before the projection */
   CypherExpr *pSeedWhere; /* the WHERE of the MATCH being compiled */
+  CypherExpr *pOrderHint; /* first ORDER BY expr of following RETURN/WITH */
   int nCall;         /* depth of CALL { } subqueries being compiled */
   int nSave;         /* write mode: depth of saved rows (FOREACH, CALL) */
   char *zLastStage;  /* read mode: the SELECT of the latest stage */
@@ -2219,16 +2220,268 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
 /* Patterns                                                         */
 /* --------------------------------------------------------------- */
 
+/* Parse an SQL single-quoted string starting at *pp, unescaping '' into
+** zOut (capacity nOut). Advances *pp past the closing quote and returns 1
+** on success. */
+static int parseSqlQuoted(const char **pp, char *zOut, int nOut){
+  const char *p = *pp;
+  int n = 0;
+  if( *p!='\'' ) return 0;
+  p++;
+  while( *p ){
+    if( *p=='\'' ){
+      if( p[1]=='\'' ){
+        if( n+1<nOut ) zOut[n++] = '\'';
+        p += 2;
+        continue;
+      }
+      zOut[n] = 0;
+      *pp = p + 1;
+      return 1;
+    }
+    if( n+1<nOut ) zOut[n++] = *p;
+    p++;
+  }
+  return 0;
+}
+
+/* Parse a property expression in an index DDL: either
+** cypher_get(properties,'key') or "prop_key" / prop_key. */
+static int parseIdxProp(const char **pp, char *zKey, int nKey, int *pbPropCol){
+  const char *p = *pp;
+  while( *p==' ' || *p=='\t' ) p++;
+  if( sqlite3_strnicmp(p, "cypher_get(", 11)==0 ){
+    p += 11;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( sqlite3_strnicmp(p, "properties", 10)!=0 ) return 0;
+    p += 10;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( *p!=',' ) return 0;
+    p++;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( !parseSqlQuoted(&p, zKey, nKey) ) return 0;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( *p!=')' ) return 0;
+    *pp = p + 1;
+    *pbPropCol = 0;
+    return zKey[0]!=0;
+  }
+  if( *p=='"' ){
+    int n = 0;
+    p++;
+    if( strncmp(p, "prop_", 5)!=0 ) return 0;
+    p += 5;
+    while( *p ){
+      if( *p=='"' ){
+        if( p[1]=='"' ){
+          if( n+1<nKey ) zKey[n++] = '"';
+          p += 2;
+          continue;
+        }
+        zKey[n] = 0;
+        *pp = p + 1;
+        *pbPropCol = 1;
+        return n>0;
+      }
+      if( n+1<nKey ) zKey[n++] = *p;
+      p++;
+    }
+    return 0;
+  }
+  if( strncmp(p, "prop_", 5)==0 ){
+    int n = 0;
+    p += 5;
+    while( isalnum((unsigned char)*p) || *p=='_' ){
+      if( n+1<nKey ) zKey[n++] = *p;
+      p++;
+    }
+    zKey[n] = 0;
+    *pp = p;
+    *pbPropCol = 1;
+    return n>0;
+  }
+  return 0;
+}
+
+static void connAddIdx(CypherConn *pConn, int eKind, const char *zName,
+                       const char *zScope, const char *zProp, int bPropCol, int bUnique){
+  CypherIdx *aNew = (CypherIdx*)sqlite3_realloc(pConn->aIdx, (int)(sizeof(CypherIdx)*(pConn->nIdx+1)));
+  CypherIdx *pIdx;
+  if( aNew==0 ) return;
+  pConn->aIdx = aNew;
+  pIdx = &pConn->aIdx[pConn->nIdx];
+  memset(pIdx, 0, sizeof(*pIdx));
+  pIdx->eKind = eKind;
+  pIdx->zName = sqlite3_mprintf("%s", zName);
+  pIdx->zScope = zScope ? sqlite3_mprintf("%s", zScope) : 0;
+  pIdx->zProp = sqlite3_mprintf("%s", zProp);
+  pIdx->bPropCol = bPropCol;
+  pIdx->bUnique = bUnique;
+  if( pIdx->zName && pIdx->zProp && (zScope==0 || pIdx->zScope) ){
+    pConn->nIdx++;
+  }else{
+    sqlite3_free(pIdx->zName);
+    sqlite3_free(pIdx->zScope);
+    sqlite3_free(pIdx->zProp);
+  }
+}
+
+/* Parse one sqlite_schema index row for cypher_nodes or cypher_edges and
+** record it in pConn->aIdx if it matches a recognised property or
+** vertex-centric index shape. */
+static void parseSchemaIndexRow(CypherConn *pConn, const char *zName,
+                                const char *zTbl, const char *zSql){
+  const char *p = zSql, *zOn = 0;
+  int bUnique = 0, bPropCol = 0, depth;
+  char zProp[256], zScope[256];
+  if( zName==0 || zTbl==0 || zSql==0 ) return;
+  while( *p==' ' || *p=='\t' ) p++;
+  if( sqlite3_strnicmp(p, "CREATE", 6)!=0 ) return;
+  p += 6;
+  while( *p==' ' || *p=='\t' ) p++;
+  if( sqlite3_strnicmp(p, "UNIQUE", 6)==0 && isspace((unsigned char)p[6]) ){
+    bUnique = 1;
+    p += 6;
+  }
+  /* Find " ON " outside quotes. */
+  while( *p ){
+    if( *p=='"' || *p=='\'' ){
+      char q = *p++;
+      while( *p && *p!=q ){
+        if( *p==q && p[1]==q ) p += 2; else p++;
+      }
+      if( *p ) p++;
+      continue;
+    }
+    if( isspace((unsigned char)p[0]) && sqlite3_strnicmp(p+1, "ON", 2)==0
+     && isspace((unsigned char)p[3]) ){
+      zOn = p + 4;
+      break;
+    }
+    p++;
+  }
+  if( zOn==0 ) return;
+  p = zOn;
+  while( *p==' ' || *p=='\t' ) p++;
+  if( *p=='"' ){ p++; while( *p && *p!='"' ) p++; if( *p ) p++; }
+  else{ while( isalnum((unsigned char)*p) || *p=='_' ) p++; }
+  while( *p==' ' || *p=='\t' ) p++;
+  if( *p!='(' ) return;
+  p++;
+  if( strcmp(zTbl, "cypher_nodes")==0 ){
+    if( !parseIdxProp(&p, zProp, sizeof(zProp), &bPropCol) ) return;
+    /* Advance to the closing ')' of the index column list. */
+    depth = 1;
+    while( *p && depth>0 ){
+      if( *p=='\'' || *p=='"' ){
+        char q = *p++;
+        while( *p ){
+          if( *p==q ){ if( p[1]==q ){ p += 2; continue; } p++; break; }
+          p++;
+        }
+        continue;
+      }
+      if( *p=='(' ) depth++;
+      else if( *p==')' ) depth--;
+      p++;
+    }
+    if( depth!=0 ) return;
+    while( *p==' ' || *p=='\t' || *p=='\r' || *p=='\n' ) p++;
+    if( *p==0 ){
+      connAddIdx(pConn, CYPHER_IDX_NODE_GLOBAL, zName, 0, zProp, bPropCol, bUnique);
+    }else if( sqlite3_strnicmp(p, "WHERE", 5)==0 && isspace((unsigned char)p[5]) ){
+      p += 6;
+      while( *p==' ' || *p=='\t' ) p++;
+      if( sqlite3_strnicmp(p, "cypher_has_label(", 17)==0 ){
+        p += 17;
+        while( *p==' ' || *p=='\t' ) p++;
+        if( sqlite3_strnicmp(p, "labels", 6)==0 ){
+          p += 6;
+          while( *p==' ' || *p=='\t' ) p++;
+          if( *p==',' ){
+            p++;
+            while( *p==' ' || *p=='\t' ) p++;
+            if( parseSqlQuoted(&p, zScope, sizeof(zScope)) ){
+              while( *p==' ' || *p=='\t' ) p++;
+              if( *p==')' ){
+                p++;
+                while( *p==' ' || *p=='\t' || *p=='\r' || *p=='\n' ) p++;
+                if( *p==0 ){
+                  connAddIdx(pConn, CYPHER_IDX_NODE_PARTIAL, zName, zScope, zProp, bPropCol, bUnique);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }else if( strcmp(zTbl, "cypher_edges")==0 ){
+    int eKind = 0;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( sqlite3_strnicmp(p, "src", 3)==0 && (p[3]==',' || isspace((unsigned char)p[3])) ){
+      eKind = CYPHER_IDX_EDGE_VC_OUT;
+      p += 3;
+    }else if( sqlite3_strnicmp(p, "dst", 3)==0 && (p[3]==',' || isspace((unsigned char)p[3])) ){
+      eKind = CYPHER_IDX_EDGE_VC_IN;
+      p += 3;
+    }else{
+      return;
+    }
+    while( *p==' ' || *p=='\t' ) p++;
+    if( *p!=',' ) return;
+    p++;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( sqlite3_strnicmp(p, "cypher_orderkey(", 16)!=0 ) return;
+    p += 16;
+    if( !parseIdxProp(&p, zProp, sizeof(zProp), &bPropCol) ) return;
+    while( *p==' ' || *p=='\t' ) p++;
+    if( *p!=')' ) return;
+    p++;
+    depth = 1;
+    while( *p && depth>0 ){
+      if( *p=='\'' || *p=='"' ){
+        char q = *p++;
+        while( *p ){
+          if( *p==q ){ if( p[1]==q ){ p += 2; continue; } p++; break; }
+          p++;
+        }
+        continue;
+      }
+      if( *p=='(' ) depth++;
+      else if( *p==')' ) depth--;
+      p++;
+    }
+    if( depth!=0 ) return;
+    while( *p==' ' || *p=='\t' || *p=='\r' || *p=='\n' ) p++;
+    if( sqlite3_strnicmp(p, "WHERE", 5)==0 && isspace((unsigned char)p[5]) ){
+      p += 6;
+      while( *p==' ' || *p=='\t' ) p++;
+      if( sqlite3_strnicmp(p, "type", 4)==0 ){
+        p += 4;
+        while( *p==' ' || *p=='\t' ) p++;
+        if( *p=='=' ){
+          p++;
+          while( *p==' ' || *p=='\t' ) p++;
+          if( parseSqlQuoted(&p, zScope, sizeof(zScope)) ){
+            while( *p==' ' || *p=='\t' || *p=='\r' || *p=='\n' ) p++;
+            if( *p==0 ){
+              connAddIdx(pConn, eKind, zName, zScope, zProp, bPropCol, bUnique);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 /*
-** Does cypher_nodes (bRel==0) or cypher_edges (bRel==1) have a generated
-** column prop_<zKey> for the property? (CREATE PROPERTY COLUMN makes them.)
-** The list is reread whenever the schema changes.
+** Refresh per-connection cached schema metadata (generated prop_<key>
+** columns and user-defined property / vertex-centric indexes) whenever
+** PRAGMA main.schema_version changes.
 */
-static int hasPropColumn(Translator *t, int bRel, const char *zKey){
+static CypherConn *ensureSchemaCache(Translator *t){
   CypherConn *pConn = cypherConnGet(t->p->db);
   sqlite3 *db = t->p->db;
-  char *zWant;
-  int bFound;
   if( pConn==0 ) return 0;
   if( !t->bSchemaChecked || pConn->zPropCols==0 ){
     sqlite3_stmt *pStmt = 0;
@@ -2253,15 +2506,166 @@ static int hasPropColumn(Translator *t, int bRel, const char *zKey){
       sqlite3_finalize(pStmt);
       sqlite3_free(pConn->zPropCols);
       pConn->zPropCols = sqlite3_str_finish(s);
+
+      cypherConnClearIdx(pConn);
+      if( sqlite3_prepare_v2(db,
+            "SELECT name, tbl_name, sql FROM main.sqlite_schema"
+            " WHERE type='index' AND tbl_name IN ('cypher_nodes','cypher_edges')"
+            " AND sql IS NOT NULL", -1, &pStmt, 0)==SQLITE_OK ){
+        while( sqlite3_step(pStmt)==SQLITE_ROW ){
+          parseSchemaIndexRow(pConn,
+              (const char*)sqlite3_column_text(pStmt, 0),
+              (const char*)sqlite3_column_text(pStmt, 1),
+              (const char*)sqlite3_column_text(pStmt, 2));
+        }
+      }
+      sqlite3_finalize(pStmt);
       pConn->iSchemaCookie = iCookie;
     }
     t->bSchemaChecked = 1;
   }
-  if( pConn->zPropCols==0 || pConn->zPropCols[1]==0 ) return 0;
+  return pConn;
+}
+
+/*
+** Does cypher_nodes (bRel==0) or cypher_edges (bRel==1) have a generated
+** column prop_<zKey> for the property? (CREATE PROPERTY COLUMN makes them.)
+** The list is reread whenever the schema changes.
+*/
+static int hasPropColumn(Translator *t, int bRel, const char *zKey){
+  CypherConn *pConn = ensureSchemaCache(t);
+  char *zWant;
+  int bFound;
+  if( pConn==0 || pConn->zPropCols==0 || pConn->zPropCols[1]==0 ) return 0;
   zWant = sqlite3_mprintf(",%c:%s,", bRel ? 'r' : 'n', zKey);
   bFound = zWant && strstr(pConn->zPropCols, zWant)!=0;
   sqlite3_free(zWant);
   return bFound;
+}
+
+/* Find the best declared node index matching property zProp on pattern n.
+** Prefers a label-scoped partial index matching one of n->azLabels, then
+** falls back to a global node index on zProp. */
+static CypherIdx *findNodeIndex(Translator *t, CypherNodePat *n, const char *zProp){
+  CypherConn *pConn = ensureSchemaCache(t);
+  CypherIdx *pGlobal = 0;
+  int i, j;
+  if( pConn==0 || zProp==0 ) return 0;
+  for(i=0; i<pConn->nIdx; i++){
+    CypherIdx *pIdx = &pConn->aIdx[i];
+    if( strcmp(pIdx->zProp, zProp)!=0 ) continue;
+    if( pIdx->eKind==CYPHER_IDX_NODE_PARTIAL && n ){
+      for(j=0; j<n->nLabel; j++){
+        if( strcmp(pIdx->zScope, n->azLabels[j])==0 ) return pIdx;
+      }
+    }else if( pIdx->eKind==CYPHER_IDX_NODE_GLOBAL && pGlobal==0 ){
+      pGlobal = pIdx;
+    }
+  }
+  return pGlobal;
+}
+
+/* Find a directed vertex-centric edge index for (eDir, zType, zProp). */
+static const char *findEdgeVcIndex(Translator *t, int eDir, const char *zType, const char *zProp){
+  CypherConn *pConn = ensureSchemaCache(t);
+  int i, wantKind;
+  if( pConn==0 || zType==0 || zProp==0 || eDir==0 ) return 0;
+  wantKind = eDir>0 ? CYPHER_IDX_EDGE_VC_OUT : CYPHER_IDX_EDGE_VC_IN;
+  for(i=0; i<pConn->nIdx; i++){
+    CypherIdx *pIdx = &pConn->aIdx[i];
+    if( pIdx->eKind==wantKind && strcmp(pIdx->zScope, zType)==0
+     && strcmp(pIdx->zProp, zProp)==0 ){
+      return pIdx->zName;
+    }
+  }
+  return 0;
+}
+
+/* Walk top-level AND terms of e looking for indexable predicates on node
+** pattern n (n.prop <cmp> lit/param, n.prop IN [lits], or id(n) = lit/param).
+** Sets *pzPartial if a label-scoped partial index matches and *pbIndexed if
+** any property index or primary-key lookup applies. */
+static void scanNodeWhereIndexes(Translator *t, CypherNodePat *n, CypherExpr *e,
+                                 const char **pzPartial, int *pbIndexed){
+  if( e==0 || n->zVar==0 ) return;
+  if( e->eOp==CYPH_EXPR_AND ){
+    scanNodeWhereIndexes(t, n, e->pLeft, pzPartial, pbIndexed);
+    scanNodeWhereIndexes(t, n, e->pRight, pzPartial, pbIndexed);
+    return;
+  }
+  if( e->eOp==CYPH_EXPR_BINOP
+   && (e->iOp=='=' || e->iOp=='<' || e->iOp=='>' || e->iOp==2 || e->iOp==3) ){
+    CypherExpr *pL = e->pLeft, *pR = e->pRight;
+    int kl = scalarLitKind(pL), kr = scalarLitKind(pR);
+    CypherExpr *pTarget = kr ? pL : (kl ? pR : 0);
+    int kLit = kr ? kr : kl;
+    if( pTarget && (e->iOp=='=' || kLit=='n' || kLit=='s') ){
+      if( pTarget->eOp==CYPH_EXPR_PROP && pTarget->pLeft
+       && pTarget->pLeft->eOp==CYPH_EXPR_VAR
+       && strcmp(pTarget->pLeft->zStr, n->zVar)==0 ){
+        CypherIdx *pIdx = findNodeIndex(t, n, pTarget->zStr);
+        if( pIdx ){
+          *pbIndexed = 1;
+          if( pIdx->eKind==CYPHER_IDX_NODE_PARTIAL && *pzPartial==0 ){
+            *pzPartial = pIdx->zScope;
+          }
+        }
+      }else if( e->iOp=='=' && pTarget->eOp==CYPH_EXPR_FUNC && nArg(pTarget)==1
+             && sqlite3_stricmp(pTarget->zStr, "id")==0
+             && arg(pTarget,0)->eOp==CYPH_EXPR_VAR
+             && strcmp(arg(pTarget,0)->zStr, n->zVar)==0 ){
+        *pbIndexed = 1;
+      }
+    }
+    return;
+  }
+  if( e->eOp==CYPH_EXPR_IN && e->pLeft && e->pLeft->eOp==CYPH_EXPR_PROP
+   && e->pLeft->pLeft && e->pLeft->pLeft->eOp==CYPH_EXPR_VAR
+   && strcmp(e->pLeft->pLeft->zStr, n->zVar)==0 ){
+    CypherExpr *pList = e->pRight;
+    int bLits = pList && pList->eOp==CYPH_EXPR_LIST && pList->pList && pList->pList->nExpr>0;
+    int i, bNum = 0, bStr = 0;
+    for(i=0; bLits && i<pList->pList->nExpr; i++){
+      int k = scalarLitKind(pList->pList->apExpr[i]);
+      if( k=='n' ) bNum = 1; else if( k=='s' ) bStr = 1; else bLits = 0;
+    }
+    if( bLits && !(bNum && bStr) ){
+      CypherIdx *pIdx = findNodeIndex(t, n, e->pLeft->zStr);
+      if( pIdx ){
+        *pbIndexed = 1;
+        if( pIdx->eKind==CYPHER_IDX_NODE_PARTIAL && *pzPartial==0 ){
+          *pzPartial = pIdx->zScope;
+        }
+      }
+    }
+  }
+}
+
+/* Determine whether node pattern n (with optional pSeedWhere) can be driven
+** by a selective property index or primary-key lookup instead of scanning
+** cypher_node_labels. */
+static void nodeIndexPlan(Translator *t, CypherNodePat *n, CypherExpr *pWhere,
+                          const char **pzPartial, int *pbIndexed){
+  int i;
+  *pzPartial = 0;
+  *pbIndexed = 0;
+  if( n==0 ) return;
+  if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
+    for(i=0; i<n->pProps->pList->nExpr; i++){
+      if( scalarLitKind(n->pProps->pList->apExpr[i]) ){
+        CypherIdx *pIdx = findNodeIndex(t, n, n->pProps->azKeys[i]);
+        if( pIdx ){
+          *pbIndexed = 1;
+          if( pIdx->eKind==CYPHER_IDX_NODE_PARTIAL && *pzPartial==0 ){
+            *pzPartial = pIdx->zScope;
+          }
+        }
+      }
+    }
+  }
+  if( pWhere && n->zVar ){
+    scanNodeWhereIndexes(t, n, pWhere, pzPartial, pbIndexed);
+  }
 }
 
 /*
@@ -2347,11 +2751,24 @@ static char *labelCond(Translator *t, const char *zAlias, const char *zLabel){
   return tPrintf(t, "cypher_has_label(%s.labels,'%q')", zAlias, zLabel);
 }
 
-/* Conditions on alias for the labels and property map of a node pattern. */
-static void nodeConds(Translator *t, const char *zAlias, CypherNodePat *n){
+/* Conditions on alias for the labels and property map of a node pattern.
+** When bById is set or a selective property index / primary-key lookup
+** applies, labels are tested inline with cypher_has_label() so SQLite
+** seeks the partial/property index directly with zero label-table reads
+** and without introducing extra join loops. */
+static void nodeConds(Translator *t, const char *zAlias, CypherNodePat *n, int bById){
+  const char *zPartial = 0;
+  int bIndexed = 0;
   int i;
+  if( !bById ){
+    nodeIndexPlan(t, n, t->pSeedWhere, &zPartial, &bIndexed);
+  }
   for(i=0; i<n->nLabel; i++){
-    blkWhere(t, labelCond(t, zAlias, n->azLabels[i]));
+    if( bById || bIndexed || (zPartial && strcmp(n->azLabels[i], zPartial)==0) ){
+      blkWhere(t, tPrintf(t, "cypher_has_label(%s.labels,'%q')", zAlias, n->azLabels[i]));
+    }else{
+      blkWhere(t, labelCond(t, zAlias, n->azLabels[i]));
+    }
   }
   if( n->pLabelExpr ){
     CypherStr s;
@@ -2426,10 +2843,121 @@ static char *keyedNodes(Translator *t, CypherNodePat *n, char **pzVal){
   return strTake(t, &o);
 }
 
+/*
+** Persistent-index batch lookup for a lone node pattern (n:L {k: expr})
+** where expr uses a runtime variable (e.g. UNWIND $ids AS x MATCH/MERGE)
+** and a declared property index exists on k.
+**
+** For scalar lookup values (STRING, BOOL, NUM: typerank >= 7), SQLite's
+** B-tree = on the persistent index is an exact superset of Cypher's =, so
+** each input row does one O(log N) index seek instead of scanning all
+** candidates into an automatic temporary index. For compound or temporal
+** values (LIST, MAP, TEMPORAL: typerank <= 6, where [1] = [1.0] or
+** equivalent timezone instants differ as raw text), a lazy CASE branch
+** falls back to exact cypher_eq() over the label candidates. NULL skips
+** both branches.
+**
+** If bExistsOnly is 0 (MATCH), returns a scalar subquery yielding a JSON
+** array of matching node ids suitable for CROSS JOIN json_each(...).
+** If bExistsOnly is 1 (MERGE NOT EXISTS), returns a boolean subquery
+** condition "EXISTS (SELECT 1 FROM ... WHERE ...)" including all pattern
+** properties. Returns 0 if no variable-valued property has a declared index.
+*/
+static char *indexedBatchLookup(Translator *t, CypherNodePat *n, int bExistsOnly){
+  CypherExpr *pm = n->pProps;
+  CypherIdx *pIdx = 0;
+  int i, iKey = -1;
+  const char *zV, *zQ;
+  char *zVal, *zCol;
+  CypherStr o;
+  if( pm==0 || pm->eOp!=CYPH_EXPR_MAP ) return 0;
+  for(i=0; i<pm->pList->nExpr; i++){
+    if( exprUsesVar(pm->pList->apExpr[i]) ){
+      CypherIdx *pCand = findNodeIndex(t, n, pm->azKeys[i]);
+      if( pCand ){
+        pIdx = pCand;
+        iKey = i;
+        if( pCand->eKind==CYPHER_IDX_NODE_PARTIAL ) break;
+      }
+    }
+  }
+  if( pIdx==0 || iKey<0 ) return 0;
+  zVal = exprSql(t, pm->pList->apExpr[iKey]);
+  zV = newAlias(t, "v");
+  zQ = newAlias(t, "q");
+  zCol = pIdx->bPropCol
+       ? tPrintf(t, "%s.\"prop_%w\"", zQ, pm->azKeys[iKey])
+       : tPrintf(t, "cypher_get(%s.properties,'%q')", zQ, pm->azKeys[iKey]);
+  strInit(t, &o);
+  if( bExistsOnly ){
+    cypherStrAppendf(&o,
+      "SELECT 1 FROM (SELECT cypher_pack(%s) AS p LIMIT 1 OFFSET 0) %s WHERE CASE"
+      " WHEN cypher_typerank(cypher_unpack(%s.p))>=7 THEN EXISTS (SELECT 1 FROM cypher_nodes %s WHERE %s = cypher_unpack(%s.p)",
+      zVal, zV, zV, zQ, zCol, zV);
+  }else{
+    cypherStrAppendf(&o,
+      "(SELECT CASE"
+      " WHEN cypher_typerank(cypher_unpack(%s.p))>=7 THEN (SELECT json_group_array(%s.id) FROM cypher_nodes %s WHERE %s = cypher_unpack(%s.p)",
+      zV, zQ, zQ, zCol, zV);
+  }
+  for(i=0; i<n->nLabel; i++){
+    cypherStrAppendf(&o, " AND cypher_has_label(%s.labels,'%q')", zQ, n->azLabels[i]);
+  }
+  if( bExistsOnly ){
+    cypherStrAppendf(&o, " AND cypher_eq(cypher_get(%s.properties,'%q'),cypher_unpack(%s.p))",
+                     zQ, pm->azKeys[iKey], zV);
+    for(i=0; i<pm->pList->nExpr; i++){
+      if( i==iKey ) continue;
+      cypherStrAppendf(&o, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zQ),
+                                               pm->azKeys[i], pm->pList->apExpr[i]));
+    }
+  }else{
+    for(i=0; i<pm->pList->nExpr; i++){
+      if( scalarLitKind(pm->pList->apExpr[i]) ){
+        cypherStrAppendf(&o, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zQ),
+                                                 pm->azKeys[i], pm->pList->apExpr[i]));
+      }
+    }
+  }
+  if( bExistsOnly ){
+    cypherStrAppendf(&o,
+      ") WHEN cypher_typerank(cypher_unpack(%s.p))<=6 THEN EXISTS (SELECT 1 FROM cypher_nodes %s WHERE 1",
+      zV, zQ);
+  }else{
+    cypherStrAppendf(&o,
+      ") WHEN cypher_typerank(cypher_unpack(%s.p))<=6 THEN (SELECT json_group_array(%s.id) FROM cypher_nodes %s WHERE 1",
+      zV, zQ, zQ);
+  }
+  for(i=0; i<n->nLabel; i++){
+    cypherStrAppendf(&o, " AND %s", labelCond(t, zQ, n->azLabels[i]));
+  }
+  cypherStrAppendf(&o, " AND cypher_eq(cypher_get(%s.properties,'%q'),cypher_unpack(%s.p))",
+                   zQ, pm->azKeys[iKey], zV);
+  if( bExistsOnly ){
+    for(i=0; i<pm->pList->nExpr; i++){
+      if( i==iKey ) continue;
+      cypherStrAppendf(&o, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zQ),
+                                               pm->azKeys[i], pm->pList->apExpr[i]));
+    }
+    cypherStrAppend(&o, ") ELSE 0 END", -1);
+  }else{
+    for(i=0; i<pm->pList->nExpr; i++){
+      if( scalarLitKind(pm->pList->apExpr[i]) ){
+        cypherStrAppendf(&o, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zQ),
+                                                 pm->azKeys[i], pm->pList->apExpr[i]));
+      }
+    }
+    cypherStrAppendf(&o, ") ELSE '[]' END FROM (SELECT cypher_pack(%s) AS p LIMIT 1 OFFSET 0) %s)",
+                     zVal, zV);
+  }
+  return strTake(t, &o);
+}
+
 /* The alias of the node of a pattern element, joining it if it is new. */
 static const char *matchNode(Translator *t, CypherNodePat *n, int bAlone){
   Var *v = n->zVar ? scopeFind(t, n->zVar) : 0;
   const char *zAlias;
+  int bById = 0;
   if( v && v->eKind==VK_VALUE && !v->bNotNode ){
     /* A value that may hold a node (from UNWIND, a list, a map): match the
     ** stored node it refers to. */
@@ -2443,7 +2971,7 @@ static const char *matchNode(Translator *t, CypherNodePat *n, int bAlone){
     blkJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
     blkWhere(t, tPrintf(t, "%s.id = (CASE WHEN json_valid(%s) AND json_type(%s,'$._labels')"
                            " IS NOT NULL THEN json_extract(%s,'$._id') END)", zAlias, zv, zv, zv));
-    nodeConds(t, zAlias, n);
+    nodeConds(t, zAlias, n, 1);
     return zAlias;
   }
   if( v ){
@@ -2453,26 +2981,37 @@ static const char *matchNode(Translator *t, CypherNodePat *n, int bAlone){
       return "NULL";
     }
     zAlias = v->zAlias;
+    bById = 1;
     if( bAlone ) blkWhere(t, tPrintf(t, "%s.id IS NOT NULL", zAlias));
   }else{
-    char *zVal = 0, *zKeyed;
+    char *zVal = 0, *zBatch = 0, *zKeyed = 0;
     zAlias = newAlias(t, "n");
     scopeAdd(t, n->zVar, zAlias, VK_NODE);
-    /* A lone node, the whole pattern: look it up by key (see keyedNodes).
-    ** In a longer pattern the node is usually reached from its neighbour,
-    ** and listing every candidate first could cost more than that walk. */
-    zKeyed = bAlone ? keyedNodes(t, n, &zVal) : 0;
-    if( zKeyed ){
+    /* A lone node, the whole pattern: prefer a declared persistent property
+    ** index when available (O(log N) per row); otherwise fall back to an
+    ** automatic temporary index over the candidates (see keyedNodes). */
+    zBatch = bAlone ? indexedBatchLookup(t, n, 0) : 0;
+    if( zBatch ){
       const char *zK = newAlias(t, "k");
-      blkCrossJoin(t, tPrintf(t, "%s %s", zKeyed, zK));
+      blkCrossJoin(t, tPrintf(t, "json_each(%s) %s", zBatch, zK));
       blkCrossJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
-      blkWhere(t, tPrintf(t, "%s.id = %s.id", zAlias, zK));
-      blkWhere(t, tPrintf(t, "%s.k = cypher_eqkey(%s)", zK, zVal));
+      blkWhere(t, tPrintf(t, "%s.id = %s.value", zAlias, zK));
+      bById = 1;
     }else{
-      blkJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
+      zKeyed = bAlone ? keyedNodes(t, n, &zVal) : 0;
+      if( zKeyed ){
+        const char *zK = newAlias(t, "k");
+        blkCrossJoin(t, tPrintf(t, "%s %s", zKeyed, zK));
+        blkCrossJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
+        blkWhere(t, tPrintf(t, "%s.id = %s.id", zAlias, zK));
+        blkWhere(t, tPrintf(t, "%s.k = cypher_eqkey(%s)", zK, zVal));
+        bById = 1;
+      }else{
+        blkJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
+      }
     }
   }
-  nodeConds(t, zAlias, n);
+  nodeConds(t, zAlias, n, bById);
   return zAlias;
 }
 
@@ -2517,9 +3056,16 @@ static char *seedCond(Translator *t, CypherNodePat *n, Var *vBound, const char *
       cypherStrAppendf(&out, " AND %s IN (SELECT c%d FROM temp.cypher_rows)", zCol, vBound->iSlot);
     }
   }else{
+    const char *zPartial = 0;
+    int bIndexed = 0;
+    nodeIndexPlan(t, n, t->pSeedWhere, &zPartial, &bIndexed);
     for(i=0; i<n->nLabel; i++){
       CypherConn *pConn = cypherConnGet(t->p->db);
-      if( pConn && pConn->bLabelTable ){
+      if( zPartial && strcmp(n->azLabels[i], zPartial)==0 ){
+        cypherStrAppendf(&node, " AND cypher_has_label(labels,'%q')", n->azLabels[i]);
+      }else if( bIndexed ){
+        cypherStrAppendf(&node, " AND cypher_has_label(labels,'%q')", n->azLabels[i]);
+      }else if( pConn && pConn->bLabelTable ){
         cypherStrAppendf(&out, " AND %s IN (SELECT node_id FROM cypher_node_labels WHERE label='%q')",
                          zCol, n->azLabels[i]);
       }else{
@@ -2761,8 +3307,26 @@ static void matchPattern(Translator *t, CypherPattern *pat,
         }
         zR = v->zAlias;
       }else{
+        const char *zVcIdx = 0;
         zR = newAlias(t, "r");
-        blkJoin(t, tPrintf(t, "cypher_edges %s", zR));
+        if( rel->zVar && rel->nType==1 && rel->eDir!=0 && rel->pProps==0
+         && t->pOrderHint && t->pOrderHint->eOp==CYPH_EXPR_PROP
+         && t->pOrderHint->pLeft && t->pOrderHint->pLeft->eOp==CYPH_EXPR_VAR
+         && strcmp(t->pOrderHint->pLeft->zStr, rel->zVar)==0 ){
+          CypherNodePat *pAnchor = rel->eDir>0 ? pPrevPat : pat->apNode[i+1];
+          Var *vAnchor = rel->eDir>0 ? vPrevBound : vbNext;
+          CypherNodePat *pOther = rel->eDir>0 ? pat->apNode[i+1] : pPrevPat;
+          int bAnchored = vAnchor!=0 || pAnchor->pProps!=0 || pAnchor->nLabel>0
+                       || (pAnchor->zVar && t->pSeedWhere) || pOther->pProps==0;
+          if( bAnchored ){
+            zVcIdx = findEdgeVcIndex(t, rel->eDir, rel->azTypes[0], t->pOrderHint->zStr);
+          }
+        }
+        if( zVcIdx ){
+          blkJoin(t, tPrintf(t, "cypher_edges %s INDEXED BY \"%w\"", zR, zVcIdx));
+        }else{
+          blkJoin(t, tPrintf(t, "cypher_edges %s", zR));
+        }
         scopeAdd(t, rel->zVar, zR, VK_REL);
       }
       if( pazRel ){
@@ -3659,7 +4223,15 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
           cypherStrAppendf(&tail, "%s.id%s", v->zAlias, zDir);
         }else{
           const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC" : "";
-          char *x = exprSql(t, e);
+          char *x = 0;
+          if( e->eOp==CYPH_EXPR_PROP ){
+            Var *vp = exprVar(t, e->pLeft);
+            if( isEntity(vp) && !(t->bDeleted && vp->zLazy && vp->zSlot)
+             && hasPropColumn(t, vp->eKind==VK_REL, e->zStr) ){
+              x = tPrintf(t, "%s.\"prop_%w\"", vp->zAlias, e->zStr);
+            }
+          }
+          if( x==0 ) x = exprSql(t, e);
           cypherStrAppendf(&tail, "cypher_orderkey(%s)%s", x, zDir);
         }
       }
@@ -4636,43 +5208,67 @@ static void mergePattern(Translator *t, CypherPattern *pat, int bActions){
         "UPDATE temp.cypher_rows SET c%d = (SELECT coalesce(max(id),0) FROM cypher_nodes); ",
         iMax);
     }
-    zM = newAlias(t, "m");
-    cypherStrInit(&pred);
-    cypherStrAppend(&pred, "1", 1);
-    for(k=0; k<n->nLabel; k++){
-      cypherStrAppendf(&pred, " AND %s", labelCond(t, zM, n->azLabels[k]));
-    }
-    if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
-      for(k=0; k<n->pProps->pList->nExpr; k++){
-        cypherStrAppendf(&pred, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zM),
-                         n->pProps->azKeys[k], n->pProps->pList->apExpr[k]));
-      }
-    }
     {
-      /* Each row looks its node up by key, not by reading every node. */
-      char *zVal = 0, *zKeyed = keyedNodes(t, n, &zVal);
-      if( zKeyed ){
-        const char *zK = newAlias(t, "k");
-        zFrom = tPrintf(t, "%s %s CROSS JOIN cypher_nodes %s", zKeyed, zK, zM);
-        cypherStrAppendf(&pred, " AND %s.id = %s.id AND %s.k = cypher_eqkey(%s)",
-                         zM, zK, zK, zVal);
+      char *zBatchExists = indexedBatchLookup(t, n, 1);
+      if( zBatchExists ){
+        cypherStrInit(&ins);
+        cypherStrAppend(&ins, "INSERT INTO cypher_nodes(labels, properties) SELECT DISTINCT json_array(", -1);
+        for(k=0; k<n->nLabel; k++){
+          if( k ) cypherStrAppend(&ins, ",", 1);
+          cypherStrAppendQuoted(&ins, n->azLabels[k], -1);
+        }
+        cypherStrAppendf(&ins, "), %s", createProps(t, n->pProps));
+        emitBlockFiltered(t, &ins, tPrintf(t, "NOT EXISTS (%s)", zBatchExists));
+        cypherStrAppend(&ins, " ORDER BY s.rid; ", -1);
+        cypherStrAppend(&t->script, strZ(&ins), ins.n);
+        cypherStrFree(&ins);
       }else{
-        zFrom = tPrintf(t, "cypher_nodes %s", zM);
+        const char *zPartial = 0;
+        int bIndexed = 0;
+        zM = newAlias(t, "m");
+        cypherStrInit(&pred);
+        cypherStrAppend(&pred, "1", 1);
+        nodeIndexPlan(t, n, 0, &zPartial, &bIndexed);
+        for(k=0; k<n->nLabel; k++){
+          if( bIndexed || (zPartial && strcmp(n->azLabels[k], zPartial)==0) ){
+            cypherStrAppendf(&pred, " AND cypher_has_label(%s.labels,'%q')", zM, n->azLabels[k]);
+          }else{
+            cypherStrAppendf(&pred, " AND %s", labelCond(t, zM, n->azLabels[k]));
+          }
+        }
+        if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
+          for(k=0; k<n->pProps->pList->nExpr; k++){
+            cypherStrAppendf(&pred, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zM),
+                             n->pProps->azKeys[k], n->pProps->pList->apExpr[k]));
+          }
+        }
+        {
+          /* Each row looks its node up by key, not by reading every node. */
+          char *zVal = 0, *zKeyed = keyedNodes(t, n, &zVal);
+          if( zKeyed ){
+            const char *zK = newAlias(t, "k");
+            zFrom = tPrintf(t, "%s %s CROSS JOIN cypher_nodes %s", zKeyed, zK, zM);
+            cypherStrAppendf(&pred, " AND %s.id = %s.id AND %s.k = cypher_eqkey(%s)",
+                             zM, zK, zK, zVal);
+          }else{
+            zFrom = tPrintf(t, "cypher_nodes %s", zM);
+          }
+        }
+        cypherStrInit(&ins);
+        cypherStrAppend(&ins, "INSERT INTO cypher_nodes(labels, properties) SELECT DISTINCT json_array(", -1);
+        for(k=0; k<n->nLabel; k++){
+          if( k ) cypherStrAppend(&ins, ",", 1);
+          cypherStrAppendQuoted(&ins, n->azLabels[k], -1);
+        }
+        cypherStrAppendf(&ins, "), %s", createProps(t, n->pProps));
+        emitBlockFiltered(t, &ins,
+            tPrintf(t, "NOT EXISTS (SELECT 1 FROM %s WHERE %s)", zFrom, strZ(&pred)));
+        cypherStrAppend(&ins, " ORDER BY s.rid; ", -1);
+        cypherStrAppend(&t->script, strZ(&ins), ins.n);
+        cypherStrFree(&ins);
+        cypherStrFree(&pred);
       }
     }
-    cypherStrInit(&ins);
-    cypherStrAppend(&ins, "INSERT INTO cypher_nodes(labels, properties) SELECT DISTINCT json_array(", -1);
-    for(k=0; k<n->nLabel; k++){
-      if( k ) cypherStrAppend(&ins, ",", 1);
-      cypherStrAppendQuoted(&ins, n->azLabels[k], -1);
-    }
-    cypherStrAppendf(&ins, "), %s", createProps(t, n->pProps));
-    emitBlockFiltered(t, &ins,
-        tPrintf(t, "NOT EXISTS (SELECT 1 FROM %s WHERE %s)", zFrom, strZ(&pred)));
-    cypherStrAppend(&ins, " ORDER BY s.rid; ", -1);
-    cypherStrAppend(&t->script, strZ(&ins), ins.n);
-    cypherStrFree(&ins);
-    cypherStrFree(&pred);
     /* Now match it. */
     matchPatterns(t, &pat, 1, 0);
     if( bActions && !tFailed(t) ){
@@ -5734,7 +6330,28 @@ static char *compilePartClauses(Translator *t, CypherClause *pFirst, CypherClaus
       return 0;
     }
     switch( c->eClause ){
-      case CYPH_CLAUSE_MATCH:          compileMatch(t, c); break;
+      case CYPH_CLAUSE_MATCH: {
+        CypherExpr *pHint = 0;
+        CypherClause *pNx = c->pNext!=pEnd ? c->pNext : 0;
+        if( pNx && (pNx->eClause==CYPH_CLAUSE_RETURN || pNx->eClause==CYPH_CLAUSE_WITH)
+         && pNx->pProj && pNx->pProj->pOrderBy && pNx->pProj->pOrderBy->nExpr>0 ){
+          pHint = pNx->pProj->pOrderBy->apExpr[0];
+          if( pHint && pHint->eOp==CYPH_EXPR_VAR ){
+            int k;
+            for(k=0; k<pNx->pProj->nItem; k++){
+              CypherProj *it = pNx->pProj->apItem[k];
+              if( it->zAlias && strcmp(it->zAlias, pHint->zStr)==0 ){
+                pHint = it->pExpr;
+                break;
+              }
+            }
+          }
+        }
+        t->pOrderHint = pHint;
+        compileMatch(t, c);
+        t->pOrderHint = 0;
+        break;
+      }
       case CYPH_CLAUSE_OPTIONAL_MATCH: compileOptional(t, c); break;
       case CYPH_CLAUSE_MANDATORY_MATCH: compileMandatory(t, c); break;
       case CYPH_CLAUSE_UNWIND:         compileUnwind(t, c); break;
