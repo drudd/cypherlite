@@ -11,6 +11,10 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- String literals decode `\uXXXX` and `\UXXXXXXXX` escapes and reject invalid ones.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility

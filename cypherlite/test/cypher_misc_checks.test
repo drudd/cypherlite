@@ -1,0 +1,57 @@
+# 2026 December 5
+#
+# Unicode escapes in string literals: \uXXXX and \UXXXXXXXX decode to
+# the character, and an invalid escape is a compile-time error.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# --- Unicode escapes in string literals ---------------------------------------------------
+do_execsql_test misc-1.0 {
+  RETURN '\u01FF' AS a, "\u0048\u0069" AS b, size('\u00e9') AS n;
+} {ǿ Hi 1}
+
+do_execsql_test misc-1.1 {
+  RETURN '\U0001F44D' AS a, size('\U0001F44D') AS n;
+} {👍 1}
+
+# a UTF-16 surrogate pair written as two escapes is one character
+do_execsql_test misc-1.2 {
+  RETURN '\uD835\uDEF0' AS a, '\ud835\U0000DEF0' AS b, size('\uD835\uDEF0') AS n;
+} {𝛰 𝛰 1}
+
+# hex digits may be either case; an escaped backslash is not an escape
+do_execsql_test misc-1.3 {
+  RETURN '\u00C5' = '\u00c5' AS same, 'a\\u0041' = 'a' + '\\' + 'u0041' AS raw;
+} {true true}
+
+do_execsql_test misc-1.4 {
+  RETURN 'a\\bcn5t\'"\\//\\"\'' AS literal;
+} {{a\bcn5t'"\//\"'}}
+
+do_catchsql_test misc-1.5 {
+  RETURN '\uH';
+} {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\uH` in string literal at line 1 col 8}}
+
+do_catchsql_test misc-1.6 {
+  RETURN 'x\u12' AS a;
+} {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\u12` in string literal at line 1 col 8}}
+
+do_catchsql_test misc-1.7 {
+  RETURN "\U0001F44" AS a;
+} {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\U0001F44` in string literal at line 1 col 8}}
+
+# lone surrogates and values past U+10FFFF are not characters
+do_catchsql_test misc-1.8 {
+  RETURN '\uD800' AS a;
+} {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\uD800` in string literal at line 1 col 8}}
+
+do_catchsql_test misc-1.9 {
+  RETURN '\uDC00\uD800' AS a;
+} {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\uDC00` in string literal at line 1 col 8}}
+
+do_catchsql_test misc-1.10 {
+  RETURN '\U00110000' AS a;
+} {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\U00110000` in string literal at line 1 col 8}}
+
+finish_test
