@@ -369,6 +369,11 @@ static int isAggName(const char *zName){
   return 0;
 }
 
+/* The same list, for the parser (see parseSubqueryExpr). */
+int cypherIsAggName(const char *zName){
+  return isAggName(zName);
+}
+
 static int containsAgg(CypherExpr *e){
   int i;
   if( e==0 ) return 0;
@@ -2552,6 +2557,19 @@ static void srcIndex(Translator *t){
   t->aSrcName = a;
 }
 
+/* Might the query text from z on call type()? Any name "type", in any
+** case, counts: a property or label called type gives a needless yes,
+** never a wrong no. Without a position, assume it might. */
+static int srcCallsTypeFrom(const char *z){
+  const char *zTok;
+  int n, k;
+  if( z==0 ) return 1;
+  while( (k = srcToken(&z, &zTok, &n))!=0 ){
+    if( (k=='n' || k=='q') && n==4 && sqlite3_strnicmp(zTok, "type", 4)==0 ) return 1;
+  }
+  return 0;
+}
+
 /* Is zName named at or after z in the query text? */
 static int srcNamedFrom(Translator *t, const char *zName, const char *z){
   int lo = 0, hi = t->nSrcName-1, n = (int)strlen(zName);
@@ -3841,8 +3859,10 @@ static void compileDelete(Translator *t, CypherClause *c){
   }
   if( tFailed(t) ) return;
   /* Preserve each in-scope relationship's immutable type before deleting
-  ** rows from cypher_edges, so type(r) still works after DELETE r. */
-  {
+  ** rows from cypher_edges, so type(r) still works after DELETE r. That
+  ** costs a pass over the rows for each relationship, so only when the
+  ** rest of the query may call type(). */
+  if( srcCallsTypeFrom(c->zSrc) ){
     int nVar0 = t->nVar;
     for(i=0; i<nVar0; i++){
       Var *v = t->apVar[i];

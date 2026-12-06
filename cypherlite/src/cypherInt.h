@@ -419,6 +419,7 @@ int cypherIsCypherKeyword(const char *z, int n);
 ** success; on error sets p->zErrMsg and returns a non-zero code.
 */
 int cypherParse(CypherParse *p);
+int cypherIsAggName(const char *zName);
 int cypherFiniteFloatLiteral(const char *z);
 int cypherJsonNumber(const char *z, int n, sqlite3_int64 *pInt, double *pReal);
 int cypherIntFloatCompare(sqlite3_int64 i, double r);

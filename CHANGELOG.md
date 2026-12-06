@@ -13,6 +13,11 @@ Each release's binaries for Windows and Linux are on the
 
 ### Added
 
+- `EXISTS { }`, `COUNT { }` and `COLLECT { }` take full read subqueries,
+  with `WITH`, `UNWIND`, `OPTIONAL MATCH`, `UNION`, `ORDER BY`, `SKIP`,
+  `LIMIT` and aggregation. An update clause inside one is an
+  `InvalidClauseComposition` error, and its `WITH` cannot redeclare a
+  variable of the enclosing query.
 - `MERGE p = (a)-[:R]->(b)` binds a path on both a match and a creation.
   Its nodes and relationships follow the order in the pattern. Repeating
   a node variable in a new pattern creates one node with all its labels
@@ -33,6 +38,24 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- A relationship is matched at most once in one `MATCH`, also when a pattern
+  is variable-length: reusing a relationship variable within a pattern raises
+  `RelationshipUniquenessViolation`, and a variable-length walk never reuses
+  a relationship that another pattern of the same `MATCH` matched.
+- A list of relationships bound earlier can be matched again as a
+  variable-length pattern (`MATCH (x)-[rs*]->(y)`).
+- `keys()` of a node or relationship leaves out null properties; a map keeps
+  its null entries.
+- `WITH DISTINCT ... WHERE` can filter on the projected aliases.
+- `type(r)` of a relationship that the query deleted returns its type
+  instead of null.
+- `CREATE` accepts a node held in a value variable
+  (`WITH [a][0] AS na CREATE (na)-[:R]->(b)`), and raises `TypeError` for a
+  value that is not a node.
+- List slices and `tail()` read only as much of the list as they return:
+  200 three-element slices of a 10,000-element list take 0.43 ms instead of
+  9.5 ms. Slicing a value that is not a list raises `TypeError`, where it
+  used to wrap the value in a list (`'abc'[0..1]` gave `["abc"]`).
 - When several input rows merge the same new pattern, only its first row
   runs `ON CREATE`. The other rows run `ON MATCH`. Relationship merges
   find the first row for every distinct pattern in one pass over sorted

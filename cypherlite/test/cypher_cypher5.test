@@ -310,4 +310,21 @@ do_catchsql_test c5-12.8 {
   RETURN COLLECT { MATCH (n) RETURN n.name, n.age };
 } {1 {SyntaxError: COLLECT { } must RETURN exactly one column}}
 
+# A plain function in RETURN keeps the pattern-comprehension form; only
+# aggregation, which changes how many rows the subquery yields, needs the
+# full subquery.
+do_test c5-12.9 {
+  set q {MATCH (n:A {name: "a"}) RETURN COLLECT { MATCH (n)-[:R]->(m) RETURN toUpper(m.name) } AS up}
+  list [execsql "$q;"] \
+       [string match {*json_group_array(cypher_unpack(c0))*} [execsql "SELECT cypher_sql('$q');"]]
+} {{{["B"]}} 0}
+
+# An aggregating RETURN yields one row even when nothing matches.
+do_execsql_test c5-12.10 {
+  MATCH (n:A {name: 'a'})
+  RETURN EXISTS { MATCH (n)-[:NOPE]->(m) RETURN count(m) } AS e,
+         COUNT { MATCH (n)-[:NOPE]->(m) RETURN count(m) } AS c,
+         COLLECT { MATCH (n)-[:NOPE]->(m) RETURN count(m) } AS l;
+} {true 1 {[0]}}
+
 finish_test

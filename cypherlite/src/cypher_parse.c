@@ -709,13 +709,17 @@ static CypherExpr *parseMapProjection(CypherParse *p, CypherExpr *pBase){
   return e;
 }
 
-static int exprHasFunc(CypherExpr *e){
+/* Does e call an aggregating function, built in or user-defined (which
+** the function-call parser marks with iVal 1)? An aggregating RETURN
+** changes how many rows a subquery yields, so the subquery cannot be
+** compiled as a pattern comprehension; other functions can. */
+static int exprHasAgg(CypherExpr *e){
   int i;
   if( e==0 ) return 0;
-  if( e->eOp==CYPH_EXPR_FUNC ) return 1;
-  if( exprHasFunc(e->pLeft) || exprHasFunc(e->pRight) ) return 1;
+  if( e->eOp==CYPH_EXPR_FUNC && (cypherIsAggName(e->zStr) || e->iVal==1) ) return 1;
+  if( exprHasAgg(e->pLeft) || exprHasAgg(e->pRight) ) return 1;
   for(i=0; e->pList && i<e->pList->nExpr; i++){
-    if( exprHasFunc(e->pList->apExpr[i]) ) return 1;
+    if( exprHasAgg(e->pList->apExpr[i]) ) return 1;
   }
   return 0;
 }
@@ -767,7 +771,7 @@ static CypherExpr *parseSubqueryExpr(CypherParse *p, int iKind){
           bSimple = 0;
         }
         for(k=0; bSimple && k<pj->nItem; k++){
-          if( exprHasFunc(pj->apItem[k]->pExpr) ) bSimple = 0;
+          if( exprHasAgg(pj->apItem[k]->pExpr) ) bSimple = 0;
         }
         continue;
       }

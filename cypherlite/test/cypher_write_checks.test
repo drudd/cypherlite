@@ -273,4 +273,13 @@ do_catchsql_test write-checks-5.6 {
   CREATE (not_a_node)-[:LINK]->(:B);
 } {1 {TypeError: CREATE expects a node, but got INTEGER NOT NULL}}
 
+# The type of a deleted relationship is saved only when the rest of the
+# query may call type(): saving it is a pass over the rows.
+do_test write-checks-5.7 {
+  set a [execsql {SELECT cypher_sql('MATCH ()-[r:T]->() DELETE r');}]
+  set b [execsql {SELECT cypher_sql('MATCH ()-[r:T]->() DELETE r WITH r AS x RETURN TYPE(x)');}]
+  list [string match {*SELECT type FROM cypher_edges*} $a] \
+       [string match {*SELECT type FROM cypher_edges*} $b]
+} {0 1}
+
 finish_test

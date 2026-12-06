@@ -209,19 +209,15 @@ package instead, as the Python binding does.
 
 ## Query performance
 
-List slices (`xs[a..b]`) and `tail(xs)` scan the list directly in
-`cypher_slice()` instead of re-parsing the whole array through
-`json(cypher_list(...))`. Non-negative slices stop at the upper bound,
-implicit-end slices on validated lists skip only the leading elements, and
-non-list or malformed inputs raise `TypeError`. On Windows x64 with MSVC
-`/O2` (median of five paired alternating runs of
-[`bench-query.py`](cypherlite/tool/bench-query.py) over a 10,000-element
-list):
+List slices (`xs[a..b]`) and `tail(xs)` read the list where it is, instead of
+re-parsing all of it through `json()` first, and a slice stops reading at its
+upper bound. These timings are medians of three alternating runs of
+[`bench-query.py`](cypherlite/tool/bench-query.py) over a 10,000-element list
+on Windows x64 with MSVC `/O2`:
 
-| In-memory list workload | Before (`55eee0e`) | Direct `cypher_slice()` | Speedup |
+| In-memory list workload | Before (`4734761`) | After | Speedup |
 |---|---:|---:|---:|
-| 200 three-element slices | 29.355 ms | 1.592 ms | 18.4× |
-| 200 indexed reads | 1.411 ms | 1.275 ms | 1.1× |
+| 200 three-element slices | 9.5 ms | 0.43 ms | 22× |
 
 Batched `MERGE` finds the first input row for each distinct relationship in
 one pass over the sorted keys. These timings come from inserting relationships
@@ -272,7 +268,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **838/838 tests on Linux** and **836/836 on Windows**.
+The core suite passes **841/841 tests on Linux** and **839/839 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.

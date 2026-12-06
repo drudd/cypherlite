@@ -1287,12 +1287,12 @@ ORDER BY reader;
 ```
 
 ```text
-╭────────┬──────────────────────────────╮
-│ reader │            books             │
-╞════════╪══════════════════════════════╡
-│ Ada    │ ["Dune","Emma"]              │
-│ Cleo   │ ["Dune","The Left Hand..."]  │
-╰────────┴──────────────────────────────╯
+╭────────┬────────────────────────╮
+│ reader │         books          │
+╞════════╪════════════════════════╡
+│ Ada    │ ["Dune"]               │
+│ Cleo   │ ["Neuromancer","Dune"] │
+╰────────┴────────────────────────╯
 ```
 
 `FOREACH` runs updates for each element of a list. Mark everyone on the
@@ -1692,12 +1692,6 @@ For a property you filter on a lot, `CREATE PROPERTY COLUMN FOR (n) ON
 (n.title)` adds a generated column `prop_title` to `cypher_nodes`. Cypherlite
 then compares the column instead of reading the JSON, `CREATE INDEX FOR`
 indexes the column, and plain SQL can use it too.
-
-List operations avoid scanning more of a JSON list than they need: indexing
-(`xs[i]`) and slicing (`xs[a..b]`, `tail(xs)`) work directly on the list in
-`cypher_index()` and `cypher_slice()` without re-parsing the entire array, so
-a small non-negative slice on a large list stops as soon as it reaches the
-upper bound.
 
 ## 18. Using Cypherlite from your programs
 
