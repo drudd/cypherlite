@@ -232,4 +232,82 @@ do_test update-8.1 {
   string match {*readonly*} $msg
 } {1}
 
+# --- A write stores only the values the rest of the query uses ----------
+# A write keeps its rows in temp.cypher_rows. A collected list that is not
+# used after UNWIND is not copied into each of the rows UNWIND makes; that
+# copy made the write quadratic in the length of the list.
+set nodes {
+  .open :memory:
+  UNWIND range(1,4) AS i CREATE (:Y {i:i});
+  CREATE (:Other);
+}
+
+do_execsql_test update-9.0 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y DETACH DELETE y;
+  MATCH (n) RETURN count(n), head(labels(n));
+" {1 Other}
+
+do_execsql_test update-9.1 {
+  SELECT instr(cypher_sql(
+    'MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y DETACH DELETE y'),
+    'INSERT INTO temp.cypher_rows(g,c0) SELECT 2,c0 FROM') > 0;
+} {1}
+
+# A list used later keeps its value: in the write, after it, through
+# WITH *, inside CALL { } and FOREACH, or named with backticks.
+do_execsql_test update-9.2 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y SET y.n = size(ys);
+  MATCH (y:Y) RETURN sum(y.n);
+" {16}
+
+do_execsql_test update-9.3 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y SET y.k = 1
+  RETURN size(ys) LIMIT 1;
+" {4}
+
+do_execsql_test update-9.4 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y SET y.k = 1
+  WITH * RETURN size(ys) LIMIT 1;
+" {4}
+
+do_execsql_test update-9.5 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y
+  CALL { WITH y, ys SET y.m = size(ys) };
+  MATCH (y:Y) RETURN sum(y.m);
+" {16}
+
+do_execsql_test update-9.6 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys, 7 AS seven UNWIND ys AS y
+  SET y.k = 1 FOREACH (x IN ys | SET x.f = seven);
+  MATCH (y:Y) RETURN sum(y.f);
+" {28}
+
+do_execsql_test update-9.7 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y SET y.k = 1
+  RETURN size(`ys`) LIMIT 1;
+" {4}
+
+# A name in a comment or a string is not a use; the list is dropped and
+# the write is unchanged.
+do_execsql_test update-9.8 "$nodes
+  MATCH (y:Y) WITH collect(y) AS ys UNWIND ys AS y // ys
+  SET y.s = 'ys';
+  MATCH (y:Y) RETURN count(*), min(y.s);
+" {4 ys}
+
+# A name directly after a number is still a use: the bound of 0..n, and a
+# * after a number that ends a clause.
+do_execsql_test update-9.9 "$nodes
+  UNWIND \[2\] AS n MATCH (y:Y) SET y.a = 1
+  RETURN \[10,20,30\]\[0..n\] AS s LIMIT 1;
+" {{[10,20]}}
+
+do_execsql_test update-9.10 "$nodes
+  WITH 2 AS k UNWIND \[1\] AS i MATCH (y:Y) WHERE y.i = 1 SET y.a = 1RETURN k;
+" {2}
+
+do_execsql_test update-9.11 "$nodes
+  WITH 2 AS k UNWIND \[1\] AS i MATCH (y:Y) WHERE y.i = 1 SET y.a = 1RETURN *;
+" {1 2 {{"_id":1,"_labels":["Y"],"_props":{"i":1,"a":1}}}}
+
 finish_test
