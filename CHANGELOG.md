@@ -17,6 +17,26 @@ Each release's binaries for Windows and Linux are on the
   literal list of strings and booleans raises
   `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires,
   also where that `%` would never be evaluated.
+### Added
+
+- `DELETE` and `DETACH DELETE` accept any expression that holds a node, a
+  relationship or a path, such as `DELETE friends[0]`, `DELETE m.key` or
+  `DELETE nodes(p)[1]`. Deleting a path deletes its nodes and relationships.
+
+### Fixed
+
+- Setting properties (`SET n.p = ...`, `SET n = ...`, `SET n += ...`) on many
+  nodes or relationships took time quadratic in their number, because each
+  target's row was found by scanning every row of the query. It is now found by
+  key: setting a property on 16,000 nodes takes 0.02 s instead of 2 s.
+- `DELETE p` on a path variable, a list or a map deleted nothing and raised no
+  error. A path is now deleted, and any value that is not a node, a
+  relationship, a path or null raises a `TypeError`.
+- A write no longer stores values that the rest of the query does not use.
+  Deleting or updating nodes through a collected list that is not used after
+  `UNWIND` copied the whole list into every row, which took time and space
+  quadratic in its length: deleting 2,000 nodes that way took about a second,
+  and now takes a few milliseconds.
 
 ## [0.2.0] - 2026-12-05
 
