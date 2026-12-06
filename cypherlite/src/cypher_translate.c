@@ -3896,6 +3896,10 @@ static void compileDelete(Translator *t, CypherClause *c){
   /* Relationships first, so that deleting a node together with its
   ** relationships in one DELETE works without DETACH. */
   if( bHasValue ){
+    /* The targets are in temp.cypher_del. "kind = (CASE WHEN EXISTS (SELECT
+    ** 1 FROM cypher_edges ...) THEN k END)" selects none of them when there
+    ** are no relationships at all, so the statements that only touch
+    ** relationships skip reading the targets. */
     cypherStrAppend(&t->script,
       "DELETE FROM cypher_edges WHERE id IN (SELECT id FROM temp.cypher_del"
       " WHERE kind = (CASE WHEN EXISTS (SELECT 1 FROM cypher_edges LIMIT 1) THEN 2 END)); ", -1);

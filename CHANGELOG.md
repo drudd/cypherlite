@@ -53,9 +53,13 @@ Each release's binaries for Windows and Linux are on the
   (`WITH [a][0] AS na CREATE (na)-[:R]->(b)`), and raises `TypeError` for a
   value that is not a node.
 - List slices and `tail()` read only as much of the list as they return:
-  200 three-element slices of a 10,000-element list take 0.43 ms instead of
-  9.5 ms. Slicing a value that is not a list raises `TypeError`, where it
+  200 three-element slices of a 10,000-element list take 0.65 ms instead of
+  12.2 ms. Slicing a value that is not a list raises `TypeError`, where it
   used to wrap the value in a list (`'abc'[0..1]` gave `["abc"]`).
+- `DELETE` of nodes, relationships or paths held in values, such as the
+  elements of a collected list, checks their types and gathers their ids in
+  one pass instead of re-reading each value: deleting 2,000 nodes through a
+  collected list takes 11.9 ms instead of 31.9 ms.
 - When several input rows merge the same new pattern, only its first row
   runs `ON CREATE`. The other rows run `ON MATCH`. Relationship merges
   find the first row for every distinct pattern in one pass over sorted

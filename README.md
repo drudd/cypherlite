@@ -211,27 +211,16 @@ package instead, as the Python binding does.
 
 List slices (`xs[a..b]`) and `tail(xs)` read the list where it is, instead of
 re-parsing all of it through `json()` first, and a slice stops reading at its
-upper bound. These timings are medians of three alternating runs of
-[`bench-query.py`](cypherlite/tool/bench-query.py) over a 10,000-element list
-on Windows x64 with MSVC `/O2`:
+upper bound. `DELETE` of nodes, relationships or paths held in values, such as
+the elements of a collected list, checks their types and gathers their ids in
+one pass. These timings are medians of three alternating runs of
+[`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64 with MSVC
+`/O2`:
 
-| In-memory list workload | Before (`4734761`) | After | Speedup |
+| In-memory workload | Before (`4734761`) | After | Speedup |
 |---|---:|---:|---:|
-| 200 three-element slices | 9.5 ms | 0.43 ms | 22× |
-
-`DELETE` and `DETACH DELETE` of value-typed targets (such as nodes,
-relationships or paths unwound from a `collect()` list) validate types and
-extract distinct entity IDs in a single pass via `cypher_del_each()` into
-`temp.cypher_del`, avoiding redundant slot copies and repeated JSON parsing;
-`collect()` on entities constructs each entity JSON once, and `cypher_unpack()`
-returns packed JSON arrays and objects directly. Paired five-run alternating
-medians from [`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64
-(MSVC `/O2`):
-
-| In-memory workload | Before (`55eee0e`) | Single-pass `DELETE` | Speedup |
-|---|---:|---:|---:|
-| Delete 2,000 nodes through a collected list | 28.776 ms | 10.233 ms | 2.81× |
-| 200 three-element slices | 10.919 ms | 0.566 ms | 19.29× |
+| 200 three-element slices of a 10,000-element list | 12.2 ms | 0.65 ms | 19× |
+| Delete 2,000 nodes through a collected list | 31.9 ms | 11.9 ms | 2.7× |
 
 Batched `MERGE` finds the first input row for each distinct relationship in
 one pass over the sorted keys. These timings come from inserting relationships
