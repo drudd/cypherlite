@@ -132,6 +132,13 @@ def main():
             ("any() over 100,000 three-element lists",
              "UNWIND range(1,100000) AS i WITH [i, i+1, i+2] AS l "
              "WHERE any(x IN l WHERE x % 5 = 0) RETURN count(*)", 60_000),
+            ("any() over range(1, 100000)",
+             "RETURN any(x IN range(1, 100000) WHERE x % 99991 = 0)", True),
+            ("any() over a literal list on 100,000 rows",
+             "UNWIND range(1,100000) AS i WITH i "
+             "WHERE any(x IN [3, 5, 7] WHERE i % x = 0) RETURN count(*)", 54_286),
+            ("Integer arithmetic on 300,000 rows",
+             "UNWIND range(1,300000) AS i RETURN sum(i * 2 - i % 7 + i / 3)", 104_999_350_002),
             ("=~ on 200,000 strings",
              "UNWIND range(1,200000) AS i WITH toString(i) AS s "
              "WHERE s =~ '1.*9' RETURN count(*)", 11_111),

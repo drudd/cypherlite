@@ -25,6 +25,13 @@ so the outputs you see are real.
 To learn more about how Cypherlite works and why it is built this way, read
 the design notes in [`plans/`](plans/).
 
+[![openCypher 9 compatibility by commit on main: 20% of the official TCK scenarios pass when the TCK is added at commit 102, 91.6% at v0.1.0, 97.1% at v0.2.0 and 99.1% at v0.3.0 and v0.3.1. A dashed line marks the 100% target.](docs/diagrams/opencypher-compliance.svg)](docs/diagrams/opencypher-compliance.svg)
+
+The chart shows the share of official openCypher TCK scenarios that pass at
+each commit on main since the TCK was added; the first 101 commits built the
+engine before it. [`plot-compliance.py`](cypherlite/tool/plot-compliance.py)
+draws it from the [recorded results](docs/diagrams/opencypher-compliance.csv).
+
 ## Download
 
 Prebuilt binaries for Windows (x64) and Linux (x86_64) are on the
@@ -43,7 +50,7 @@ which one you have. To build from source, see [Building](#building).
 |------|------------|
 | `sqlite/` | An unmodified copy of upstream SQLite (currently 3.54.0). Never edit it; see [Updating SQLite](#updating-sqlite). |
 | `cypherlite/src/` | The Cypher front-end: tokenizer, parser, Cypher-to-SQL translator, helper SQL functions, and `cypher_hook.c`, the glue that plugs it into SQLite. |
-| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`) and the bulk loader `cypher-import.py`. |
+| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`, `plot-compliance.py`) and the bulk loader `cypher-import.py`. |
 | `cypherlite/test/` | Test suites and the test runner, including the vendored openCypher TCK. |
 | `bindings/` | Python (`bindings/python/cypherlite.py`) and Node.js (`bindings/node/cypherlite.js`) bindings. |
 | `docs/` | The [tutorial](docs/tutorial.md). |
@@ -209,11 +216,28 @@ package instead, as the Python binding does.
 
 ## Query performance
 
-Quantifiers (`any()`, `all()`, `none()`, `single()`) count their predicate
-with small aggregates, `=~` compiles its pattern once, and `collect()`, map
-projections and list literals build their JSON in one call. These timings are
-medians of six alternating runs of
-[`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64 with MSVC
+A quantifier (`all()`, `any()`, `none()`, `single()`) over a literal list of
+up to 8 elements, also one named in `WITH`, tests each element directly
+instead of building the list as JSON and reading it back with `json_each()`.
+An element whose value JSON would change (a float, which JSON keeps to 15
+significant digits, or a temporal) is first converted as the list would
+convert it, so a short list gives the same answer as a long one. A quantifier
+over `range(...)` streams its integers, and arithmetic on two integers skips
+the checks for temporal, list and string operands. These timings are medians
+of six alternating runs of [`bench-query.py`](cypherlite/tool/bench-query.py)
+on Windows x64 with MSVC `/O2`:
+
+| In-memory workload | Before (0.3.1) | After | Speedup |
+|---|---:|---:|---:|
+| `any()` over 100,000 three-element lists | 200 ms | 58 ms | 3.5× |
+| `any()` over a literal list on 100,000 rows | 167 ms | 51 ms | 3.3× |
+| `any()` over `range(1, 100000)` | 33 ms | 20 ms | 1.7× |
+| Integer arithmetic on 300,000 rows | 102 ms | 91 ms | 1.1× |
+
+Before that, quantifiers counted their predicate with small aggregates, `=~`
+compiled its pattern once, and `collect()`, map projections and list literals
+built their JSON in one call. These timings are medians of six alternating runs
+of [`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64 with MSVC
 `/O2`:
 
 | In-memory workload | Before (`08aefe4`) | After | Speedup |
@@ -286,7 +310,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **902/902 tests on Linux** and **900/900 on Windows**.
+The core suite passes **923/923 tests on Linux** and **921/921 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.

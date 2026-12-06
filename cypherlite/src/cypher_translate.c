@@ -58,6 +58,7 @@ struct Var {
   int bShadow;       /* inside CALL { }: carried along, but not visible */
   int bOuter;        /* inside CALL { }: a variable of the enclosing query */
   int bNotNode;      /* VALUE: certainly not a node (a path, a literal, ...) */
+  int bInt;          /* VALUE: certainly an integer (an element of range()) */
   const char *zPathLength; /* Named path: hop-count SQL, or "" after materialization */
   char *zRelTypeVar; /* REL: hidden var name holding saved type after DELETE */
 };
@@ -84,6 +85,7 @@ struct Translator {
   int iGen;          /* write mode: generation of the stored rows */
   int nSlot;         /* write mode: slots in use in temp.cypher_rows */
   CypherProjList *pAliasProj;  /* ORDER BY may use this projection's aliases */
+  int nAliasScope;   /* scope depth where pAliasProj took effect */
   int bInAlias;
   int bSchemaChecked; /* hasPropColumn() checked this prepare's schema cookie */
   char **azParam;    /* parameter names used, without the '$' */
@@ -213,16 +215,20 @@ static const char *strZ(CypherStr *s){ return s->z ? s->z : ""; }
 /* Scope                                                            */
 /* --------------------------------------------------------------- */
 
-static Var *scopeFind(Translator *t, const char *zName){
+static Var *scopeFindSince(Translator *t, const char *zName, int iMin){
   int i;
   if( zName==0 ) return 0;
-  for(i=t->nVar-1; i>=0; i--){
+  for(i=t->nVar-1; i>=iMin; i--){
     if( !t->apVar[i]->bAnon && !t->apVar[i]->bShadow && strcmp(t->apVar[i]->zName, zName)==0 ){
       t->apVar[i]->bUsed = 1;
       return t->apVar[i];
     }
   }
   return 0;
+}
+
+static Var *scopeFind(Translator *t, const char *zName){
+  return scopeFindSince(t, zName, 0);
 }
 
 /* Like scopeFind, for checks that do not read the variable's table. */
@@ -464,7 +470,9 @@ static int containsBareAgg(CypherExpr *e){
 static Var *exprVar(Translator *t, CypherExpr *e){
   if( e==0 || e->eOp!=CYPH_EXPR_VAR ) return 0;
   if( t->pAliasProj && !t->bInAlias ){
+    Var *vLocal = scopeFindSince(t, e->zStr, t->nAliasScope);
     int i;
+    if( vLocal ) return vLocal;
     for(i=0; i<t->pAliasProj->nItem; i++){
       CypherProj *it = t->pAliasProj->apItem[i];
       if( it->zAlias && strcmp(it->zAlias, e->zStr)==0 ){
@@ -491,7 +499,7 @@ static void emitRelObj(CypherStr *o, const char *a){
 
 static void emitVarRef(Translator *t, CypherStr *o, const char *zName){
   Var *v;
-  if( t->pAliasProj && !t->bInAlias ){
+  if( t->pAliasProj && !t->bInAlias && scopeFindSince(t, zName, t->nAliasScope)==0 ){
     int i;
     for(i=0; i<t->pAliasProj->nItem; i++){
       CypherProj *it = t->pAliasProj->apItem[i];
@@ -1410,6 +1418,179 @@ static void emitCompare(Translator *t, CypherStr *o, CypherExpr *e, int bValue){
   cypherStrAppendf(o, "cypher_cmp(%s,%s,'%s')", l, r, cmpText(op));
 }
 
+/*
+** Quantifier unrolling helpers: check whether a quantifier's predicate and
+** list elements are small, pure scalar expressions so a short literal list
+** can be evaluated directly without building or parsing JSON.
+*/
+#define QUANT_UNROLL_MAX      8
+#define QUANT_PRED_MAX_NODES  24
+#define QUANT_ELEM_REPEAT_MAX 64
+
+static int quantPredBudget(CypherExpr *e, int iLimit){
+  int n = 1, i;
+  if( e==0 ) return 0;
+  switch( e->eOp ){
+    case CYPH_EXPR_PATTERN:
+    case CYPH_EXPR_LISTCOMP:
+    case CYPH_EXPR_QUANT:
+    case CYPH_EXPR_REDUCE:
+    case CYPH_EXPR_MAPPROJ:
+    case CYPH_EXPR_PATCOMP:
+    case CYPH_EXPR_CASE:
+      return iLimit + 1;
+    default:
+      break;
+  }
+  if( e->pLeft ){
+    n += quantPredBudget(e->pLeft, iLimit - n);
+    if( n>iLimit ) return iLimit + 1;
+  }
+  if( e->pRight ){
+    n += quantPredBudget(e->pRight, iLimit - n);
+    if( n>iLimit ) return iLimit + 1;
+  }
+  if( e->pList ){
+    for(i=0; i<e->pList->nExpr; i++){
+      n += quantPredBudget(e->pList->apExpr[i], iLimit - n);
+      if( n>iLimit ) return iLimit + 1;
+    }
+  }
+  return n;
+}
+
+static int isInfallibleAtom(CypherExpr *e){
+  if( e==0 ) return 1;
+  switch( e->eOp ){
+    case CYPH_EXPR_NULL:
+    case CYPH_EXPR_TRUE:
+    case CYPH_EXPR_FALSE:
+    case CYPH_EXPR_INT:
+    case CYPH_EXPR_FLOAT:
+    case CYPH_EXPR_STRING:
+    case CYPH_EXPR_PARAM:
+    case CYPH_EXPR_VAR:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/* True if evaluating e is guaranteed to evaluate zVar (not only inside a
+** short-circuited branch of AND, OR, XOR, IN or coalesce()). */
+static int exprAlwaysEvalsVar(CypherExpr *e, const char *zVar){
+  int i;
+  if( e==0 ) return 0;
+  switch( e->eOp ){
+    case CYPH_EXPR_VAR:
+      return strcmp(e->zStr, zVar)==0;
+    case CYPH_EXPR_AND:
+    case CYPH_EXPR_OR:
+    case CYPH_EXPR_XOR:
+    case CYPH_EXPR_IN:
+      return exprAlwaysEvalsVar(e->pLeft, zVar);
+    case CYPH_EXPR_FUNC:
+      if( sqlite3_stricmp(e->zStr, "coalesce")==0 ){
+        return e->pList && e->pList->nExpr>0
+            && exprAlwaysEvalsVar(e->pList->apExpr[0], zVar);
+      }
+      break;
+    case CYPH_EXPR_PATTERN:
+    case CYPH_EXPR_LISTCOMP:
+    case CYPH_EXPR_QUANT:
+    case CYPH_EXPR_REDUCE:
+    case CYPH_EXPR_MAPPROJ:
+    case CYPH_EXPR_PATCOMP:
+    case CYPH_EXPR_CASE:
+      return 0;
+    default:
+      break;
+  }
+  if( exprAlwaysEvalsVar(e->pLeft, zVar) ) return 1;
+  if( exprAlwaysEvalsVar(e->pRight, zVar) ) return 1;
+  if( e->pList ){
+    for(i=0; i<e->pList->nExpr; i++){
+      if( exprAlwaysEvalsVar(e->pList->apExpr[i], zVar) ) return 1;
+    }
+  }
+  return 0;
+}
+
+static int quantElemSafe(CypherExpr *e){
+  return !containsAgg(e) && quantPredBudget(e, 16)<=16;
+}
+
+/* An unrolled element is evaluated wherever the predicate reads it, so it
+** must be short and give the same value each time: no subquery, no random
+** or real-time function, and no user-defined function ("name"(...)). */
+static int quantElemSqlSafe(const char *z){
+  return z && strlen(z)<=QUANT_ELEM_REPEAT_MAX
+      && strstr(z, "SELECT")==0
+      && strstr(z, "random(")==0
+      && strstr(z, "randomblob(")==0
+      && strstr(z, "cypher_temporal_realtime(")==0
+      && strstr(z, "\"(")==0;
+}
+
+/* Is e certainly an integer (or an error)? An integer literal, an element
+** of range(), and + - * / % of those. A name that a WITH alias may stand
+** for is not looked at. */
+static int isIntExpr(Translator *t, CypherExpr *e){
+  if( e==0 ) return 0;
+  switch( e->eOp ){
+    case CYPH_EXPR_INT:
+      return 1;
+    case CYPH_EXPR_VAR: {
+      Var *v;
+      if( t->pAliasProj && !t->bInAlias ){
+        int i;
+        for(i=0; i<t->pAliasProj->nItem; i++){
+          const char *zA = t->pAliasProj->apItem[i]->zAlias;
+          if( zA && strcmp(zA, e->zStr)==0 ) return 0;
+        }
+      }
+      v = scopeLookup(t, e->zStr);
+      return v && v->eKind==VK_VALUE && v->bInt;
+    }
+    case CYPH_EXPR_BINOP:
+      return (e->iOp=='+' || e->iOp=='-' || e->iOp=='*' || e->iOp=='/' || e->iOp=='%')
+          && isIntExpr(t, e->pLeft) && isIntExpr(t, e->pRight);
+    default:
+      return 0;
+  }
+}
+
+/* Does the value of e survive a trip through a JSON list unchanged? Other
+** elements go through cypher_listelem(), so that a short unrolled list
+** gives the same answer as a longer one read from JSON. */
+static int quantElemExact(Translator *t, CypherExpr *e){
+  switch( e->eOp ){
+    case CYPH_EXPR_NULL:
+    case CYPH_EXPR_TRUE:
+    case CYPH_EXPR_FALSE:
+    case CYPH_EXPR_STRING:
+      return 1;
+    default:
+      return isIntExpr(t, e);
+  }
+}
+
+static CypherExpr *resolveAliasExpr(Translator *t, CypherExpr *e, int *pbFromAlias){
+  *pbFromAlias = 0;
+  if( e && e->eOp==CYPH_EXPR_VAR && t->pAliasProj && !t->bInAlias
+   && scopeFindSince(t, e->zStr, t->nAliasScope)==0 ){
+    int i;
+    for(i=0; i<t->pAliasProj->nItem; i++){
+      CypherProj *it = t->pAliasProj->apItem[i];
+      if( it->zAlias && strcmp(it->zAlias, e->zStr)==0 ){
+        *pbFromAlias = 1;
+        return it->pExpr;
+      }
+    }
+  }
+  return e;
+}
+
 /* A Cypher boolean expression as an SQL truth value (1, 0 or NULL). */
 static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
   int i;
@@ -1570,29 +1751,128 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
     case CYPH_EXPR_QUANT: {
       /* The variable is bound to each element in a subquery over the list,
       ** and cypher_all/any/none/single count the elements for which the
-      ** predicate is true, false and null. */
+      ** predicate is true, false and null. For a small literal list, unroll
+      ** the predicate directly over the elements without building or parsing
+      ** JSON; for range(...), stream integers through cypher_range_each(). */
       static const char *const azQ[] = {
         "cypher_all", "cypher_any", "cypher_none", "cypher_single"
       };
-      const char *zJ = newAlias(t, "j");
-      char *zL = exprSql(t, e->pLeft);
-      int nVar0 = t->nVar;
-      char *zP;
+      static const char *const azQv[] = {
+        "cypher_all_v", "cypher_any_v", "cypher_none_v", "cypher_single_v"
+      };
+      int bFromAlias = 0;
+      CypherExpr *pSrc = resolveAliasExpr(t, e->pLeft, &bFromAlias);
       checkLoopArith(t, e);
-      scopeAdd(t, e->zStr, tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ), VK_VALUE);
-      zP = predSql(t, e->pRight);
-      t->nVar = nVar0;
-      if( !bindOperand(e, zL, 0) ){
-        cypherStrAppendf(o,
-          "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT %s(%s)"
-          " FROM json_each(cypher_list(%s)) %s) END)",
-          zL, azQ[e->iOp & 3], zP, zL, zJ);
-      }else{
-        const char *zB = newAlias(t, "b");
-        cypherStrAppendf(o,
-          "(SELECT (SELECT %s(%s) FROM json_each(cypher_list(cypher_unpack(%s.v))) %s)"
-          " FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s WHERE %s.v IS NOT NULL)",
-          azQ[e->iOp & 3], zP, zB, zJ, zL, zB, zB);
+      if( tFailed(t) ) return;
+      if( pSrc && pSrc->eOp==CYPH_EXPR_LIST ){
+        CypherExprList *pL = pSrc->pList;
+        int nElem = pL ? pL->nExpr : 0;
+        if( nElem==0 ){
+          int nVar0 = t->nVar;
+          scopeAdd(t, e->zStr, "NULL", VK_VALUE);
+          (void)predSql(t, e->pRight);
+          t->nVar = nVar0;
+          if( !tFailed(t) ){
+            int q = e->iOp & 3;
+            cypherStrAppend(o, (q==0 || q==2) ? "1" : "0", 1);
+          }
+          return;
+        }
+        if( nElem<=QUANT_UNROLL_MAX
+         && quantPredBudget(e->pRight, QUANT_PRED_MAX_NODES)<=QUANT_PRED_MAX_NODES ){
+          int bMustEval = exprAlwaysEvalsVar(e->pRight, e->zStr);
+          int ok = 1, k;
+          for(k=0; k<nElem; k++){
+            CypherExpr *ek = pL->apExpr[k];
+            if( !quantElemSafe(ek) || (!bMustEval && !isInfallibleAtom(ek)) ){
+              ok = 0;
+              break;
+            }
+          }
+          if( ok ){
+            char *azElem[QUANT_UNROLL_MAX];
+            int bInAlias0 = t->bInAlias;
+            if( bFromAlias ) t->bInAlias = 1;
+            for(k=0; k<nElem; k++){
+              azElem[k] = exprSql(t, pL->apExpr[k]);
+              if( tFailed(t) || !quantElemSqlSafe(azElem[k]) ){
+                ok = 0;
+                break;
+              }
+              if( !quantElemExact(t, pL->apExpr[k]) ){
+                azElem[k] = tPrintf(t, "cypher_listelem(%s)", azElem[k]);
+              }
+            }
+            t->bInAlias = bInAlias0;
+            if( tFailed(t) ) return;
+            if( ok ){
+              int q = e->iOp & 3;
+              int nVar0 = t->nVar;
+              if( nElem==1 ){
+                scopeAdd(t, e->zStr, azElem[0], VK_VALUE);
+                if( q==2 ) cypherStrAppend(o, "(NOT (", 6);
+                else cypherStrAppend(o, "(", 1);
+                emitPred(t, o, e->pRight);
+                cypherStrAppend(o, q==2 ? "))" : ")", q==2 ? 2 : 1);
+                t->nVar = nVar0;
+                return;
+              }
+              cypherStrAppendf(o, "%s(", azQv[q]);
+              for(k=0; k<nElem; k++){
+                if( k ) cypherStrAppend(o, ",", 1);
+                t->nVar = nVar0;
+                scopeAdd(t, e->zStr, azElem[k], VK_VALUE);
+                emitPred(t, o, e->pRight);
+              }
+              t->nVar = nVar0;
+              cypherStrAppend(o, ")", 1);
+              return;
+            }
+          }
+        }
+      }
+      if( pSrc && pSrc->eOp==CYPH_EXPR_FUNC && pSrc->iOp==0
+       && sqlite3_stricmp(pSrc->zStr, "range")==0 && (nArg(pSrc)==2 || nArg(pSrc)==3)
+       && !containsAgg(pSrc) ){
+        const char *zU = newAlias(t, "u");
+        CypherStr args;
+        int nVar0 = t->nVar;
+        int bInAlias0 = t->bInAlias;
+        Var *v;
+        char *zP;
+        cypherStrInit(&args);
+        if( bFromAlias ) t->bInAlias = 1;
+        emitArgs(t, &args, pSrc, 0);
+        t->bInAlias = bInAlias0;
+        v = scopeAdd(t, e->zStr, tPrintf(t, "%s.value", zU), VK_VALUE);
+        if( v ) v->bNotNode = v->bInt = 1;
+        zP = predSql(t, e->pRight);
+        t->nVar = nVar0;
+        cypherStrAppendf(o, "(SELECT %s(%s) FROM cypher_range_each(%s) %s)",
+                         azQ[e->iOp & 3], zP, strZ(&args), zU);
+        cypherStrFree(&args);
+        return;
+      }
+      {
+        const char *zJ = newAlias(t, "j");
+        char *zL = exprSql(t, e->pLeft);
+        int nVar0 = t->nVar;
+        char *zP;
+        scopeAdd(t, e->zStr, tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ), VK_VALUE);
+        zP = predSql(t, e->pRight);
+        t->nVar = nVar0;
+        if( !bindOperand(e, zL, 0) ){
+          cypherStrAppendf(o,
+            "(CASE WHEN %s IS NULL THEN NULL ELSE (SELECT %s(%s)"
+            " FROM json_each(cypher_list(%s)) %s) END)",
+            zL, azQ[e->iOp & 3], zP, zL, zJ);
+        }else{
+          const char *zB = newAlias(t, "b");
+          cypherStrAppendf(o,
+            "(SELECT (SELECT %s(%s) FROM json_each(cypher_list(cypher_unpack(%s.v))) %s)"
+            " FROM (SELECT cypher_pack(%s) AS v LIMIT 1 OFFSET 0) %s WHERE %s.v IS NOT NULL)",
+            azQ[e->iOp & 3], zP, zB, zJ, zL, zB, zB);
+        }
       }
       return;
     }
@@ -3303,6 +3583,7 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
     CypherStr w;
     cypherStrInit(&w);
     t->pAliasProj = pj;
+    t->nAliasScope = t->nVar;
     emitPred(t, &w, t->pPreWhere);
     t->pAliasProj = 0;
     blkWhere(t, strZ(&w));
@@ -3332,6 +3613,7 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
   }
   if( pj->pOrderBy && pj->pOrderBy->nExpr>0 ){
     t->pAliasProj = pj;
+    t->nAliasScope = t->nVar;
     cypherStrAppend(&tail, " ORDER BY ", -1);
     for(i=0; i<pj->pOrderBy->nExpr; i++){
       CypherExpr *e = pj->pOrderBy->apExpr[i];
@@ -3604,7 +3886,7 @@ static void compileUnwind(Translator *t, CypherClause *c){
     blkJoin(t, tPrintf(t, "cypher_range_each(%s) %s", strZ(&args), zU));
     cypherStrFree(&args);
     v = scopeAdd(t, c->zUnwindAlias, tPrintf(t, "%s.value", zU), VK_VALUE);
-    if( v ) v->bNotNode = 1;
+    if( v ) v->bNotNode = v->bInt = 1;
   }else{
     char *x, *elem = tPrintf(t, "cypher_elem(%s.type,%s.value)", zU, zU);
     int i, n = e && e->eOp==CYPH_EXPR_LIST && e->pList ? e->pList->nExpr : 0;
@@ -5277,6 +5559,7 @@ static char *subqueryExprSql(Translator *t, CypherExpr *e, int iKind){
   int nOuter0 = t->nOuterSubq;
   char *zLast0 = t->zLastStage;
   CypherProjList *pAlias0 = t->pAliasProj;
+  int nAliasScope0 = t->nAliasScope;
   char **azOut0 = t->azOut;
   int nOut0 = t->nOut;
   char *zRaw0 = t->zRawReturn;
@@ -5414,6 +5697,7 @@ static char *subqueryExprSql(Translator *t, CypherExpr *e, int iKind){
   t->nOuterSubq = nOuter0;
   t->zLastStage = zLast0;
   t->pAliasProj = pAlias0;
+  t->nAliasScope = nAliasScope0;
   t->azOut = azOut0;
   t->nOut = nOut0;
   t->zRawReturn = zRaw0;

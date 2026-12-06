@@ -375,4 +375,146 @@ do_catchsql_test query-17.4 {
   RETURN 1 LIMIT $n;
 } {1 {SyntaxError: Invalid input for LIMIT: expected a non-negative integer}}
 
+# --- Unrolled literal-list and streaming range() quantifiers -----------------
+do_execsql_test query-18.0 {
+  RETURN all(x IN [] WHERE x > 0), any(x IN [] WHERE x > 0),
+         none(x IN [] WHERE x > 0), single(x IN [] WHERE x > 0),
+         all(x IN [1] WHERE x > 0), any(x IN [1] WHERE x > 2),
+         none(x IN [1] WHERE x > 0), single(x IN [1] WHERE x > 0),
+         none(x IN [null] WHERE x > 0) IS NULL, single(x IN [null] WHERE x > 0) IS NULL;
+} {true false true false true false false true true true}
+
+do_catchsql_test query-18.1 {
+  RETURN any(x IN [] WHERE nope > 0);
+} {1 {SyntaxError: Variable `nope` not defined}}
+
+do_execsql_test query-18.2 {
+  RETURN any(x IN [1, null] WHERE x = 1),
+         any(x IN [1, null] WHERE x = 2) IS NULL,
+         all(x IN [1, null] WHERE x = 2),
+         all(x IN [1, null] WHERE x = 1) IS NULL,
+         none(x IN [1, null] WHERE x = 1),
+         none(x IN [1, null] WHERE x = 2) IS NULL,
+         single(x IN [1, 1, null] WHERE x = 1),
+         single(x IN [1, 2, null] WHERE x = 1) IS NULL,
+         single(x IN [2, 2, null] WHERE x = 1) IS NULL,
+         any(x IN [1, 2, 3, 4, 5, 6, 7, 8, 9] WHERE x = 9),
+         single(x IN [1, 2, 3, 4, 5, 6, 7, 8] WHERE x = 8);
+} {true true false true false true false true true true true}
+
+# Unrolling preserves WITH alias resolution, local loop-variable shadowing,
+# and typed values (temporals, NaN, booleans, nodes).
+do_execsql_test query-18.3 {
+  UNWIND range(1, 5) AS i
+  WITH i + 10 AS i, [i, i + 1] AS l
+  WHERE any(x IN l WHERE x = i - 10)
+  RETURN count(*);
+} {5}
+
+do_execsql_test query-18.4 {
+  WITH 99 AS x, [1, 2, 3] AS l
+  WHERE any(x IN l WHERE x = 2)
+  RETURN x;
+} {99}
+
+do_execsql_test query-18.5 {
+  UNWIND range(1, 10) AS i
+  WITH [i, i + 1, i + 2] AS l, 5 AS m
+  WHERE any(x IN l WHERE x % m = 0)
+  RETURN count(*);
+} {6}
+
+do_execsql_test query-18.6 {
+  RETURN any(x IN [0.0 / 0.0, 1] WHERE x = 1),
+         all(x IN [0.0 / 0.0, 1] WHERE x = x),
+         any(x IN [true, false] WHERE x = 'true');
+} {true false false}
+
+# A list of up to 8 elements is unrolled and a longer one is read from JSON;
+# both give the same answers for values that JSON changes (a float keeps 15
+# significant digits, a temporal becomes a string).
+do_test query-18.6.1 {
+  set q {
+    WITH date('2024-01-02') AS d, 0.1 + 0.2 AS f, {a: 0.1 + 0.2} AS m
+    RETURN any(x IN [@D] WHERE x > date('2024-01-01')),
+           any(x IN [@D] WHERE x = '2024-01-02'),
+           any(x IN [@F] WHERE x = 0.3), any(x IN [@F] WHERE x = f),
+           any(x IN [@M] WHERE x.a = 0.3), any(x IN [@L] WHERE x = 123456789.123456789)
+  }
+  set short [string map {@D d @F f @M m @L 123456789.123456789} $q]
+  set long [string map {@D d,d,d,d,d,d,d,d,d @F f,f,f,f,f,f,f,f,f @M m,m,m,m,m,m,m,m,m
+                        @L 123456789.123456789,1,2,3,4,5,6,7,8} $q]
+  set sqlShort [execsql "SELECT cypher_sql('[string map {' ''} $short]')"]
+  set sqlLong [execsql "SELECT cypher_sql('[string map {' ''} $long]')"]
+  list [expr {[execsql $short] eq [execsql $long]}] [llength [execsql $short]] \
+       [string match *json_each* $sqlShort] [string match *json_each* $sqlLong]
+} {1 6 0 1}
+
+do_execsql_test query-18.7 {
+  MATCH (a:Person {name: 'Ann'}), (b:Person {name: 'Bob'})
+  RETURN all(x IN [a, b] WHERE x:Person), any(x IN [a, b] WHERE x.age > 28);
+} {true true}
+
+# Error and non-determinism semantics stay intact under unrolling.
+do_catchsql_test query-18.8 {
+  RETURN any(x IN [1, 1 / 0] WHERE x = 1);
+} {1 {ArithmeticError: / by zero}}
+
+do_catchsql_test query-18.9 {
+  RETURN any(x IN [1, 1 / 0] WHERE true);
+} {1 {ArithmeticError: / by zero}}
+
+do_catchsql_test query-18.10 {
+  RETURN any(x IN [1, 1 / 0] WHERE false AND x = 1);
+} {1 {ArithmeticError: / by zero}}
+
+do_catchsql_test query-18.11 {
+  RETURN any(x IN [1, 1 / 0] WHERE coalesce(1, x) = 1);
+} {1 {ArithmeticError: / by zero}}
+
+do_catchsql_test query-18.12 {
+  RETURN any(x IN [2, 'a'] WHERE x % 2 = 0);
+} {1 {TypeError: % expects numbers}}
+
+do_catchsql_test query-18.13 {
+  RETURN all(x IN [0, 9223372036854775807 + 1] WHERE x > 0);
+} {1 {ArithmeticError: integer overflow}}
+
+do_execsql_test query-18.14 {
+  UNWIND range(1, 50) AS i
+  WITH all(r IN [rand()] WHERE r = r) AS ok
+  RETURN count(*) AS total, count(CASE WHEN ok THEN 1 END) AS matched;
+} {50 50}
+
+# Streaming range() in quantifiers avoids JSON serialization and json_each().
+do_execsql_test query-18.15 {
+  RETURN any(x IN range(1, 1000) WHERE x = 500),
+         all(x IN range(2, 10, 2) WHERE x % 2 = 0),
+         none(x IN range(1, 5) WHERE x > 10),
+         single(x IN range(1, 10) WHERE x = 7),
+         all(x IN range(5, 1) WHERE x > 100),
+         any(x IN range(5, 1) WHERE x > 0);
+} {true true true true true false}
+
+do_execsql_test query-18.16 {
+  WITH range(1, 20) AS r
+  WHERE single(x IN r WHERE x = 13)
+  RETURN size(r);
+} {20}
+
+do_execsql_test query-18.17 {
+  MATCH (p:Person)
+  RETURN any(x IN range(1, count(p)) WHERE x = 4);
+} {true}
+
+do_catchsql_test query-18.18 {
+  RETURN any(x IN range(1, 5, 0) WHERE x > 0);
+} {1 {ArgumentError: range() step must not be 0}}
+
+do_execsql_test query-18.19 {
+  SELECT cypher_sql('UNWIND range(1,10) AS i WITH [i, i+1, i+2] AS l WHERE any(x IN l WHERE x % 5 = 0) RETURN count(*)') NOT LIKE '%json_each%',
+         cypher_sql('RETURN any(x IN range(1, 100) WHERE x = 50)') LIKE '%cypher_range_each%',
+         cypher_sql('RETURN any(x IN range(1, 100) WHERE x = 50)') NOT LIKE '%json_each%';
+} {1 1 1}
+
 finish_test

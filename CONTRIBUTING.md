@@ -129,3 +129,8 @@ The [release workflow](.github/workflows/release.yml) then checks that the
 tag, `VERSION`, `cypher.h` and `CHANGELOG.md` agree, builds the Windows and
 Linux binaries, and publishes them as a GitHub release with the changelog's
 notes for that version and a `SHA256SUMS.txt`.
+
+The README's compliance chart is drawn from
+`docs/diagrams/opencypher-compliance.csv`. In the next pull request after a
+release, or one that changes the TCK result, add a row for it and run
+`python3 cypherlite/tool/plot-compliance.py`.

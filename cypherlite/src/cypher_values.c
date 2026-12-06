@@ -1720,11 +1720,7 @@ static void quantStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     c->f++;
   }
 }
-static void quantFinal(sqlite3_context *ctx){
-  QuantCtx *c = (QuantCtx*)sqlite3_aggregate_context(ctx, 0);
-  int t = c ? c->t : 0;
-  int f = c ? c->f : 0;
-  int n = c ? c->n : 0;
+static void quantResult(sqlite3_context *ctx, int t, int f, int n){
   switch( (int)(size_t)sqlite3_user_data(ctx) ){
     case 0: /* all */
       if( f>0 ) sqlite3_result_int(ctx, 0);
@@ -1743,6 +1739,19 @@ static void quantFinal(sqlite3_context *ctx){
       else if( n==0 ) sqlite3_result_int(ctx, t==1);
       break;
   }
+}
+static void quantFinal(sqlite3_context *ctx){
+  QuantCtx *c = (QuantCtx*)sqlite3_aggregate_context(ctx, 0);
+  quantResult(ctx, c ? c->t : 0, c ? c->f : 0, c ? c->n : 0);
+}
+static void fnQuantArgs(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int i, t = 0, f = 0, n = 0;
+  for(i=0; i<argc; i++){
+    if( sqlite3_value_type(argv[i])==SQLITE_NULL ) n++;
+    else if( sqlite3_value_int(argv[i]) ) t++;
+    else f++;
+  }
+  quantResult(ctx, t, f, n);
 }
 
 /* A percentile must be a number from 0 to 1. */
@@ -2027,70 +2036,80 @@ static int numArgs(sqlite3_context *ctx, sqlite3_value **argv, int n, const char
   }
   return 1;
 }
-static int bothInt(sqlite3_value **argv){
-  return sqlite3_value_type(argv[0])==SQLITE_INTEGER && sqlite3_value_type(argv[1])==SQLITE_INTEGER;
-}
 static void overflow(sqlite3_context *ctx){
   sqlite3_result_error(ctx, "ArithmeticError: integer overflow", -1);
 }
 
 static void fnSub(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t0 = sqlite3_value_type(argv[0]);
+  int t1 = sqlite3_value_type(argv[1]);
   (void)argc;
-  if( cypherTemporalArith(ctx, '-', argv[0], argv[1]) ) return;
-  if( !numArgs(ctx, argv, 2, "-") ) return;
-  if( bothInt(argv) ){
+  if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
     sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
     if( (b<0 && a>0x7fffffffffffffffLL+b) || (b>0 && a<(-0x7fffffffffffffffLL-1)+b) ){
       overflow(ctx); return;
     }
     sqlite3_result_int64(ctx, a-b);
-  }else{
-    cypherResultDouble(ctx, argDouble(argv[0]) - argDouble(argv[1]));
+    return;
   }
+  if( (t0==SQLITE_TEXT || t1==SQLITE_TEXT)
+   && cypherTemporalArith(ctx, '-', argv[0], argv[1]) ) return;
+  if( !numArgs(ctx, argv, 2, "-") ) return;
+  cypherResultDouble(ctx, argDouble(argv[0]) - argDouble(argv[1]));
 }
 
 static void fnMul(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t0 = sqlite3_value_type(argv[0]);
+  int t1 = sqlite3_value_type(argv[1]);
   (void)argc;
-  if( cypherTemporalArith(ctx, '*', argv[0], argv[1]) ) return;
-  if( !numArgs(ctx, argv, 2, "*") ) return;
-  if( bothInt(argv) ){
+  if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
     sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
     if( (a>0 && (b>LLONG_MAX/a || b<LLONG_MIN/a))
      || (a<0 && ((b>0 && a<LLONG_MIN/b) || (b<0 && a<LLONG_MAX/b))) ){
       overflow(ctx); return;
     }
     sqlite3_result_int64(ctx, a*b);
-  }else{
-    cypherResultDouble(ctx, argDouble(argv[0]) * argDouble(argv[1]));
+    return;
   }
+  if( (t0==SQLITE_TEXT || t1==SQLITE_TEXT)
+   && cypherTemporalArith(ctx, '*', argv[0], argv[1]) ) return;
+  if( !numArgs(ctx, argv, 2, "*") ) return;
+  cypherResultDouble(ctx, argDouble(argv[0]) * argDouble(argv[1]));
 }
 
 static void fnDiv(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t0 = sqlite3_value_type(argv[0]);
+  int t1 = sqlite3_value_type(argv[1]);
   (void)argc;
-  if( cypherTemporalArith(ctx, '/', argv[0], argv[1]) ) return;
-  if( !numArgs(ctx, argv, 2, "/") ) return;
-  if( bothInt(argv) ){
+  if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
     sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
     if( b==0 ){ sqlite3_result_error(ctx, "ArithmeticError: / by zero", -1); return; }
     if( b==-1 && a==(-0x7fffffffffffffffLL-1) ){ overflow(ctx); return; }
     sqlite3_result_int64(ctx, a/b);
-  }else{
+    return;
+  }
+  if( (t0==SQLITE_TEXT || t1==SQLITE_TEXT)
+   && cypherTemporalArith(ctx, '/', argv[0], argv[1]) ) return;
+  if( !numArgs(ctx, argv, 2, "/") ) return;
+  {
     double b = argDouble(argv[1]);
     cypherResultDouble(ctx, argDouble(argv[0]) / b);
   }
 }
 
 static void fnMod(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  int t0 = sqlite3_value_type(argv[0]);
+  int t1 = sqlite3_value_type(argv[1]);
   (void)argc;
-  if( !numArgs(ctx, argv, 2, "%") ) return;
-  if( bothInt(argv) ){
+  if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
     sqlite3_int64 a = sqlite3_value_int64(argv[0]), b = sqlite3_value_int64(argv[1]);
     if( b==0 ){ sqlite3_result_error(ctx, "ArithmeticError: / by zero", -1); return; }
     if( b==-1 ){ sqlite3_result_int64(ctx, 0); return; }
     sqlite3_result_int64(ctx, a%b);
-  }else{
-    cypherResultDouble(ctx, fmod(argDouble(argv[0]), argDouble(argv[1])));
+    return;
   }
+  if( !numArgs(ctx, argv, 2, "%") ) return;
+  cypherResultDouble(ctx, fmod(argDouble(argv[0]), argDouble(argv[1])));
 }
 
 static void fnNeg(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -2795,9 +2814,17 @@ int cypherValuesRegister(sqlite3 *db){
     static const char *const azQuant[] = {
       "cypher_all", "cypher_any", "cypher_none", "cypher_single"
     };
+    static const char *const azQuantV[] = {
+      "cypher_all_v", "cypher_any_v", "cypher_none_v", "cypher_single_v"
+    };
     for(i=0; i<4 && rc==SQLITE_OK; i++){
       rc = sqlite3_create_function(db, azQuant[i], 1,
               SQLITE_UTF8|SQLITE_INNOCUOUS, (void*)(size_t)i, 0, quantStep, quantFinal);
+      if( rc==SQLITE_OK ){
+        rc = sqlite3_create_function(db, azQuantV[i], -1,
+                SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS,
+                (void*)(size_t)i, fnQuantArgs, 0, 0);
+      }
     }
   }
   if( rc==SQLITE_OK ){
