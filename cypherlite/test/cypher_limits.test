@@ -212,10 +212,14 @@ do_execsql_test limits-5.0 "
 
 set q_quant16 "RETURN [nest {any(x IN [1] WHERE } {x=1} {)} 16] AS r"
 set q_quant12 "RETURN [nest {any(x IN [1] WHERE } {x=1} {)} 12] AS r"
+set q_quant2_16 "RETURN [nest {any(x IN [1, 2] WHERE } {x=1} {)} 16] AS r"
+set q_quant_dup16 "RETURN [nest {any(x IN [} {1} {] WHERE x = 1 AND x = 1)} 16] AS r"
 do_execsql_test limits-5.1 "
-  SELECT length(cypher_sql('$q_quant16')) < 4096;
+  SELECT length(cypher_sql('$q_quant16')) < 4096,
+         length(cypher_sql('$q_quant2_16')) < 8192,
+         length(cypher_sql('$q_quant_dup16')) < 8192;
   $q_quant12;
-" {1 true}
+" {1 1 1 true}
 
 set q_toint "RETURN [nest {toIntegerList(} {[1]} {)} 22] AS r"
 set q_right "RETURN [nest {right(} {'a'} {,1)} 22] AS r"

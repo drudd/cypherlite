@@ -11,6 +11,27 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Changed
+
+- Quantifiers (`all()`, `any()`, `none()`, `single()`) over small literal lists
+  (up to 8 elements, including `WITH`-aliased lists) unroll directly onto their
+  elements using variadic `cypher_*_v()` helpers instead of serializing to JSON
+  and scanning `json_each()`, preserving element subtypes (such as temporal
+  values) and runtime error semantics while keeping generated SQL strictly
+  linear. Quantifiers over `range(...)` stream integers through
+  `cypher_range_each()` without building a JSON list, and binary arithmetic
+  (`cypher_add`, `cypher_sub`, `cypher_mul`, `cypher_div`, `cypher_mod`) checks
+  native integers before temporal, list or string cases. On Windows x64
+  (MSVC `/O2`), `any()` over 100,000 three-element lists drops from 201.1 ms to
+  58.0 ms (3.5× faster), and `any()` over `range(1, 100000)` drops from 28.9 ms
+  to 16.9 ms (1.7× faster).
+
+### Fixed
+
+- A quantifier, comprehension or `reduce()` loop variable inside `WITH ... WHERE`
+  or `ORDER BY` now shadows a `WITH` alias of the same name instead of being
+  shadowed by it.
+
 ## [0.3.1] - 2026-12-06
 
 ### Fixed

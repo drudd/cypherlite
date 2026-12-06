@@ -209,11 +209,23 @@ package instead, as the Python binding does.
 
 ## Query performance
 
-Quantifiers (`any()`, `all()`, `none()`, `single()`) count their predicate
-with small aggregates, `=~` compiles its pattern once, and `collect()`, map
-projections and list literals build their JSON in one call. These timings are
-medians of six alternating runs of
-[`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64 with MSVC
+Quantifiers (`all()`, `any()`, `none()`, `single()`) over small literal lists
+(up to 8 elements, including `WITH`-aliased lists) unroll directly onto their
+elements via `cypher_*_v()` instead of building and re-parsing a JSON array
+with `json_each()`, quantifiers over `range(...)` stream integers through
+`cypher_range_each()`, and binary arithmetic takes an integer/number fast path
+before checking temporal, list or string cases. These timings are medians of
+six alternating runs on Windows x64 with MSVC `/O2`:
+
+| In-memory workload | Before (`8d0bd89`) | After | Speedup |
+|---|---:|---:|---:|
+| `any()` over 100,000 three-element lists (`bench-query.py`) | 201.1 ms | 58.0 ms | 3.5× |
+| `any()` over `range(1, 100000)` | 28.9 ms | 16.9 ms | 1.7× |
+
+Previously, quantifiers counted their predicate with small aggregates, `=~`
+compiled its pattern once, and `collect()`, map projections and list literals
+built their JSON in one call. These timings are medians of six alternating runs
+of [`bench-query.py`](cypherlite/tool/bench-query.py) on Windows x64 with MSVC
 `/O2`:
 
 | In-memory workload | Before (`08aefe4`) | After | Speedup |
@@ -286,7 +298,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **902/902 tests on Linux** and **900/900 on Windows**.
+The core suite passes **922/922 tests on Linux** and **920/920 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.

@@ -420,8 +420,23 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   int t1 = sqlite3_value_type(argv[1]);
   int l0, l1;
   (void)argc;
+  if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
+    sqlite3_int64 a = sqlite3_value_int64(argv[0]);
+    sqlite3_int64 b = sqlite3_value_int64(argv[1]);
+    if( (b>0 && a>0x7fffffffffffffffLL-b) || (b<0 && a<(-0x7fffffffffffffffLL-1)-b) ){
+      sqlite3_result_error(ctx, "ArithmeticError: integer overflow", -1);
+      return;
+    }
+    sqlite3_result_int64(ctx, a+b);
+    return;
+  }
   if( t0==SQLITE_NULL || t1==SQLITE_NULL ) return;
-  if( cypherTemporalArith(ctx, '+', argv[0], argv[1]) ) return;
+  if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT) && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT) ){
+    cypherResultDouble(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
+    return;
+  }
+  if( (t0==SQLITE_TEXT || t1==SQLITE_TEXT)
+   && cypherTemporalArith(ctx, '+', argv[0], argv[1]) ) return;
   l0 = isList(argv[0]);
   l1 = isList(argv[1]);
   if( !l0 && !l1 && (isBool(argv[0]) || isBool(argv[1])) ){
@@ -451,19 +466,7 @@ static void fnAdd(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   }
   if( (t0==SQLITE_INTEGER || t0==SQLITE_FLOAT || cypherIsNaN(argv[0]))
    && (t1==SQLITE_INTEGER || t1==SQLITE_FLOAT || cypherIsNaN(argv[1])) ){
-    if( cypherIsNaN(argv[0]) || cypherIsNaN(argv[1]) ){
-      cypherResultNaN(ctx);
-    }else if( t0==SQLITE_INTEGER && t1==SQLITE_INTEGER ){
-      sqlite3_int64 a = sqlite3_value_int64(argv[0]);
-      sqlite3_int64 b = sqlite3_value_int64(argv[1]);
-      if( (b>0 && a>0x7fffffffffffffffLL-b) || (b<0 && a<(-0x7fffffffffffffffLL-1)-b) ){
-        sqlite3_result_error(ctx, "ArithmeticError: integer overflow", -1);
-        return;
-      }
-      sqlite3_result_int64(ctx, a+b);
-    }else{
-      cypherResultDouble(ctx, sqlite3_value_double(argv[0]) + sqlite3_value_double(argv[1]));
-    }
+    cypherResultNaN(ctx);
     return;
   }
   if( t0==SQLITE_TEXT || t1==SQLITE_TEXT ){
