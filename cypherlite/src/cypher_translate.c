@@ -3007,9 +3007,20 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
       return;
     }
     if( si->eKind==0 || si->eKind==1 || si->eKind==3 ){
-      /* The new value, computed from the row that holds the target. */
+      /* The new value of each target, computed from the first stored row
+      ** that holds it, as the target is updated, so that a value can read
+      ** what an earlier target's update wrote. temp.cypher_keys maps each
+      ** target's id to that row's rid, both primary keys: finding the row
+      ** by the target's id in temp.cypher_rows instead scans the stored
+      ** rows once per target, which is quadratic. (UPDATE ... FROM would
+      ** compute every value before writing any, which changes results.) */
       CypherStr val;
       Var *vv = exprVar(t, si->pValue);
+      cypherStrAppendf(&t->script,
+        "DELETE FROM temp.cypher_keys; INSERT OR IGNORE INTO temp.cypher_keys(id, rid)"
+        " SELECT s.c%d, s.rid FROM temp.cypher_rows s WHERE s.c%d IS NOT NULL%s%s"
+        " ORDER BY s.rid; ",
+        v->iSlot, v->iSlot, zFilter ? " AND " : "", zFilter ? zFilter : "");
       cypherStrInit(&val);
       cypherStrAppend(&val, "json((SELECT json_quote(", -1);
       if( si->eKind!=0 && isEntity(vv) ){
@@ -3021,12 +3032,9 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
         if( si->eKind!=0 ) cypherStrAppend(&val, ")", 1);
       }
       cypherStrAppend(&val, ")", 1);
-      {
-        char *zCond = tPrintf(t, "s.c%d = tgt.id%s%s", v->iSlot,
-                              zFilter ? " AND " : "", zFilter ? zFilter : "");
-        emitBlockFiltered(t, &val, zCond);
-      }
-      cypherStrAppend(&val, " LIMIT 1))", -1);
+      emitBlockFiltered(t, &val, "s.rid = (SELECT k.rid FROM temp.cypher_keys k WHERE k.id = tgt.id)");
+      cypherStrAppend(&val, "))", -1);
+      zIds = "(SELECT k.id FROM temp.cypher_keys k)";
       if( si->eKind==0 ){
         cypherStrAppendf(&t->script,
           "UPDATE %s AS tgt SET properties = json_patch(tgt.properties, json_object('%q', %s))"
