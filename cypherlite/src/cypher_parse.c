@@ -1753,7 +1753,17 @@ static CypherClause *parseClauseList(CypherParse *p, int eEnd){
   return pFirst;
 }
 
+static CypherClause *parseClauseBody(CypherParse *p);
+
+/* One clause, remembering where it starts in the query text. */
 static CypherClause *parseClause(CypherParse *p){
+  const char *z = peek(p).t.z;
+  CypherClause *c = parseClauseBody(p);
+  if( c && c->zSrc==0 ) c->zSrc = z;
+  return c;
+}
+
+static CypherClause *parseClauseBody(CypherParse *p){
   Tok r = peek(p);
   switch( r.e ){
     case CYPH_KW_MATCH:    next(p); return parseMatch(p, 0);

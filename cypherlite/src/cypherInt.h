@@ -248,6 +248,8 @@ struct CypherClause {
   int bProcArgs;      /* ( ) was given (else arguments come from parameters) */
   /* DELETE / DETACH DELETE */
   CypherExprList *pDelTargets;
+  /* where the clause starts in the query text, or NULL */
+  const char *zSrc;
   /* link */
   CypherClause *pNext;
 };
