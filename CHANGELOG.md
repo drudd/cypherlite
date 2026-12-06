@@ -72,6 +72,25 @@ Each release's binaries for Windows and Linux are on the
   run as a shell dot-command or script, and runs the shell in safe mode, so
   plain SQL text cannot call `writefile()` and the like either. Safe mode
   also refuses `ATTACH` and `DETACH` through the binding.
+- Deeply nested queries, such as `RETURN ((((...1))))` or `1+1+...+1` with
+  thousands of terms, no longer overflow the stack and crash the host
+  process. The parser accepts 200 levels of nesting and expression trees
+  500 levels (a `CALL { }` or `FOREACH` body, or `IS NULL`, counts as
+  two); deeper queries fail with
+  `SyntaxError: expression nested too deeply`. Runs of `AND`, `OR` and
+  `XOR` and chained comparisons are built as balanced trees, so `OR`
+  lists of any length work.
+- Comparing, sorting or typing a stored list or map nested more than 1000
+  levels deep (for example, written with SQL) no longer overflows the
+  stack. Past that depth `=` and `<` return null, `ORDER BY`, `min()` and
+  `max()` treat the remainder as equal, and `valueType()` reports
+  `LIST<ANY>`.
+- Durations with months, days or seconds beyond about ±2^63 are errors
+  instead of wrapping around: `duration('P1e300Y')` and
+  `duration('PnanY')` are invalid, `duration({days: 1e300})` is out of
+  range, and arithmetic such as `duration('P1D') * 1e300`, or adding a
+  duration that moves a date far outside the supported range, raises
+  `ArithmeticError: duration overflow`.
 
 ## [0.2.0] - 2026-12-05
 

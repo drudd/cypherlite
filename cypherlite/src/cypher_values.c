@@ -281,7 +281,24 @@ struct CVal {
   int n;
   int bJsonStr;        /* K_STRING: z..n is a JSON string literal, still quoted */
   sqlite3_value *pVal; /* K_TEMPORAL: the SQL value */
+  int iDepth;          /* nesting inside the value being compared, sorted or typed */
 };
+
+/* The functions below recurse once per level of a nested list or map. A
+** value is stored as JSON text, which may be nested arbitrarily deep if it
+** was written with SQL, so they do not look inside a list or map nested
+** more than this many levels down (SQLite's JSON_MAX_DEPTH): = and < give
+** null, as for incomparable values, ORDER BY, min() and max() treat such
+** lists as equal, valueType() calls them LIST<ANY> and IS :: LIST<...>
+** does not match them. */
+#ifndef CYPHER_JSON_MAX_DEPTH
+# define CYPHER_JSON_MAX_DEPTH 1000
+#endif
+
+/* Is v a list or map nested too deeply to look inside? */
+static int cvTooDeep(CVal *v){
+  return v->iDepth>=CYPHER_JSON_MAX_DEPTH && (v->k==K_LIST || v->k==K_MAP || v->k==K_PATH);
+}
 
 static int jsonObjectKind(const char *z, int n){
   const char *v; int nv;
@@ -391,6 +408,8 @@ static int listCompare(CVal *a, CVal *b, int (*xCmp)(CVal*, CVal*)){
                     || *za=='t' || *za=='f') && memcmp(za, zb, na)==0 ) continue;
     cvFromJson(&va, za, na);
     cvFromJson(&vb, zb, nb);
+    va.iDepth = a->iDepth+1;
+    vb.iDepth = b->iDepth+1;
     c = xCmp(&va, &vb);
     if( equality ){
       if( c==0 ) return 0;
@@ -409,6 +428,8 @@ static int pathPartEq(CVal *a, CVal *b, const char *key, int nKey){
    || !jObjectGet(b->z, b->z+b->n, key, nKey, &zb, &nb) ) return 0;
   cvFromJson(&va, za, na);
   cvFromJson(&vb, zb, nb);
+  va.iDepth = a->iDepth+1;
+  vb.iDepth = b->iDepth+1;
   return va.k==K_LIST && vb.k==K_LIST ? listCompare(&va, &vb, cvEq) : 0;
 }
 
@@ -454,6 +475,7 @@ static int cvNumCmp(CVal *a, CVal *b){
 static int cvEq(CVal *a, CVal *b){
   if( a->k==K_NULL || b->k==K_NULL ) return -1;
   if( a->k!=b->k ) return 0;
+  if( cvTooDeep(a) ) return -1;
   switch( a->k ){
     case K_TEMPORAL:
       return a->pVal && b->pVal && cypherTemporalCmp(a->pVal, b->pVal, 1)==0;
@@ -506,6 +528,8 @@ static int cvEq(CVal *a, CVal *b){
             int e;
             cvFromJson(&va, zV, (int)(zVEnd-zV));
             cvFromJson(&vb, zOther, nOther);
+            va.iDepth = a->iDepth+1;
+            vb.iDepth = b->iDepth+1;
             e = cvEq(&va, &vb);
             if( e==0 ) return 0;
             if( e<0 ) r = -1;
@@ -533,6 +557,7 @@ static int cvEq(CVal *a, CVal *b){
 static int cvCmp(CVal *a, CVal *b){
   if( a->k==K_NULL || b->k==K_NULL ) return -2;
   if( a->k!=b->k ) return -2;
+  if( cvTooDeep(a) ) return -2;
   switch( a->k ){
     case K_TEMPORAL:
       return a->pVal && b->pVal ? cypherTemporalCmp(a->pVal, b->pVal, 0) : -2;
@@ -1021,9 +1046,10 @@ static void sortKey(sqlite3_str *s, CVal *v){
     case K_LIST: {
       const char *end = v->z+v->n, *p = jWs(v->z+1, end), *z;
       int n;
-      while( jArrayNext(&p, end, &z, &n)>0 ){
+      while( !cvTooDeep(v) && jArrayNext(&p, end, &z, &n)>0 ){
         CVal item;
         cvFromJson(&item, z, n);
+        item.iDepth = v->iDepth+1;
         sqlite3_str_appendchar(s, 1, 1);
         sortKey(s, &item);
       }
@@ -1148,6 +1174,7 @@ static int orderCmp(CVal *a, CVal *b){
   int c;
   if( a->k==K_NULL || b->k==K_NULL ) return a->k==b->k ? 0 : a->k==K_NULL ? 1 : -1;
   if( a->k!=b->k ) return a->k<b->k ? -1 : 1;
+  if( cvTooDeep(a) ) return 0;
   if( a->k==K_LIST ) return listCompare(a, b, orderCmp);
   if( a->k==K_NUM ){
     int na = !a->bInt && a->r!=a->r, nb = !b->bInt && b->r!=b->r;
@@ -1384,13 +1411,14 @@ static int typeIndex(CVal *v){
 static void typeName(sqlite3_str *s, CVal *v, int bNotNull);
 
 typedef struct TypeAcc TypeAcc;
-struct TypeAcc { sqlite3_str *aSub[16]; int bNull; int nElem; };
+struct TypeAcc { sqlite3_str *aSub[16]; int bNull; int nElem; int iDepth; };
 
 static int typeAccElem(void *pArg, const char *z, int n){
   TypeAcc *a = (TypeAcc*)pArg;
   CVal e;
   int k;
   cvFromJson(&e, z, n);
+  e.iDepth = a->iDepth+1;
   a->nElem++;
   if( e.k==K_NULL ){ a->bNull = 1; return 0; }
   k = typeIndex(&e);
@@ -1407,10 +1435,15 @@ static int typeAccElem(void *pArg, const char *z, int n){
 static void typeName(sqlite3_str *s, CVal *v, int bNotNull){
   int k = typeIndex(v);
   if( v->k==K_NULL ){ sqlite3_str_appendall(s, "NULL"); return; }
+  if( v->k==K_LIST && cvTooDeep(v) ){
+    sqlite3_str_appendall(s, bNotNull ? "LIST<ANY> NOT NULL" : "LIST<ANY>");
+    return;
+  }
   if( v->k==K_LIST ){
     TypeAcc a;
     int i, nSub = 0;
     memset(&a, 0, sizeof(a));
+    a.iDepth = v->iDepth;
     jArrayEach(v->z, v->z+v->n, typeAccElem, &a);
     sqlite3_str_appendall(s, "LIST<");
     for(i=0; i<16; i++){
@@ -1448,11 +1481,12 @@ static void fnValueType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static int typeMatch(CVal *v, const char *z, int n);
 
 typedef struct ElemMatch ElemMatch;
-struct ElemMatch { const char *z; int n; int bOk; };
+struct ElemMatch { const char *z; int n; int bOk; int iDepth; };
 static int elemMatch(void *pArg, const char *z, int n){
   ElemMatch *m = (ElemMatch*)pArg;
   CVal e;
   cvFromJson(&e, z, n);
+  e.iDepth = m->iDepth+1;
   if( !typeMatch(&e, m->z, m->n) ){ m->bOk = 0; return 1; }
   return 0;
 }
@@ -1463,6 +1497,7 @@ static int isPropertyValue(CVal *v){
     TypeAcc a;
     int i, nSub = 0, bOk = 1;
     memset(&a, 0, sizeof(a));
+    a.iDepth = v->iDepth;
     jArrayEach(v->z, v->z+v->n, typeAccElem, &a);
     for(i=0; i<16; i++){
       if( a.aSub[i] ){
@@ -1496,9 +1531,9 @@ static int typeMatch(CVal *v, const char *z, int n){
     }else if( m==14 && memcmp(zA, "PROPERTY VALUE", 14)==0 ){
       if( isPropertyValue(v) ) return 1;
     }else if( m>5 && memcmp(zA, "LIST<", 5)==0 ){
-      if( v->k==K_LIST ){
+      if( v->k==K_LIST && !cvTooDeep(v) ){
         ElemMatch em;
-        em.z = zA+5; em.n = m-6; em.bOk = 1;
+        em.z = zA+5; em.n = m-6; em.bOk = 1; em.iDepth = v->iDepth;
         jArrayEach(v->z, v->z+v->n, elemMatch, &em);
         if( em.bOk ) return 1;
       }
