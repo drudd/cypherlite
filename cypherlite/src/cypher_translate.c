@@ -247,6 +247,17 @@ static void blkJoin(Translator *t, const char *zItem){
   }
 }
 
+/* Like blkJoin, but SQLite may not move zItem ahead of the tables before
+** it in the join order. */
+static void blkCrossJoin(Translator *t, const char *zItem){
+  flushLazy(t, 0);
+  if( t->from.n==0 ){
+    cypherStrAppendf(&t->from, "FROM %s", zItem);
+  }else{
+    cypherStrAppendf(&t->from, " CROSS JOIN %s", zItem);
+  }
+}
+
 static void blkWhere(Translator *t, const char *zCond){
   cypherStrAppendf(&t->where, " AND (%s)", zCond);
 }
@@ -1731,6 +1742,63 @@ static void nodeConds(Translator *t, const char *zAlias, CypherNodePat *n){
   }
 }
 
+/* Does e refer to a variable (or hold a pattern, which may)? */
+static int exprUsesVar(CypherExpr *e){
+  int i;
+  if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_VAR || e->pPattern ) return 1;
+  if( exprUsesVar(e->pLeft) || exprUsesVar(e->pRight) ) return 1;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( exprUsesVar(e->pList->apExpr[i]) ) return 1;
+  }
+  return 0;
+}
+
+/*
+** A node pattern such as (n:L {k: row.k}), whose property value changes
+** from row to row, was matched by comparing every row with every candidate
+** node, in time proportional to their product: UNWIND ... MERGE and
+** UNWIND ... MATCH were quadratic. keyedNodes() returns a subquery that
+** lists the candidates (the nodes with the pattern's labels and literal
+** properties) with cypher_eqkey() of the first property whose value uses a
+** variable, and sets *pzVal to the SQL of that value. The caller joins it
+** as "... CROSS JOIN (subquery) k CROSS JOIN cypher_nodes n" with
+** "n.id = k.id AND k.k = cypher_eqkey(value)": SQLite materializes the
+** subquery once and looks each row's key up in an automatic index, and the
+** CROSS JOINs keep that order (left to itself, SQLite may scan the rows for
+** each candidate instead). cypher_eqkey() is equal for any two values that
+** Cypher calls equal and the pattern's own conditions still apply, so the
+** result is the same. Returns 0 if no property value uses a variable.
+*/
+static char *keyedNodes(Translator *t, CypherNodePat *n, char **pzVal){
+  CypherExpr *pm = n->pProps;
+  CypherStr o;
+  const char *zQ;
+  int i, iKey = -1;
+  if( pm==0 || pm->eOp!=CYPH_EXPR_MAP ) return 0;
+  for(i=0; i<pm->pList->nExpr && iKey<0; i++){
+    if( exprUsesVar(pm->pList->apExpr[i]) ) iKey = i;
+  }
+  if( iKey<0 ) return 0;
+  zQ = newAlias(t, "q");
+  cypherStrInit(&o);
+  cypherStrAppendf(&o, "(SELECT %s.id AS id, cypher_eqkey(cypher_get(%s.properties,'%q')) AS k"
+                       " FROM cypher_nodes %s WHERE 1", zQ, zQ, pm->azKeys[iKey], zQ);
+  for(i=0; i<n->nLabel; i++){
+    cypherStrAppendf(&o, " AND %s", labelCond(t, zQ, n->azLabels[i]));
+  }
+  for(i=0; i<pm->pList->nExpr; i++){
+    if( scalarLitKind(pm->pList->apExpr[i]) ){
+      cypherStrAppendf(&o, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zQ),
+                                               pm->azKeys[i], pm->pList->apExpr[i]));
+    }
+  }
+  /* LIMIT keeps SQLite from flattening the subquery into the join. */
+  cypherStrAppend(&o, " LIMIT -1)", -1);
+  *pzVal = exprSql(t, pm->pList->apExpr[iKey]);
+  return strTake(t, &o);
+}
+
 /* The alias of the node of a pattern element, joining it if it is new. */
 static const char *matchNode(Translator *t, CypherNodePat *n, int bAlone){
   Var *v = n->zVar ? scopeFind(t, n->zVar) : 0;
@@ -1760,9 +1828,22 @@ static const char *matchNode(Translator *t, CypherNodePat *n, int bAlone){
     zAlias = v->zAlias;
     if( bAlone ) blkWhere(t, tPrintf(t, "%s.id IS NOT NULL", zAlias));
   }else{
+    char *zVal = 0, *zKeyed;
     zAlias = newAlias(t, "n");
-    blkJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
     scopeAdd(t, n->zVar, zAlias, VK_NODE);
+    /* A lone node, the whole pattern: look it up by key (see keyedNodes).
+    ** In a longer pattern the node is usually reached from its neighbour,
+    ** and listing every candidate first could cost more than that walk. */
+    zKeyed = bAlone ? keyedNodes(t, n, &zVal) : 0;
+    if( zKeyed ){
+      const char *zK = newAlias(t, "k");
+      blkCrossJoin(t, tPrintf(t, "%s %s", zKeyed, zK));
+      blkCrossJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
+      blkWhere(t, tPrintf(t, "%s.id = %s.id", zAlias, zK));
+      blkWhere(t, tPrintf(t, "%s.k = cypher_eqkey(%s)", zK, zVal));
+    }else{
+      blkJoin(t, tPrintf(t, "cypher_nodes %s", zAlias));
+    }
   }
   nodeConds(t, zAlias, n);
   return zAlias;
@@ -3691,7 +3772,7 @@ static void mergePattern(Translator *t, CypherPattern *pat, int bActions){
     CypherStr ins, pred;
     int iMax, k;
     Var *pMax = 0;
-    const char *zM;
+    const char *zM, *zFrom;
     mergeNullCheck(t, pat, 0);
     if( bActions ){
       pMax = hiddenSlot(t, " merge_max", &iMax);
@@ -3704,12 +3785,24 @@ static void mergePattern(Translator *t, CypherPattern *pat, int bActions){
     cypherStrInit(&pred);
     cypherStrAppend(&pred, "1", 1);
     for(k=0; k<n->nLabel; k++){
-      cypherStrAppendf(&pred, " AND cypher_has_label(%s.labels,'%q')", zM, n->azLabels[k]);
+      cypherStrAppendf(&pred, " AND %s", labelCond(t, zM, n->azLabels[k]));
     }
     if( n->pProps && n->pProps->eOp==CYPH_EXPR_MAP ){
       for(k=0; k<n->pProps->pList->nExpr; k++){
         cypherStrAppendf(&pred, " AND %s", propCond(t, 0, tPrintf(t, "%s.properties", zM),
                          n->pProps->azKeys[k], n->pProps->pList->apExpr[k]));
+      }
+    }
+    {
+      /* Each row looks its node up by key, not by reading every node. */
+      char *zVal = 0, *zKeyed = keyedNodes(t, n, &zVal);
+      if( zKeyed ){
+        const char *zK = newAlias(t, "k");
+        zFrom = tPrintf(t, "%s %s CROSS JOIN cypher_nodes %s", zKeyed, zK, zM);
+        cypherStrAppendf(&pred, " AND %s.id = %s.id AND %s.k = cypher_eqkey(%s)",
+                         zM, zK, zK, zVal);
+      }else{
+        zFrom = tPrintf(t, "cypher_nodes %s", zM);
       }
     }
     cypherStrInit(&ins);
@@ -3720,7 +3813,7 @@ static void mergePattern(Translator *t, CypherPattern *pat, int bActions){
     }
     cypherStrAppendf(&ins, "), %s", createProps(t, n->pProps));
     emitBlockFiltered(t, &ins,
-        tPrintf(t, "NOT EXISTS (SELECT 1 FROM cypher_nodes %s WHERE %s)", zM, strZ(&pred)));
+        tPrintf(t, "NOT EXISTS (SELECT 1 FROM %s WHERE %s)", zFrom, strZ(&pred)));
     cypherStrAppend(&ins, " ORDER BY s.rid; ", -1);
     cypherStrAppend(&t->script, strZ(&ins), ins.n);
     cypherStrFree(&ins);

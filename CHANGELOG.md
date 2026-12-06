@@ -42,6 +42,16 @@ Each release's binaries for Windows and Linux are on the
   an empty list.
 - `UNWIND` preserves the types of computed elements in a literal list,
   including times and durations alongside strings with the same spelling.
+- Matching or merging a node by a value that changes from row to row, as in
+  `UNWIND $rows AS row MERGE (n:Person {id: row.id})`, compared every row
+  with every candidate node, and `MERGE` also read every node in the
+  database once per row to find the missing ones: merging 8,000 nodes took
+  55 s. Each row now looks its node up by key, so 8,000 rows take 0.09 s and
+  32,000 rows 0.26 s. The same holds for `MATCH` (8,000 rows: 26 s, now
+  0.03 s), `OPTIONAL MATCH` and `EXISTS { MATCH ... }` with such a node.
+  Two such nodes per row, as in
+  `UNWIND $rows AS r MATCH (a {id: r.a}), (b {id: r.b})`, took time cubic
+  in the rows (400 rows: 30 s) and now take 12 ms.
 - Type errors for a list of maps, nodes or relationships set as a property
   (`SET n.key = [{...}]`; `CREATE` and `SET n = {...}` / `SET n += {...}`
   still accept one), a node or relationship as a predicate (`WHERE n`), and
