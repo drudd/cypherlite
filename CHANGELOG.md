@@ -29,6 +29,11 @@ Each release's binaries for Windows and Linux are on the
 - `DELETE p` on a path variable, a list or a map deleted nothing and raised no
   error. A path is now deleted, and any value that is not a node, a
   relationship, a path or null raises a `TypeError`.
+- Reading the properties or labels of a node or relationship that the same
+  query deleted raises `EntityNotFound: DeletedEntityAccess` instead of
+  returning null, and `MERGE` with a null property value raises
+  `SemanticError: MergeReadOwnWrites` instead of creating a duplicate each
+  run.
 
 ## [0.2.0] - 2026-12-05
 

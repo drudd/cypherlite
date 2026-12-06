@@ -1,0 +1,141 @@
+# 2026 December 5
+#
+# Run-time errors that openCypher requires of writes:
+#
+#   - EntityNotFound: DeletedEntityAccess when a query reads the properties
+#     or labels of a node or relationship it deleted earlier;
+#   - SemanticError: MergeReadOwnWrites when a MERGE pattern has a null
+#     property value.
+#
+# Each error has tests of the closely related queries that must keep
+# working.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# --- Reading a deleted entity -----------------------------------------
+do_execsql_test write-checks-1.0 {
+  CREATE (:A {num: 1})-[:T {num: 2}]->(:B {num: 3}), (:C {num: 4});
+} {}
+
+do_catchsql_test write-checks-1.1 {
+  MATCH (c:C) DELETE c RETURN c.num
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
+do_catchsql_test write-checks-1.2 {
+  MATCH (c:C) DELETE c RETURN labels(c)
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
+do_catchsql_test write-checks-1.3 {
+  MATCH (c:C) DELETE c RETURN keys(c)
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
+do_catchsql_test write-checks-1.4 {
+  MATCH (c:C) DELETE c RETURN properties(c)
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
+do_catchsql_test write-checks-1.5 {
+  MATCH ()-[r:T]->() DELETE r RETURN r.num
+} {1 {EntityNotFound: DeletedEntityAccess: `r` is a relationship that this query deleted}}
+
+# Also in a later clause, and through another variable for the same node.
+do_catchsql_test write-checks-1.6 {
+  MATCH (c:C) DELETE c WITH c WHERE c.num = 4 RETURN 1
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
+do_catchsql_test write-checks-1.7 {
+  MATCH (c:C) WITH c, c AS d DELETE d RETURN c.num
+} {1 {EntityNotFound: DeletedEntityAccess: `c` is a node that this query deleted}}
+
+# The failed queries deleted nothing.
+do_execsql_test write-checks-1.8 {
+  MATCH (n) RETURN count(n)
+} {3}
+
+do_execsql_test write-checks-1.9 {
+  MATCH ()-[r]->() RETURN count(r)
+} {1}
+
+# Entities that were not deleted read as before.
+do_execsql_test write-checks-1.10 {
+  MATCH (a:A)-[r:T]->(b:B) DELETE r
+  RETURN a.num, labels(a), keys(b), properties(b)
+} {1 {["A"]} {["num"]} {{"num":3}}}
+
+# A relationship OPTIONAL MATCH did not find is null, not deleted.
+do_execsql_test write-checks-1.11 {
+  MATCH (a:A) OPTIONAL MATCH (a)-[r]->() DELETE r RETURN a.num, r.num
+} {1 {}}
+
+# Returning a deleted entity, or counting the deleted rows, is allowed.
+do_execsql_test write-checks-1.12 {
+  MATCH (c:C) DELETE c RETURN count(*)
+} {1}
+
+do_execsql_test write-checks-1.13 {
+  MATCH (n) DETACH DELETE n RETURN count(*)
+} {2}
+
+do_execsql_test write-checks-1.14 {
+  CREATE (:D {num: 5});
+} {}
+
+do_test write-checks-1.15 {
+  lindex [catchsql {MATCH (d:D) DELETE d RETURN d, id(d)}] 0
+} {0}
+
+# --- MERGE with a null property value ---------------------------------
+do_catchsql_test write-checks-2.0 {
+  MERGE ({num: null})
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge node using null property value for 'num'}}
+
+do_catchsql_test write-checks-2.1 {
+  UNWIND [1, null] AS x MERGE (:N {k: x})
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge node using null property value for 'k'}}
+
+do_catchsql_test write-checks-2.2 {
+  WITH null AS x MERGE (:N {k: 1, j: x})
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge node using null property value for 'j'}}
+
+do_catchsql_test write-checks-2.3 {
+  CREATE (a), (b)
+  MERGE (a)-[r:X {num: null}]->(b)
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge relationship using null property value for 'num'}}
+
+do_catchsql_test write-checks-2.4 {
+  CREATE (a:N {k: 1})
+  MERGE (a)-[:R]->(b:M {k: a.nope})
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge node using null property value for 'k'}}
+
+# The failed queries created nothing.
+do_execsql_test write-checks-2.5 {
+  MATCH (n) RETURN count(n)
+} {0}
+
+# Non-null values merge as before.
+do_execsql_test write-checks-2.6 {
+  UNWIND [1, 2, 1] AS x MERGE (n:N {k: x}) RETURN n.k ORDER BY n.k
+} {1 1 2}
+
+do_execsql_test write-checks-2.7 {
+  MATCH (a:N {k: 1}), (b:N {k: 2})
+  UNWIND [3, 3, 4] AS w
+  MERGE (a)-[r:R {w: w}]->(b)
+  RETURN r.w
+} {3 3 4}
+
+do_execsql_test write-checks-2.8 {
+  MATCH ()-[r:R]->() RETURN count(r)
+} {2}
+
+# A MERGE that no row reaches raises nothing, and ON CREATE SET may set
+# a property to null.
+do_execsql_test write-checks-2.9 {
+  MATCH (x:Nope) MERGE ({num: null})
+} {}
+
+do_execsql_test write-checks-2.10 {
+  MERGE (n:N {k: 5}) ON CREATE SET n.z = null RETURN n.k, n.z
+} {5 {}}
+
+finish_test

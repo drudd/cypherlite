@@ -106,6 +106,7 @@ struct Translator {
   int nSrcName;
   const char *zLastStar;  /* the last * that projects every variable, or NULL */
   const char *zSrcEnd;    /* the end of the query text */
+  int bDeleted;       /* write mode: a DELETE has been compiled */
 };
 
 typedef struct Col Col;
@@ -398,12 +399,36 @@ static void emitVarRef(Translator *t, CypherStr *o, const char *zName){
   }
 }
 
+/*
+** After a DELETE, a node or relationship variable may hold an entity that
+** this query deleted: its slot still has the id, but the LEFT JOIN that
+** binds the variable finds no row. openCypher allows returning such an
+** entity or its id, but reading its properties or labels must raise
+** DeletedEntityAccess rather than give null. If v may be such a variable,
+** append the start of a CASE that raises, and return 1: the caller appends
+** the read and then ")". Queries without DELETE get no CASE.
+*/
+static int deletedGuardBegin(Translator *t, CypherStr *o, Var *v){
+  if( !t->bDeleted || !isEntity(v) || v->zLazy==0 || v->zSlot==0 ) return 0;
+  cypherStrAppendf(o,
+    "(CASE WHEN %s.id IS NULL AND %s IS NOT NULL THEN cypher_raise("
+    "'EntityNotFound: DeletedEntityAccess: `%q` is a %s that this query deleted')"
+    " ELSE ", v->zAlias, v->zSlot, v->zName,
+    v->eKind==VK_NODE ? "node" : "relationship");
+  return 1;
+}
+static void deletedGuardEnd(CypherStr *o, int bGuard){
+  if( bGuard ) cypherStrAppend(o, " END)", 5);
+}
+
 /* Property k of the value x (a map, or a node/relationship object). */
 
 static void emitPropAccess(Translator *t, CypherStr *o, CypherExpr *e){
   Var *v = exprVar(t, e->pLeft);
   if( isEntity(v) ){
+    int bGuard = deletedGuardBegin(t, o, v);
     cypherStrAppendf(o, "cypher_get(%s.properties,'%q')", v->zAlias, e->zStr);
+    deletedGuardEnd(o, bGuard);
   }else{
     cypherStrAppendf(o, "cypher_getv(%s,'%q')", exprSql(t, e->pLeft), e->zStr);
   }
@@ -489,8 +514,10 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   }
   if( sqlite3_stricmp(zFn,"labels")==0 && nArg(e)==1 ){
     if( v0 && v0->eKind==VK_NODE ){
+      int bGuard = deletedGuardBegin(t, o, v0);
       cypherStrAppendf(o, "(CASE WHEN %s.id IS NULL THEN NULL ELSE json(%s.labels) END)",
                        v0->zAlias, v0->zAlias);
+      deletedGuardEnd(o, bGuard);
     }else if( v0 && (v0->eKind==VK_REL || v0->zPathLength) ){
       cypherParseError(t->p, "Type mismatch: labels() expects a node");
     }else{
@@ -526,8 +553,10 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   if( (sqlite3_stricmp(zFn,"keys")==0 || sqlite3_stricmp(zFn,"properties")==0)
    && nArg(e)==1 ){
     char *zMap;
+    int bGuard = 0;
     if( isEntity(v0) ){
       zMap = tPrintf(t, "%s.properties", v0->zAlias);
+      bGuard = deletedGuardBegin(t, o, v0);
     }else{
       char *x = exprSql(t, a0);
       zMap = tPrintf(t, "coalesce(json_extract(%s,'$._props'),%s)", x, x);
@@ -538,6 +567,7 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     }else{
       cypherStrAppendf(o, "json(%s)", zMap);
     }
+    deletedGuardEnd(o, bGuard);
     return;
   }
   if( (sqlite3_stricmp(zFn,"startNode")==0 || sqlite3_stricmp(zFn,"endNode")==0)
@@ -3154,6 +3184,7 @@ static void compileDelete(Translator *t, CypherClause *c){
     }
   }
   if( tFailed(t) ) return;
+  t->bDeleted = 1;
   /* Relationships first, so that deleting a node together with its
   ** relationships in one DELETE works without DETACH. */
   for(i=0; i<nTarget; i++){
@@ -3194,6 +3225,46 @@ static Var *hiddenSlot(Translator *t, const char *zName, int *piSlot){
   }
   *piSlot = iSlot;
   return v;
+}
+
+/*
+** openCypher forbids MERGE with a null property value: such a pattern
+** never matches, so every run would create it again. Raise if a property
+** in the pattern is null on a stored row that passes zFilter (or on any
+** row if zFilter is NULL). Non-null literals need no check, so a MERGE
+** whose property values are all literals gets no extra statement.
+*/
+static void mergeNullCheck(Translator *t, CypherPattern *pat, const char *zFilter){
+  CypherStr msg, cond, q;
+  int i, k;
+  cypherStrInit(&msg);
+  cypherStrInit(&cond);
+  for(i=0; i<pat->nNode*2-1; i++){
+    int bRel = i&1;
+    CypherExpr *pm = bRel ? pat->apRel[i/2]->pProps : pat->apNode[i/2]->pProps;
+    if( pm==0 || pm->eOp!=CYPH_EXPR_MAP ) continue;
+    for(k=0; k<pm->pList->nExpr; k++){
+      CypherExpr *e = pm->pList->apExpr[k];
+      char *z;
+      if( isLit(e, "ifsblm") ) continue;
+      z = exprSql(t, e);
+      cypherStrAppendf(&msg, " WHEN (%s) IS NULL THEN 'SemanticError: MergeReadOwnWrites:"
+          " Cannot merge %s using null property value for ''%q'''",
+          z, bRel ? "relationship" : "node", pm->azKeys[k]);
+      cypherStrAppendf(&cond, "%s(%s) IS NULL", cond.n ? " OR " : "", z);
+    }
+  }
+  if( cond.n ){
+    cypherStrInit(&q);
+    cypherStrAppendf(&q, "SELECT cypher_raise(CASE%s END)", strZ(&msg));
+    emitBlockFiltered(t, &q, zFilter ? tPrintf(t, "%s AND (%s)", zFilter, strZ(&cond))
+                                     : tPrintf(t, "(%s)", strZ(&cond)));
+    cypherStrAppend(&q, " LIMIT 1; ", -1);
+    cypherStrAppend(&t->script, strZ(&q), q.n);
+    cypherStrFree(&q);
+  }
+  cypherStrFree(&msg);
+  cypherStrFree(&cond);
 }
 
 /*
@@ -3251,8 +3322,11 @@ static void compileMerge(Translator *t, CypherClause *c){
     CypherNodePat *n = pat->apNode[0];
     CypherStr ins, pred;
     int iMax, k;
-    Var *pMax = hiddenSlot(t, " merge_max", &iMax);
-    const char *zM = newAlias(t, "m");
+    Var *pMax;
+    const char *zM;
+    mergeNullCheck(t, pat, 0);
+    pMax = hiddenSlot(t, " merge_max", &iMax);
+    zM = newAlias(t, "m");
     cypherStrAppendf(&t->script,
       "UPDATE temp.cypher_rows SET c%d = (SELECT coalesce(max(id),0) FROM cypher_nodes); ",
       iMax);
@@ -3299,6 +3373,9 @@ static void compileMerge(Translator *t, CypherClause *c){
     if( tFailed(t) ) return;
     pFlag = scopeFind(t, " merge_created");
     zFlag = tPrintf(t, "%s = 1", pFlag->zAlias);
+    /* A null property never matches, so only the rows that create the
+    ** pattern can have one. */
+    mergeNullCheck(t, pat, zFlag);
     if( azNew==0 ) azNew = (char**)cypherAlloc(t->p, sizeof(char*));
     {
       /* Rows that would create the same pattern (same bound nodes, same
