@@ -156,14 +156,59 @@ static void fmtOffset(sqlite3_str *s, int off){
   if( a%60 ) sqlite3_str_appendf(s, ":%02d", a%60);
 }
 
-static void normDuration(TV *t){
-  /* seconds and nanoseconds with the same sign */
-  i64 total_s = t->secs + t->nsec/1000000000LL;
+/* Durations hold 64-bit fields. Like the integer operators, arithmetic
+** that does not fit reports an error instead of wrapping around. */
+#define DURATION_OVERFLOW "ArithmeticError: duration overflow"
+
+/* Does r convert to an i64 without overflow? False for NaN and infinity. */
+static int fitsI64(double r){
+  return r>=-9223372036854775808.0 && r<9223372036854775808.0;
+}
+
+/* *pA += sign*b. Returns 1, leaving *pA unchanged, if the result does not
+** fit in 64 bits. */
+static int addI64(i64 *pA, i64 b, int sign){
+  i64 a = *pA;
+  if( sign>=0 ){
+    if( (b>0 && a>INT64_MAX-b) || (b<0 && a<INT64_MIN-b) ) return 1;
+    *pA = a+b;
+  }else{
+    if( (b<0 && a>INT64_MAX+b) || (b>0 && a<INT64_MIN+b) ) return 1;
+    *pA = a-b;
+  }
+  return 0;
+}
+
+/* Give seconds and nanoseconds the same sign. Returns 1 on overflow. */
+static int normDuration(TV *t){
+  i64 total_s = t->secs;
   i64 ns = t->nsec % 1000000000LL;
+  if( addI64(&total_s, t->nsec/1000000000LL, 1) ) return 1;
   if( total_s>0 && ns<0 ){ total_s--; ns += 1000000000LL; }
   if( total_s<0 && ns>0 ){ total_s++; ns -= 1000000000LL; }
   t->secs = total_s;
   t->nsec = ns;
+  return 0;
+}
+
+/* Set the duration fields of t from fractional months, days and seconds
+** plus whole nanoseconds. Fractions cascade: a month is 30.436875 days, a
+** day 86400 s. Returns 1 if a part is not finite or does not fit. */
+static int durationFromParts(TV *t, double fMonths, double fDays, double fSecs, i64 nsec){
+  i64 mo, d, s;
+  double fd, fs;
+  if( !fitsI64(fMonths) ) return 1;
+  mo = (i64)fMonths;
+  fd = fDays + (fMonths - mo) * 30.436875;
+  if( !fitsI64(fd) ) return 1;
+  d = (i64)fd;
+  fs = fSecs + (fd - d) * 86400.0;
+  if( !fitsI64(fs) ) return 1;
+  s = (i64)fs;
+  t->months = mo; t->ddays = d; t->secs = s;
+  t->nsec = (i64)llround((fs - s) * 1e9);
+  if( addI64(&t->nsec, nsec, 1) ) return 1;
+  return normDuration(t);
 }
 
 static void fmtDuration(sqlite3_str *s, TV *t){
@@ -574,17 +619,7 @@ static char *parseDuration(const char *zIn, TV *t){
   if( !bAny ) return "x";
 done:
   if( neg ){ fMonths = -fMonths; fDays = -fDays; fSecs = -fSecs; }
-  {
-    /* fractions cascade: a month is 30.436875 days, a day 86400 s */
-    i64 mo = (i64)fMonths;
-    double fd = fDays + (fMonths - mo) * 30.436875;
-    i64 d = (i64)fd;
-    double fs = fSecs + (fd - d) * 86400.0;
-    i64 s = (i64)fs;
-    i64 ns = (i64)llround((fs - s) * 1e9);
-    t->months = mo; t->ddays = d; t->secs = s; t->nsec = ns;
-    normDuration(t);
-  }
+  if( durationFromParts(t, fMonths, fDays, fSecs, 0) ) return "x";
   return 0;
 }
 
@@ -782,21 +817,18 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
     if( mapNum(m,"hours",&r) ) fSecs += r*3600;
     if( mapNum(m,"minutes",&r) ) fSecs += r*60;
     if( mapNum(m,"seconds",&r) ) fSecs += r;
-    if( mapNum(m,"milliseconds",&r) ) nsec += (i64)llround(r*1e6);
-    if( mapNum(m,"microseconds",&r) ) nsec += (i64)llround(r*1e3);
-    if( mapNum(m,"nanoseconds",&r) ) nsec += (i64)llround(r);
+    if( mapNum(m,"milliseconds",&r) && (!fitsI64(r*=1e6) || addI64(&nsec, llround(r), 1)) ){
+      return "duration out of range";
+    }
+    if( mapNum(m,"microseconds",&r) && (!fitsI64(r*=1e3) || addI64(&nsec, llround(r), 1)) ){
+      return "duration out of range";
+    }
+    if( mapNum(m,"nanoseconds",&r) && (!fitsI64(r) || addI64(&nsec, llround(r), 1)) ){
+      return "duration out of range";
+    }
     memset(t, 0, sizeof(*t));
     t->eType = T_DUR;
-    {
-      i64 mo = (i64)fMonths;
-      double fd = fDays + (fMonths - mo) * 30.436875;
-      i64 d = (i64)fd;
-      double fs = fSecs + (fd - d) * 86400.0;
-      i64 s = (i64)fs;
-      t->months = mo; t->ddays = d; t->secs = s;
-      t->nsec = (i64)llround((fs - s)*1e9) + nsec;
-      normDuration(t);
-    }
+    if( durationFromParts(t, fMonths, fDays, fSecs, nsec) ) return "duration out of range";
     return 0;
   }
   if( !bBase ){
@@ -1112,7 +1144,16 @@ static void plusMonths(TV *t, i64 n){
   t->days = daysFromCivil(y, m, d);
 }
 
-static void addDuration(TV *t, TV *d, int sign){
+/* Add sign*d to the point in time t. Returns 1, without changing t, if
+** the arithmetic could overflow 64 bits. The bounds are far beyond any
+** representable date (a few times 10^11 days from 1970). */
+static int addDuration(TV *t, TV *d, int sign){
+  if( t->days>(1LL<<46) || t->days<-(1LL<<46)
+   || d->months>(1LL<<40) || d->months<-(1LL<<40)
+   || d->ddays>(1LL<<45) || d->ddays<-(1LL<<45)
+   || d->secs>(1LL<<60) || d->secs<-(1LL<<60) ){
+    return 1;
+  }
   if( hasDate(t->eType) ){
     plusMonths(t, sign*d->months);
     t->days += sign*d->ddays;
@@ -1135,6 +1176,7 @@ static void addDuration(TV *t, TV *d, int sign){
     /* whole days of the time part */
     t->days += sign*(d->secs / 86400);
   }
+  return 0;
 }
 
 /* Called for + - * / with two values. Returns 1 if it handled them. */
@@ -1154,20 +1196,22 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
   if( !by ){ by = tvFromValue(b, &y, 1); }
   if( op=='+' || op=='-' ){
     if( bx && by && x.eType!=T_DUR && y.eType==T_DUR ){
-      addDuration(&x, &y, op=='+' ? 1 : -1);
+      if( addDuration(&x, &y, op=='+' ? 1 : -1) ) goto overflow;
       resultTv(ctx, &x);
       return 1;
     }
     if( op=='+' && bx && by && x.eType==T_DUR && y.eType!=T_DUR ){
-      addDuration(&y, &x, 1);
+      if( addDuration(&y, &x, 1) ) goto overflow;
       resultTv(ctx, &y);
       return 1;
     }
     if( bx && by && x.eType==T_DUR && y.eType==T_DUR ){
       int s = op=='+' ? 1 : -1;
-      x.months += s*y.months; x.ddays += s*y.ddays;
-      x.secs += s*y.secs; x.nsec += s*y.nsec;
-      normDuration(&x);
+      if( addI64(&x.months, y.months, s) || addI64(&x.ddays, y.ddays, s)
+       || addI64(&x.secs, y.secs, s) || addI64(&x.nsec, y.nsec, s)
+       || normDuration(&x) ){
+        goto overflow;
+      }
       resultTv(ctx, &x);
       return 1;
     }
@@ -1182,15 +1226,20 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
       f = 1.0/f;
     }
     fm = x.months*f;
+    if( !fitsI64(fm) ) goto overflow;
     mo = (i64)fm;
     fd = x.ddays*f + (fm - mo)*30.436875;
+    if( !fitsI64(fd) ) goto overflow;
     d = (i64)fd;
     fsWhole = (double)x.secs*f + (fd - d)*86400.0;
+    if( !fitsI64(fsWhole) ) goto overflow;
     s = (i64)fsWhole;
     fNs = (fsWhole - (double)s)*1e9 + (double)x.nsec*f;
-    ns = (i64)(fNs + (fNs>=0.0 ? 1e-6 : -1e-6));
+    fNs += fNs>=0.0 ? 1e-6 : -1e-6;
+    if( !fitsI64(fNs) ) goto overflow;
+    ns = (i64)fNs;
     x.months = mo; x.ddays = d; x.secs = s; x.nsec = ns;
-    normDuration(&x);
+    if( normDuration(&x) ) goto overflow;
     resultTv(ctx, &x);
     return 1;
   }
@@ -1199,6 +1248,9 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
     return cypherTemporalArith(ctx, '*', b, a);
   }
   sqlite3_result_error(ctx, "TypeError: unsupported operation on temporal values", -1);
+  return 1;
+overflow:
+  sqlite3_result_error(ctx, DURATION_OVERFLOW, -1);
   return 1;
 }
 

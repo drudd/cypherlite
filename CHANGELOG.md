@@ -11,6 +11,23 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Security
+
+- Deeply nested queries, such as `RETURN ((((...1))))` or `1+1+...+1` with
+  thousands of terms, no longer overflow the stack and crash the host
+  process. The parser accepts 200 levels of nesting and expression trees
+  500 levels; deeper queries fail with
+  `SyntaxError: expression nested too deeply`.
+- Comparing, sorting or typing a stored list or map nested more than 1000
+  levels deep (for example, written with SQL) no longer overflows the
+  stack. Past that depth `=` and `<` return null, `ORDER BY`, `min()` and
+  `max()` treat the remainder as equal, and `valueType()` reports
+  `LIST<ANY>`.
+- Durations that do not fit in 64 bits are errors instead of wrapping
+  around: `duration('P1e300Y')` and `duration('PnanY')` are invalid,
+  `duration({days: 1e300})` is out of range, and arithmetic such as
+  `duration('P1D') * 1e300` raises `ArithmeticError: duration overflow`.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility

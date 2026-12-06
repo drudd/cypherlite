@@ -279,7 +279,34 @@ struct CypherParse {
   CypherToken sNext;       /* one-token lookahead from the lexer */
   int bHaveNext;
   const char *zPrevEnd;    /* end of the last token consumed */
+  int nDepth;              /* current nesting, limited to CYPHER_MAX_DEPTH */
+  int bTooDeep;            /* nDepth went past the limit */
 };
+
+/*
+** Nesting limits. The parser recurses once or more per level of nested
+** parentheses, lists, maps, function calls, CASE, label expressions,
+** types and subqueries, using about 1.5 KB of stack per level; past
+** CYPHER_MAX_DEPTH levels a query fails with "SyntaxError: expression
+** nested too deeply" instead of overflowing the stack.
+**
+** Loops such as 1+1+...+1, a OR b OR ... and x[0][0]... nest the
+** expression tree without nesting the parser. The translator walks trees
+** recursively (up to about 0.5 KB per level), so a tree may be at most
+** CYPHER_MAX_EXPR_DEPTH deep. SQLite rejects SQL nested more than 1000
+** deep (SQLITE_MAX_EXPR_DEPTH), so trees much deeper than this would fail
+** there anyway.
+**
+** At these limits the deepest queries measured used about 300 KB of
+** stack (arm64, -O2), within the 512 KB that macOS gives secondary
+** threads.
+*/
+#ifndef CYPHER_MAX_DEPTH
+# define CYPHER_MAX_DEPTH 200
+#endif
+#ifndef CYPHER_MAX_EXPR_DEPTH
+# define CYPHER_MAX_EXPR_DEPTH 500
+#endif
 
 void *cypherAlloc(CypherParse*, size_t);
 char *cypherStrDup(CypherParse*, const char *z, int n);
