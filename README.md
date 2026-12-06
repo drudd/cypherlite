@@ -1,11 +1,14 @@
 # <img src="cypherlite-icon.png" alt="A SQL table joined to three graph nodes" width="80" align="middle"> Cypherlite
 
-[![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml)
+[![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
+[![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
+[![openCypher 9 compatibility passing (93.8%)](https://img.shields.io/badge/openCypher%209%20compatibility-93.8%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> [!IMPORTANT]
 > **Cypherlite passes 100% of openCypher 9 reference-example tests and 93.8% of the official openCypher 9 compatibility scenarios.**
 >
 > [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,656/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+
+<!-- END CI conformance -->
 
 Cypherlite adds the Cypher graph query language to SQLite. Store your graph
 and SQL tables in one database file, traverse relationships with Cypher, and
@@ -92,15 +95,7 @@ one function is renamed. SQLite's parser entry point, `sqlite3RunParser()`,
 becomes `cypherliteSqlRunParser()`, and `cypher_hook.c` supplies a new
 `sqlite3RunParser()` that does this:
 
-```mermaid
-flowchart TD
-    A["SQL or Cypher text<br/>(sqlite3_prepare_v2, sqlite3_exec, shell)"] --> B{"sqlite3RunParser()<br/>cypher_hook.c:<br/>does it look like Cypher?"}
-    B -- "no: SQL" --> D["cypherliteSqlRunParser()<br/>SQLite's original parser"]
-    B -- "yes: Cypher" --> C["Cypher parser and translator<br/>cypherlite/src"]
-    C -- "generated SQL" --> D
-    D --> E["SQLite query planner and VDBE"]
-    E --> F[("One database file:<br/>cypher_nodes, cypher_edges<br/>and your own tables")]
-```
+[![SQL goes directly to SQLite’s parser. Cypher is translated into SQL first. Both paths use SQLite’s query planner and the same database file.](docs/diagrams/query-routing.svg)](docs/diagrams/query-routing.svg)
 
 The Cypher helper functions are registered on every connection through
 SQLite's documented `SQLITE_EXTRA_INIT` hook. Nothing in `sqlite/` is patched.

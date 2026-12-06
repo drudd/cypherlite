@@ -13,6 +13,8 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- The README query flowchart and the tutorial’s book-club graph render as
+  SVG images on GitHub Pages and in the downloadable releases.
 - Two paths through the same nodes compare equal only when they traverse the
   same relationships in the same order. Nodes and relationships with matching
   numeric IDs compare unequal.
@@ -59,6 +61,9 @@ Each release's binaries for Windows and Linux are on the
 
 ### Changed
 
+- The README shows CI pass rates for the openCypher 9 reference examples and
+  the official M23 compatibility scenarios. The published project page picks
+  up changes to those scores.
 - List comparisons stop when the result is known. Reading `length(p)` directly
   after matching or creating `p` uses its known hop count.
 - Windows and Linux release archives include the illustrated tutorial alongside

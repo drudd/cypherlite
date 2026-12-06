@@ -66,6 +66,7 @@ jobs:
           mkdir "$d"
           mkdir "$d/docs"
           cp docs/tutorial.md "$d/docs/"
+          cp -R docs/diagrams "$d/docs/"
           cp build/cypherlite/cypherlite build/cypherlite/libcypherlite.so \
              build/cypherlite/libcypherlite.a build/cypherlite/sqlite3.h \
              bindings/python/cypherlite.py bindings/node/cypherlite.js \
@@ -120,6 +121,7 @@ jobs:
           New-Item -ItemType Directory $d | Out-Null
           New-Item -ItemType Directory "$d/docs" | Out-Null
           Copy-Item docs/tutorial.md "$d/docs/"
+          Copy-Item docs/diagrams "$d/docs/" -Recurse
           Copy-Item build\cypherlite\cypherlite.exe, build\cypherlite\cypherlite.dll, `
                     build\cypherlite\libcypherlite.lib, build\cypherlite\cypherlite.lib, `
                     build\cypherlite\sqlite3.h, `

@@ -12,21 +12,35 @@ jobs:
   linux:
     name: Linux (gcc) - all test suites
     runs-on: ubuntu-latest
+    outputs:
+      examples: ${{ steps.tests.outputs.opencypher9 }}
+      compatibility: ${{ steps.tests.outputs.tck9 }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Tcl
         run: sudo apt-get update && sudo apt-get install -y tcl
 
+      - name: Test README badge formatting
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
       - name: Build vanilla SQLite and Cypherlite
         run: make -j"$(nproc)" all
 
+      - name: Check out the official openCypher 9 compatibility kit
+        uses: actions/checkout@v4
+        with:
+          repository: opencypher/openCypher
+          ref: 007895aff5f33097d67b2e48a0a2babd6bd18590 # 1.0.0-M23
+          path: build/opencypher-M23
+          sparse-checkout: |
+            tck/features
+            tck/graphs
+          persist-credentials: false
+
       - name: Run tests
-        # Prints one PASS/FAIL line per test and writes every result to the
-        # job summary. Fails only if a core or tutorial test fails; the
-        # openCypher 9 and TCK suites track progress and are reported
-        # without failing the build.
-        run: make test
+        id: tests
+        run: tclsh cypherlite/test/all.tcl -tck9 build/opencypher-M23/tck build/cypherlite/cypherlite
 
       - name: Test the Python and Node.js bindings
         run: make test-bindings
@@ -38,6 +52,62 @@ jobs:
           name: test-report-linux
           path: build/cypherlite/test-report.md
           if-no-files-found: ignore
+
+  update-badges:
+    name: Refresh README conformance badges
+    needs: linux
+    if: >-
+      !cancelled() && github.ref_type == 'branch' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.linux.outputs.examples != '' && needs.linux.outputs.compatibility != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Update scores on the tested branch
+        id: update
+        env:
+          EXAMPLES: ${{ needs.linux.outputs.examples }}
+          COMPATIBILITY: ${{ needs.linux.outputs.compatibility }}
+        run: |
+          python3 .github/scripts/conformance_badges.py "$EXAMPLES" "$COMPATIBILITY"
+          if git diff --quiet -- README.md; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Refresh openCypher 9 CI badges" -- README.md
+          # The new commit is a child of GITHUB_SHA. A lease requires the
+          # branch to still be at that exact commit, including on reruns.
+          if git push --force-with-lease="$GITHUB_REF:$GITHUB_SHA" origin "HEAD:$GITHUB_REF"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            tip=$(git ls-remote --refs origin "$GITHUB_REF")
+            if [[ "${tip%%$'\t'*}" == "$GITHUB_SHA" ]]; then exit 1; fi
+            echo "The tested commit is no longer the branch tip. Skipping the badge update."
+          fi
+
+  refresh-pages:
+    name: Refresh published README
+    needs: update-badges
+    if: ${{ !cancelled() && needs.update-badges.outputs.changed == 'true' && github.event.repository.has_pages }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+    steps:
+      # Commits made with GITHUB_TOKEN do not trigger branch-based Pages builds.
+      - name: Rebuild Pages if it publishes this branch's README
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq 'select(.build_type == "legacy" and .source.path == "/") | .source.branch')
+          if [[ "$branch" == "$GITHUB_REF_NAME" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+          fi
 
   windows:
     name: Windows (MSVC) - core and tutorial tests

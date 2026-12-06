@@ -27,6 +27,12 @@ tclsh cypherlite/test/all.tcl -update-baseline build/cypherlite/cypherlite
 and commit `baseline.txt` with the change. If a count goes down for a good
 reason (a test passed by accident before), say why in the pull request.
 
+The Tests workflow also runs the pinned openCypher 9 M23 compatibility kit.
+After a full Linux run on a pushed branch, CI updates the two README badges,
+the percentages and the counts in one commit if the measurements changed.
+Pull requests report results without writing to the branch. If GitHub Pages
+publishes that branch's root README, CI requests a rebuild after updating it.
+
 Run `python cypherlite/tool/bench-query.py` to measure list reads and comparisons,
 `WITH DISTINCT`, path lengths, shortest paths and the first graph write on an
 in-memory database. The list comparisons use 32 pairs of 2,048-element lists

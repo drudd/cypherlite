@@ -69,23 +69,7 @@ thing they are (`Person`, `Book`), and every relationship has exactly one
 
 This is the graph we will build:
 
-```mermaid
-graph LR
-    Ada((Ada)) -- "KNOWS" --> Ben((Ben))
-    Ben -- "KNOWS" --> Cleo((Cleo))
-    Cleo -- "KNOWS" --> Dev((Dev))
-    Ada -- "READ ★5" --> Dune[Dune]
-    Ben -- "READ ★3" --> Dune
-    Ben -- "READ ★4" --> Emma[Emma]
-    Cleo -- "READ ★5" --> Neuromancer[Neuromancer]
-    Cleo -- "READ ★4" --> Dune
-    Dev -- "READ ★5" --> Beloved[Beloved]
-    Dev -- "READ ★2" --> Emma
-    Herbert{{Frank Herbert}} -- "WROTE" --> Dune
-    Austen{{Jane Austen}} -- "WROTE" --> Emma
-    Gibson{{William Gibson}} -- "WROTE" --> Neuromancer
-    Morrison{{Toni Morrison}} -- "WROTE" --> Beloved
-```
+[![The book-club graph. Ada knows Ben, Ben knows Cleo, and Cleo knows Dev. READ arrows show each member’s rating for a book. WROTE arrows connect the four authors to their books.](diagrams/book-club.svg)](diagrams/book-club.svg)
 
 Cypher describes graphs with ASCII-art *patterns*:
 
