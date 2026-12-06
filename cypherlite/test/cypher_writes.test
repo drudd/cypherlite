@@ -208,4 +208,87 @@ do_execsql_test writes-7.1 {
   MATCH (n:Parcel) RETURN n.state;
 } {sent packed}
 
+# --- DELETE of values and expressions ----------------------------------
+# A DELETE target can be any expression that holds a node, a relationship
+# or a path: an element of a list, a map entry, or a value variable. Each
+# test ends by showing what is left: nodes, relationships, then the i
+# property of each remaining node.
+set left {
+  MATCH (n) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH (n) WHERE n.i IS NOT NULL RETURN n.i ORDER BY n.i;
+}
+set graph {
+  .open :memory:
+  CREATE (u:User), (u)-[:FRIEND]->({i:0}), (u)-[:FRIEND]->({i:1}),
+         (u)-[:FRIEND]->({i:2});
+}
+
+do_execsql_test writes-8.0 "$graph
+  MATCH (:User)-\[:FRIEND\]->(n) WITH n ORDER BY n.i
+  WITH collect(n) AS friends DETACH DELETE friends\[1\];
+  $left" {3 2 0 2}
+
+# A node in a map; a relationship in a list in a map, without DETACH.
+do_execsql_test writes-8.1 "$graph
+  MATCH ()-\[r:FRIEND\]->(n) WHERE n.i = 0
+  WITH {key: {key: \[r\]}} AS m DELETE m.key.key\[0\];
+  MATCH (n) WHERE n.i = 0 WITH {key: n} AS m DELETE m.key;
+  $left" {3 2 1 2}
+
+# An element of a function result.
+do_execsql_test writes-8.2 "$graph
+  MATCH p = (:User)-->(n) WHERE n.i = 2
+  DELETE relationships(p)\[0\], nodes(p)\[1\];
+  $left" {3 2 0 1}
+
+# Deleting a path deletes its nodes and relationships.
+do_execsql_test writes-8.3 "$graph
+  CREATE (:A)-\[:R\]->(:B {i:9})-\[:R\]->(:C);
+  MATCH p = (:A)-->()-->(:C) WITH collect(p) AS ps DELETE ps\[0\];
+  $left" {4 3 0 1 2}
+
+# A null value deletes nothing.
+do_execsql_test writes-8.4 "$graph
+  OPTIONAL MATCH p = (:Missing)-->() WITH \[p\] AS ps DETACH DELETE ps\[0\];
+  $left" {4 3 0 1 2}
+
+# Without DETACH, a node value that still has relationships cannot be
+# deleted, as for a node variable.
+do_catchsql_test writes-8.5 "$graph
+  MATCH (u:User) WITH \[u\] AS l DELETE l\[0\];
+" {1 {ConstraintVerificationFailed: Cannot delete node<1>, because it still has relationships. To delete this node, you must first delete its relationships or use DETACH DELETE.}}
+
+# A value that is not a node, relationship or path is a TypeError. Before,
+# a list was silently ignored.
+do_catchsql_test writes-8.6 "$graph
+  MATCH (n) WITH collect(n) AS l DETACH DELETE l;
+" {1 {TypeError: DELETE expects a node, relationship or path, but got LIST<NODE NOT NULL> NOT NULL}}
+
+# Every target is checked before anything is deleted, so the node in m.key
+# survives the error on m.other. This runs on test.db, which outlives the
+# failed statement, so the next test can count what is left.
+do_catchsql_test writes-8.7 {
+  MATCH (n) DETACH DELETE n;
+  CREATE (u:User), (u)-[:FRIEND]->({i:0});
+  MATCH (n:User) WITH {key: n, other: 1} AS m DETACH DELETE m.key, m.other;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got INTEGER NOT NULL}}
+
+do_execsql_test writes-8.7.1 $left {2 1 0}
+
+# An expression that can never hold one is rejected before the query runs.
+do_catchsql_test writes-8.8 {
+  MATCH (n) DELETE 1 + 1;
+} {1 {SyntaxError: InvalidArgumentType: DELETE expects a node, relationship or path}}
+
+do_catchsql_test writes-8.9 {
+  MATCH (n) DELETE [n];
+} {1 {SyntaxError: InvalidArgumentType: DELETE expects a node, relationship or path}}
+
+# Aggregation belongs in WITH or RETURN; inside DELETE it would be computed
+# per row and delete every node.
+do_catchsql_test writes-8.10 {
+  MATCH (n) DETACH DELETE collect(n)[0];
+} {1 {SyntaxError: InvalidAggregation: DELETE cannot use an aggregating function}}
+
 finish_test

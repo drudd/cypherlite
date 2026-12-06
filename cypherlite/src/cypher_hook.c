@@ -99,6 +99,28 @@ SQLITE_PRIVATE int sqlite3RunParser(Parse *pParse, const char *zSql){
   return rc;
 }
 
+/* See cypher.h. Defined here, in the amalgamation, so that the library
+** exports it as it does the sqlite3_ functions. */
+int cypherCsvSetImportDir(sqlite3*, const char*, char**);  /* cypher_csv.c */
+SQLITE_API int cypherlite_set_import_dir(sqlite3 *db, const char *zDir){
+  char *zErr = 0;
+  int rc;
+  if( db==0 ) return SQLITE_MISUSE_BKPT;
+#ifdef SQLITE_ENABLE_API_ARMOR
+  if( !sqlite3SafetyCheckOk(db) ) return SQLITE_MISUSE_BKPT;
+#endif
+  sqlite3_mutex_enter(db->mutex);
+  rc = cypherCsvSetImportDir(db, zDir, &zErr);
+  if( rc==SQLITE_OK ){
+    sqlite3Error(db, SQLITE_OK);
+  }else{
+    sqlite3ErrorWithMsg(db, rc, "%s", zErr ? zErr : "cypherlite_set_import_dir() failed");
+  }
+  sqlite3_free(zErr);
+  sqlite3_mutex_leave(db->mutex);
+  return rc;
+}
+
 /*
 ** Auto-extension entry point: registers the Cypher helper functions on
 ** every new database connection.

@@ -18,6 +18,53 @@ Each release's binaries for Windows and Linux are on the
   (`AmbiguousAggregationExpression`), and `ORDER BY` after `DISTINCT` or
   aggregation may not use variables the projection removed
   (`UndefinedVariable`).
+### Added
+
+- `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
+  files (RFC 4180 quoting) as lists or maps of strings. It is off by
+  default, and no query can turn it on: the application names a directory
+  with the C function `cypherlite_set_import_dir()` or Python's
+  `Connection.set_import_dir()` (the `cypherlite` shell, and so the Node.js
+  binding, reads the environment variable `CYPHERLITE_IMPORT_DIR`), and
+  queries may then read `file:` URLs inside that directory only.
+- `DELETE` and `DETACH DELETE` accept any expression that holds a node, a
+  relationship or a path, such as `DELETE friends[0]`, `DELETE m.key` or
+  `DELETE nodes(p)[1]`. Deleting a path deletes its nodes and relationships.
+
+### Fixed
+
+- String literals decode `\uXXXX` and `\UXXXXXXXX` escapes and reject invalid ones.
+- A quantifier or list comprehension that applies `%` to a variable over a
+  literal list of strings and booleans raises
+  `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires,
+  also where that `%` would never be evaluated.
+- Setting properties (`SET n.p = ...`, `SET n = ...`, `SET n += ...`) on many
+  nodes or relationships took time quadratic in their number, because each
+  target's row was found by scanning every row of the query. It is now found by
+  key: setting a property on 16,000 nodes takes 0.02 s instead of 2 s.
+- `DELETE p` on a path variable, a list or a map deleted nothing and raised no
+  error. A path is now deleted, and any value that is not a node, a
+  relationship, a path or null raises a `TypeError`.
+- A write no longer stores values that the rest of the query does not use.
+  Deleting or updating nodes through a collected list that is not used after
+  `UNWIND` copied the whole list into every row, which took time and space
+  quadratic in its length: deleting 2,000 nodes that way took about a second,
+  and now takes a few milliseconds.
+
+### Security
+
+- A Cypher query can no longer call SQL functions that reach outside the
+  database. Cypher passes unknown function names to SQL, so through the
+  `cypherlite` shell, which the Node.js binding runs, a query could read and
+  write files (`readfile()`, `writefile()`), run a program (`edit()`) or load
+  native code (`load_extension()`), and through any connection it could run
+  arbitrary SQL with `cypher_exec()` and the token that `EXPLAIN` shows.
+  Functions registered `SQLITE_DIRECTONLY` are refused as well.
+- The Node.js binding rejects parameter names that are not identifiers (a
+  quote in a name could run SQL in the shell), no longer lets query text
+  run as a shell dot-command or script, and runs the shell in safe mode, so
+  plain SQL text cannot call `writefile()` and the like either. Safe mode
+  also refuses `ATTACH` and `DETACH` through the binding.
 
 ## [0.2.0] - 2026-12-05
 
