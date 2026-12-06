@@ -180,6 +180,62 @@ static CypherExpr *integerLiteral(CypherParse *p, Tok r, int bNegative){
   return 0;
 }
 
+static int isSoftExprKw(CypherParse *p, Tok r){
+  if( r.e < 100 ) return 0;
+  if( r.e==CYPH_KW_ORDER ){
+    ParseMark m = markPos(p);
+    int bBy;
+    next(p);
+    bBy = (peek(p).e == CYPH_KW_BY);
+    rewindPos(p, m);
+    return !bBy;
+  }
+  if( r.e==CYPH_KW_WHERE || r.e==CYPH_KW_OR ){
+    ParseMark m = markPos(p);
+    Tok t2;
+    next(p);
+    t2 = peek(p);
+    rewindPos(p, m);
+    return t2.e==CYPH_TK_DOT || t2.e==CYPH_TK_LB || t2.e==CYPH_TK_RP
+        || t2.e==CYPH_TK_COMMA || t2.e==CYPH_TK_RB || t2.e==CYPH_TK_RC;
+  }
+  switch( r.e ){
+    case CYPH_KW_BY:
+    case CYPH_KW_ASC:
+    case CYPH_KW_DESC:
+    case CYPH_KW_ASCENDING:
+    case CYPH_KW_DESCENDING:
+    case CYPH_KW_STARTS:
+    case CYPH_KW_ENDS:
+    case CYPH_KW_CONTAINS:
+    case CYPH_KW_SKIP:
+    case CYPH_KW_LIMIT:
+    case CYPH_KW_ON:
+    case CYPH_KW_ALL:
+    case CYPH_KW_DETACH:
+    case CYPH_KW_REMOVE:
+      return 1;
+  }
+  return 0;
+}
+
+static int isPatternVarKw(CypherParse *p, Tok r){
+  if( r.e==CYPH_TK_ID ) return 1;
+  if( r.e < 100 ) return 0;
+  if( r.e==CYPH_KW_TRUE || r.e==CYPH_KW_FALSE || r.e==CYPH_KW_NULL
+   || r.e==CYPH_KW_NOT || r.e==CYPH_KW_AND || r.e==CYPH_KW_XOR ) return 0;
+  if( r.e==CYPH_KW_WHERE || r.e==CYPH_KW_OR ){
+    ParseMark m = markPos(p);
+    Tok t2;
+    next(p);
+    t2 = peek(p);
+    rewindPos(p, m);
+    return t2.e==CYPH_TK_COLON || t2.e==CYPH_TK_LC || t2.e==CYPH_TK_RP
+        || t2.e==CYPH_TK_RB || t2.e==CYPH_KW_WHERE || t2.e==CYPH_TK_STAR;
+  }
+  return 1;
+}
+
 static CypherExpr *parseAtom(CypherParse *p){
   Tok r = peek(p);
   if( r.e==CYPH_TK_INT ) return integerLiteral(p, next(p), 0);
@@ -488,6 +544,13 @@ static CypherExpr *parseAtom(CypherParse *p){
       }
       return e;
     }
+    CypherExpr *e = newExpr(p, CYPH_EXPR_VAR);
+    if( e ) e->zStr = cypherStrDup(p, r.t.z, r.t.n);
+    return e;
+  }
+
+  if( isSoftExprKw(p, r) ){
+    next(p);
     CypherExpr *e = newExpr(p, CYPH_EXPR_VAR);
     if( e ) e->zStr = cypherStrDup(p, r.t.z, r.t.n);
     return e;
@@ -998,6 +1061,21 @@ static CypherExpr *parsePredicate(CypherParse *p){
         l = e;
         continue;
       }
+      if( isWord(peek(p), "LABELED") ){
+        CypherExpr *pTree;
+        next(p);
+        pTree = parseLabelOr(p, 1);
+        if( pTree==0 ) return l;
+        e = newExpr(p, CYPH_EXPR_LABEL_TEST);
+        if( e ){ e->pLeft = l; e->pRight = pTree; }
+        if( notted && e ){
+          CypherExpr *ne = newExpr(p, CYPH_EXPR_NOT);
+          if( ne ) ne->pLeft = e;
+          e = ne;
+        }
+        l = e;
+        continue;
+      }
       if( !expect(p, CYPH_KW_NULL, "NULL") ) return l;
       e = newExpr(p, notted ? CYPH_EXPR_IS_NOT_NULL : CYPH_EXPR_IS_NULL);
       if( e ) e->pLeft = l;
@@ -1115,7 +1193,7 @@ static CypherNodePat *parseNodePattern(CypherParse *p){
   CypherNodePat *n = (CypherNodePat*)cypherAlloc(p, sizeof(CypherNodePat));
   if( n==0 ) return 0;
   Tok r = peek(p);
-  if( r.e == CYPH_TK_ID ){
+  if( isPatternVarKw(p, r) ){
     next(p);
     if( !nameOk(r) ){
       cypherParseError(p, "invalid variable '%.*s'", r.t.n, r.t.z);
@@ -1161,7 +1239,7 @@ static CypherRelPat *parseRelPattern(CypherParse *p){
   if( peek(p).e == CYPH_TK_LB ){
     next(p);
     /* optional variable */
-    if( peek(p).e == CYPH_TK_ID ){
+    if( isPatternVarKw(p, peek(p)) ){
       Tok v = next(p);
       if( !nameOk(v) ){
         cypherParseError(p, "invalid relationship variable '%.*s'", v.t.n, v.t.z);
@@ -1381,7 +1459,7 @@ modifiers:
       if( !accept(p, CYPH_TK_COMMA) ) break;
     }
   }
-  if( accept(p, CYPH_KW_SKIP) ){
+  if( accept(p, CYPH_KW_SKIP) || acceptWord(p, "OFFSET") ){
     pj->pSkip = parseExpr(p);
   }
   if( accept(p, CYPH_KW_LIMIT) ){
@@ -1688,6 +1766,19 @@ static CypherClause *parseClause(CypherParse *p){
     case CYPH_KW_SET:      next(p); return parseSet(p);
     case CYPH_KW_REMOVE:   next(p); return parseRemove(p);
     case CYPH_TK_ID:
+      if( isWord(r, "NODETACH") ){
+        next(p);
+        if( !expect(p, CYPH_KW_DELETE, "DELETE after NODETACH") ) return 0;
+        return parseDelete(p, 0);
+      }
+      if( isWord(r, "FILTER") ){
+        CypherClause *c = newClause(p, CYPH_CLAUSE_FILTER);
+        next(p);
+        accept(p, CYPH_KW_WHERE);
+        if( c ) c->pWhere = parseExpr(p);
+        return c;
+      }
+      if( isWord(r, "INSERT") ){ next(p); return parseCreate(p); }
       if( isWord(r, "MANDATORY") ){
         CypherClause *c;
         next(p);

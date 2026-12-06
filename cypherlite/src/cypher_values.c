@@ -52,8 +52,23 @@ static const char *jWs(const char *z, const char *zEnd){
   return z;
 }
 
-/* Return the end of the JSON value starting at z, or 0 if malformed. */
+/* Lookup table for fast jSkip scanning of arrays/objects:
+** 0 = plain byte, 1 = '"', 2 = '[' or '{', 3 = ']' or '}' */
+static const unsigned char aJSkipCls[256] = {
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,2,0,3,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,2,0,3,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+};
+
+/* Return the end of the JSON value starting at z, or 0 if malformed.
+** Iterative implementation to avoid recursion overhead on nested JSON. */
 static const char *jSkip(const char *z, const char *zEnd){
+  int depth = 0;
   z = jWs(z, zEnd);
   if( z>=zEnd ) return 0;
   switch( *z ){
@@ -63,30 +78,30 @@ static const char *jSkip(const char *z, const char *zEnd){
         if( *z=='"' ) return z+1;
       }
       return 0;
-    case '[': case '{': {
-      char cClose = *z=='[' ? ']' : '}';
-      z = jWs(z+1, zEnd);
-      if( z<zEnd && *z==cClose ) return z+1;
-      for(;;){
-        if( cClose=='}' ){
-          z = jSkip(z, zEnd);           /* key */
-          if( z==0 ) return 0;
-          z = jWs(z, zEnd);
-          if( z>=zEnd || *z!=':' ) return 0;
-          z++;
+    case '[': case '{':
+      depth = 1;
+      for(z++; z<zEnd; z++){
+        unsigned char cls = aJSkipCls[(unsigned char)*z];
+        if( cls==0 ) continue;
+        if( cls==1 ){
+          for(z++; z<zEnd; z++){
+            if( *z=='\\' ){ z++; continue; }
+            if( *z=='"' ) break;
+          }
+          if( z>=zEnd ) return 0;
+        }else if( cls==2 ){
+          depth++;
+        }else{
+          if( --depth==0 ) return z+1;
         }
-        z = jSkip(z, zEnd);
-        if( z==0 ) return 0;
-        z = jWs(z, zEnd);
-        if( z>=zEnd ) return 0;
-        if( *z==cClose ) return z+1;
-        if( *z!=',' ) return 0;
+      }
+      return 0;
+    default:
+      while( z<zEnd ){
+        unsigned char c = (unsigned char)*z;
+        if( c==',' || c==']' || c=='}' || c<=' ' || c==':' ) break;
         z++;
       }
-    }
-    default:
-      while( z<zEnd && *z!=',' && *z!=']' && *z!='}' && *z!=' ' && *z!='\n'
-          && *z!='\t' && *z!='\r' && *z!=':' ) z++;
       return z;
   }
 }
@@ -178,16 +193,22 @@ static int jObjectGet(const char *z, const char *zEnd, const char *zKey, int nKe
   z = jWs(z+1, zEnd);
   while( z<zEnd && *z=='"' ){
     const char *zK = z, *zV, *zVEnd;
-    z = jSkip(z, zEnd);
-    if( z==0 ) return 0;
+    int bEsc = 0, bMatch;
+    for(z++; z<zEnd; z++){
+      if( *z=='\\' ){ bEsc = 1; z++; continue; }
+      if( *z=='"' ){ z++; break; }
+    }
+    if( z>zEnd || z[-1]!='"' ) return 0;
     {
       int nK = (int)(z - zK);
+      bMatch = bEsc ? jKeyIs(zK, nK, zKey, nKey)
+                    : (nK-2==nKey && memcmp(zK+1, zKey, nKey)==0);
       z = jWs(z, zEnd);
       if( z>=zEnd || *z!=':' ) return 0;
       zV = jWs(z+1, zEnd);
       zVEnd = jSkip(zV, zEnd);
       if( zVEnd==0 ) return 0;
-      if( jKeyIs(zK, nK, zKey, nKey) ){
+      if( bMatch ){
         *pzVal = zV;
         *pnVal = (int)(zVEnd - zV);
         return 1;
@@ -327,6 +348,33 @@ static int listCompare(CVal *a, CVal *b, int (*xCmp)(CVal*, CVal*)){
   const char *endA = a->z+a->n, *endB = b->z+b->n;
   const char *pa = jWs(a->z+1, endA), *pb = jWs(b->z+1, endB);
   int equality = xCmp==cvEq, equal = 1;
+  /* Fast path: skip a shared prefix of plain integer elements (digits, '-', ',')
+  ** in one tight scan without per-element jArrayNext/jSkip dispatch. An integer
+  ** token is never null or NaN and always compares equal to itself. */
+  if( pa<endA && pb<endB && *pa==*pb && ((*pa>='0' && *pa<='9') || *pa=='-') ){
+    const char *da = pa, *db = pb;
+    const char *lastA = 0, *lastB = 0;
+    int prevDigit = 0;
+    while( da<endA && db<endB && *da==*db ){
+      unsigned char ch = (unsigned char)*da;
+      if( ch>='0' && ch<='9' ){
+        prevDigit = 1;
+      }else if( ch==',' ){
+        if( !prevDigit ) break;
+        lastA = da; lastB = db;
+        prevDigit = 0;
+      }else if( ch=='-' ){
+        if( prevDigit ) break;
+      }else{
+        break;
+      }
+      da++; db++;
+    }
+    if( lastA ){
+      pa = jWs(lastA+1, endA);
+      pb = jWs(lastB+1, endB);
+    }
+  }
   for(;;){
     const char *za, *zb;
     int na, nb, c;
@@ -370,12 +418,20 @@ static int cvStrCmp(CVal *a, CVal *b){
   int na = a->n, nb = b->n, c;
   char *fa = 0, *fb = 0;
   if( a->bJsonStr ){
-    sa = sqlite3_str_new(0); jDecodeString(sa, a->z, a->n);
-    na = sqlite3_str_length(sa); za = fa = sqlite3_str_finish(sa);
+    if( a->n>=2 && memchr(a->z+1, '\\', a->n-2)==0 ){
+      za = a->z+1; na = a->n-2;
+    }else{
+      sa = sqlite3_str_new(0); jDecodeString(sa, a->z, a->n);
+      na = sqlite3_str_length(sa); za = fa = sqlite3_str_finish(sa);
+    }
   }
   if( b->bJsonStr ){
-    sb = sqlite3_str_new(0); jDecodeString(sb, b->z, b->n);
-    nb = sqlite3_str_length(sb); zb = fb = sqlite3_str_finish(sb);
+    if( b->n>=2 && memchr(b->z+1, '\\', b->n-2)==0 ){
+      zb = b->z+1; nb = b->n-2;
+    }else{
+      sb = sqlite3_str_new(0); jDecodeString(sb, b->z, b->n);
+      nb = sqlite3_str_length(sb); zb = fb = sqlite3_str_finish(sb);
+    }
   }
   if( za==0 ) za = "";
   if( zb==0 ) zb = "";
@@ -503,6 +559,10 @@ static void resultFromJson(sqlite3_context *ctx, const char *z, int n){
       sqlite3_result_subtype(ctx, JSON_SUBTYPE);
       return;
     case K_STRING: {
+      if( v.n>=2 && memchr(v.z+1, '\\', v.n-2)==0 ){
+        sqlite3_result_text(ctx, v.z+1, v.n-2, SQLITE_TRANSIENT);
+        return;
+      }
       sqlite3_str *s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
       int len;
       char *zOut;

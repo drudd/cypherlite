@@ -71,6 +71,7 @@ void cypherStrFree(CypherStr*);
 #define CYPH_CLAUSE_CALL          14  /* CALL { pSub } */
 #define CYPH_CLAUSE_FOREACH       15  /* FOREACH (zUnwindAlias IN pUnwindExpr | pSub) */
 #define CYPH_CLAUSE_MANDATORY_MATCH 16 /* MANDATORY MATCH: MATCH that fails when a row has no match */
+#define CYPH_CLAUSE_FILTER       17  /* FILTER [WHERE] expression */
 
 /*
 ** Expression kinds.

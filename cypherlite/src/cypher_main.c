@@ -340,10 +340,15 @@ int sqlite3CypherSniffDialect(const char *zSql){
    || icmp(id,n,"UNWIND")
    || icmp(id,n,"RETURN")
    || icmp(id,n,"DETACH")
+   || icmp(id,n,"NODETACH")
+   || icmp(id,n,"FILTER")
    || icmp(id,n,"REMOVE")
   ){
     return 1;
   }
+
+  /* SQL INSERT INTO and INSERT OR stay with SQLite. */
+  if( icmp(id,n,"INSERT") ) return skipTriviaForward(z+n)[0]=='(';
 
   /* CREATE is ambiguous. Peek at the next token. */
   if( icmp(id,n,"CREATE") ){
@@ -409,48 +414,88 @@ int sqlite3CypherSniffDialect(const char *zSql){
 
 /* Equivalent identifier table for the lexer/parser. */
 int cypherKeywordCode(const char *z, int n){
-  if( icmp(z,n,"MATCH") )    return CYPH_KW_MATCH;
-  if( icmp(z,n,"OPTIONAL") ) return CYPH_KW_OPTIONAL;
-  if( icmp(z,n,"WHERE") )    return CYPH_KW_WHERE;
-  if( icmp(z,n,"WITH") )     return CYPH_KW_WITH;
-  if( icmp(z,n,"RETURN") )   return CYPH_KW_RETURN;
-  if( icmp(z,n,"CREATE") )   return CYPH_KW_CREATE;
-  if( icmp(z,n,"MERGE") )    return CYPH_KW_MERGE;
-  if( icmp(z,n,"SET") )      return CYPH_KW_SET;
-  if( icmp(z,n,"DELETE") )   return CYPH_KW_DELETE;
-  if( icmp(z,n,"DETACH") )   return CYPH_KW_DETACH;
-  if( icmp(z,n,"UNWIND") )   return CYPH_KW_UNWIND;
-  if( icmp(z,n,"ORDER") )    return CYPH_KW_ORDER;
-  if( icmp(z,n,"BY") )       return CYPH_KW_BY;
-  if( icmp(z,n,"SKIP") )     return CYPH_KW_SKIP;
-  if( icmp(z,n,"LIMIT") )    return CYPH_KW_LIMIT;
-  if( icmp(z,n,"DISTINCT") ) return CYPH_KW_DISTINCT;
-  if( icmp(z,n,"AS") )       return CYPH_KW_AS;
-  if( icmp(z,n,"AND") )      return CYPH_KW_AND;
-  if( icmp(z,n,"OR") )       return CYPH_KW_OR;
-  if( icmp(z,n,"NOT") )      return CYPH_KW_NOT;
-  if( icmp(z,n,"IN") )       return CYPH_KW_IN;
-  if( icmp(z,n,"IS") )       return CYPH_KW_IS;
-  if( icmp(z,n,"NULL") )     return CYPH_KW_NULL;
-  if( icmp(z,n,"TRUE") )     return CYPH_KW_TRUE;
-  if( icmp(z,n,"FALSE") )    return CYPH_KW_FALSE;
-  if( icmp(z,n,"ASC") )      return CYPH_KW_ASC;
-  if( icmp(z,n,"DESC") )     return CYPH_KW_DESC;
-  if( icmp(z,n,"ASCENDING") ) return CYPH_KW_ASCENDING;
-  if( icmp(z,n,"DESCENDING") ) return CYPH_KW_DESCENDING;
-  if( icmp(z,n,"CASE") )     return CYPH_KW_CASE;
-  if( icmp(z,n,"WHEN") )     return CYPH_KW_WHEN;
-  if( icmp(z,n,"THEN") )     return CYPH_KW_THEN;
-  if( icmp(z,n,"ELSE") )     return CYPH_KW_ELSE;
-  if( icmp(z,n,"END") )      return CYPH_KW_END;
-  if( icmp(z,n,"STARTS") )   return CYPH_KW_STARTS;
-  if( icmp(z,n,"ENDS") )     return CYPH_KW_ENDS;
-  if( icmp(z,n,"CONTAINS") ) return CYPH_KW_CONTAINS;
-  if( icmp(z,n,"XOR") )      return CYPH_KW_XOR;
-  if( icmp(z,n,"REMOVE") )   return CYPH_KW_REMOVE;
-  if( icmp(z,n,"UNION") )    return CYPH_KW_UNION;
-  if( icmp(z,n,"ALL") )      return CYPH_KW_ALL;
-  if( icmp(z,n,"ON") )       return CYPH_KW_ON;
+  unsigned char c0;
+  if( n<2 || n>10 ) return 0;
+  c0 = (unsigned char)z[0];
+  if( c0>='a' && c0<='z' ) c0 -= 32;
+  switch( n ){
+    case 2:
+      if( c0=='A' && icmp(z,2,"AS") ) return CYPH_KW_AS;
+      if( c0=='B' && icmp(z,2,"BY") ) return CYPH_KW_BY;
+      if( c0=='I' ){
+        if( icmp(z,2,"IN") ) return CYPH_KW_IN;
+        if( icmp(z,2,"IS") ) return CYPH_KW_IS;
+      }
+      if( c0=='O' ){
+        if( icmp(z,2,"OR") ) return CYPH_KW_OR;
+        if( icmp(z,2,"ON") ) return CYPH_KW_ON;
+      }
+      return 0;
+    case 3:
+      if( c0=='A' ){
+        if( icmp(z,3,"AND") ) return CYPH_KW_AND;
+        if( icmp(z,3,"ASC") ) return CYPH_KW_ASC;
+        if( icmp(z,3,"ALL") ) return CYPH_KW_ALL;
+      }
+      if( c0=='E' && icmp(z,3,"END") ) return CYPH_KW_END;
+      if( c0=='N' && icmp(z,3,"NOT") ) return CYPH_KW_NOT;
+      if( c0=='S' && icmp(z,3,"SET") ) return CYPH_KW_SET;
+      if( c0=='X' && icmp(z,3,"XOR") ) return CYPH_KW_XOR;
+      return 0;
+    case 4:
+      if( c0=='C' && icmp(z,4,"CASE") ) return CYPH_KW_CASE;
+      if( c0=='D' && icmp(z,4,"DESC") ) return CYPH_KW_DESC;
+      if( c0=='E' ){
+        if( icmp(z,4,"ELSE") ) return CYPH_KW_ELSE;
+        if( icmp(z,4,"ENDS") ) return CYPH_KW_ENDS;
+      }
+      if( c0=='N' && icmp(z,4,"NULL") ) return CYPH_KW_NULL;
+      if( c0=='S' && icmp(z,4,"SKIP") ) return CYPH_KW_SKIP;
+      if( c0=='T' ){
+        if( icmp(z,4,"TRUE") ) return CYPH_KW_TRUE;
+        if( icmp(z,4,"THEN") ) return CYPH_KW_THEN;
+      }
+      if( c0=='W' ){
+        if( icmp(z,4,"WITH") ) return CYPH_KW_WITH;
+        if( icmp(z,4,"WHEN") ) return CYPH_KW_WHEN;
+      }
+      return 0;
+    case 5:
+      if( c0=='F' && icmp(z,5,"FALSE") ) return CYPH_KW_FALSE;
+      if( c0=='L' && icmp(z,5,"LIMIT") ) return CYPH_KW_LIMIT;
+      if( c0=='M' ){
+        if( icmp(z,5,"MATCH") ) return CYPH_KW_MATCH;
+        if( icmp(z,5,"MERGE") ) return CYPH_KW_MERGE;
+      }
+      if( c0=='O' && icmp(z,5,"ORDER") ) return CYPH_KW_ORDER;
+      if( c0=='U' && icmp(z,5,"UNION") ) return CYPH_KW_UNION;
+      if( c0=='W' && icmp(z,5,"WHERE") ) return CYPH_KW_WHERE;
+      return 0;
+    case 6:
+      if( c0=='C' && icmp(z,6,"CREATE") ) return CYPH_KW_CREATE;
+      if( c0=='D' ){
+        if( icmp(z,6,"DELETE") ) return CYPH_KW_DELETE;
+        if( icmp(z,6,"DETACH") ) return CYPH_KW_DETACH;
+      }
+      if( c0=='R' ){
+        if( icmp(z,6,"RETURN") ) return CYPH_KW_RETURN;
+        if( icmp(z,6,"REMOVE") ) return CYPH_KW_REMOVE;
+      }
+      if( c0=='S' && icmp(z,6,"STARTS") ) return CYPH_KW_STARTS;
+      if( c0=='U' && icmp(z,6,"UNWIND") ) return CYPH_KW_UNWIND;
+      return 0;
+    case 8:
+      if( c0=='C' && icmp(z,8,"CONTAINS") ) return CYPH_KW_CONTAINS;
+      if( c0=='D' && icmp(z,8,"DISTINCT") ) return CYPH_KW_DISTINCT;
+      if( c0=='O' && icmp(z,8,"OPTIONAL") ) return CYPH_KW_OPTIONAL;
+      return 0;
+    case 9:
+      if( c0=='A' && icmp(z,9,"ASCENDING") ) return CYPH_KW_ASCENDING;
+      return 0;
+    case 10:
+      if( c0=='D' && icmp(z,10,"DESCENDING") ) return CYPH_KW_DESCENDING;
+      return 0;
+  }
   return 0;
 }
 

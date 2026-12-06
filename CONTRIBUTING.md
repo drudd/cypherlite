@@ -80,6 +80,21 @@ query times after warm-up.
 Contributions are accepted under the project's
 [Apache License 2.0](LICENSE).
 
+## Updating time zone data
+
+The generated `cypher_tzdata.h` contains offsets, transitions and recurring
+rules from IANA. Normal builds use the checked-in header. For a data refresh,
+download the corresponding `tzdata` wheel from PyPI, regenerate the header,
+rebuild, and use the same wheel to cross-check the engine with Python 3.9+
+`zoneinfo`. The header records the IANA version and the wheel's SHA-256.
+[IANA Time Zone Database](https://www.iana.org/time-zones) · [tzdata on PyPI](https://pypi.org/project/tzdata/)
+
+```sh
+python cypherlite/tool/mktzdata.py tzdata-2026.6-py2.py3-none-any.whl
+make cypherlite
+python cypherlite/test/check_timezones.py tzdata-2026.6-py2.py3-none-any.whl
+```
+
 ## Versions and releases
 
 Cypherlite uses [Semantic Versioning](https://semver.org). Until 1.0.0, a

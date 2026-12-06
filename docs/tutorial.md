@@ -1068,8 +1068,12 @@ RETURN meeting.hour AS hour, date(meeting) AS day,
 
 Stored in a property, a temporal value is kept as its text, and the
 temporal functions and components still understand it (`n.joined.year`).
-Times keep a fixed UTC offset; a named time zone such as
-`[Europe/Lisbon]` is accepted only together with its offset.
+Use a named zone when a date and time should follow local clock changes.
+For example, `datetime('2024-03-09T12:00[America/New_York]') + duration('P1D')`
+is noon the next day, after the switch to daylight saving time. Adding
+`duration('PT24H')` gives 13:00. In a spring gap the clock advances by the
+size of the gap. In an autumn overlap an unqualified local time selects the
+earlier instant. An explicit offset can select the later one.
 
 ## 12. Changing the graph
 
@@ -1757,7 +1761,6 @@ Notable gaps today:
 | Feature | Status |
 |---------|--------|
 | Procedures that change the graph | a procedure you define is a `SELECT` (see [Your own procedures](#your-own-procedures)), so it can read but not write; the only built-in one that writes is the reference's example `addNodeToIndex()` |
-| Named time zones (`datetime({timezone: 'Europe/Lisbon'})`) | not supported without an offset; use `+01:00` |
 | `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
 | `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables (`FOREACH (n IN nodes(p) \| DELETE n)` works) |

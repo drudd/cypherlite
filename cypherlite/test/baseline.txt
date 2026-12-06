@@ -1,17 +1,16 @@
-# Minimum number of passing tests per conformance suite; see all.tcl.
-# A run that passes fewer fails. The tck count is a few below the measured
-# 3656 because some TCK scenarios build random inputs with rand(), and the
-# neo4j-manual count a few below the measured 748 for the same reason.
+# Minimum passing counts per conformance suite. See all.tcl.
+# The TCK and Neo4j manual use randomized fixtures. Their release runs passed
+# 3784 and 778 respectively. Keep the existing margins of six and four.
 opencypher9 245
-tck 3650
+tck 3778
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
 corpus/apache-age 2136
 parse/apache-age 2255
 corpus/cypher-dsl 239
 parse/cypher-dsl 272
-corpus/cypher-language-support 110
-parse/cypher-language-support 173
+corpus/cypher-language-support 113
+parse/cypher-language-support 176
 # Kuzu also accepts labels(relationship). Cypher requires a node for labels().
 corpus/kuzu 3536
 parse/kuzu 5278
@@ -23,14 +22,14 @@ corpus/ldbc-snb-interactive-v2 36
 parse/ldbc-snb-interactive-v2 37
 corpus/libcypher-parser 52
 parse/libcypher-parser 89
-corpus/neo4j-manual 744
+corpus/neo4j-manual 774
 corpus/opencypher-front-end 24
-parse/opencypher-front-end 59
+parse/opencypher-front-end 61
 corpus/opencypher-transpiler 71
 parse/opencypher-transpiler 78
 corpus/pycypher 100
 parse/pycypher 109
 corpus/shopify-cypher-parser 87
 parse/shopify-cypher-parser 88
-corpus/text2cypher 4665
-parse/text2cypher 4670
+corpus/text2cypher 4669
+parse/text2cypher 4674

@@ -11,8 +11,25 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+All 245 openCypher 9 reference examples pass. Official M23 compatibility
+increases from 3,656 to 3,784 of 3,897 scenarios (97.1%). The Neo4j manual
+suite now reproduces the results of 778 of 1,369 examples (56.8%).
+
+### Added
+
+- Cypher accepts standalone `FILTER`, the `OFFSET` synonym for `SKIP`,
+  `IS LABELED`, `NODETACH DELETE`, and `INSERT (pattern)`.
+- `UNWIND range(...)` streams integer rows. A query with `LIMIT` can stop
+  before constructing the full range.
+
 ### Fixed
 
+- Named time zones use the embedded IANA 2026f database for historical offsets,
+  daylight-saving transitions and future rules. Calendar-day arithmetic preserves
+  local time across clock changes. Epoch conversions retain subsecond precision
+  for dates centuries from 1970.
 - The README query flowchart and the tutorial’s book-club graph render as
   SVG images on GitHub Pages and in the downloadable releases.
 - Two paths through the same nodes compare equal only when they traverse the
@@ -121,5 +138,6 @@ The first release: SQLite 3.54.0 with openCypher queries.
   README, the openCypher 9 examples, the openCypher TCK, and a corpus of
   about 16,000 queries from 15 other projects, reported by query category.
 
-[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/faridani/cypherlite/releases/tag/v0.2.0
 [0.1.0]: https://github.com/faridani/cypherlite/releases/tag/v0.1.0

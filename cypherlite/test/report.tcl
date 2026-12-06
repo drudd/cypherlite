@@ -50,7 +50,10 @@ proc report::Get {arr k} {
 
 proc report::pct {p n} {
   if {$n == 0} { return "–" }
-  return "[format %.1f [expr {100.0 * $p / $n}]]%"
+  set rounded [format %.1f [expr {100.0 * $p / $n}]]
+  if {$rounded eq "100.0" && $p < $n} { return ">99.9%" }
+  if {$rounded eq "0.0" && $p > 0} { return "<0.1%" }
+  return "$rounded%"
 }
 
 # Markdown tables of the corpus suites by query category (category.tcl):
@@ -140,8 +143,8 @@ proc report::markdown {suites {maxDetail 300} {full 1}} {
   append md "| Suite | Passed | Failed | Total | Passing |\n|---|---:|---:|---:|---:|\n"
   foreach suite $suites {
     lassign [report::counts $suite] p f
-    set pct [expr {$p + $f ? 100.0 * $p / ($p + $f) : 0}]
-    append md "| $suite | $p | $f | [expr {$p + $f}] | [format %.1f $pct]% |\n"
+    set total [expr {$p + $f}]
+    append md "| $suite | $p | $f | $total | [report::pct $p $total] |\n"
   }
   append md "\n"
   append md [report::categories $suites]

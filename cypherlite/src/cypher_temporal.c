@@ -14,9 +14,8 @@
 ** The type follows from the text, so a temporal value read back from a
 ** property (where it is stored as a string) or from a subquery column is
 ** still understood by the functions here, by component access (d.year) and
-** by arithmetic. Times and datetimes keep a fixed UTC offset; a named time
-** zone is kept and printed when the text gives its offset, but zone rules
-** are not available, so a zone name without an offset is an error.
+** by arithmetic. Datetimes can use an explicit UTC offset or the embedded
+** IANA time zone database, including historical and recurring transitions.
 **
 ** SQL functions (registered by cypherTemporalRegister):
 **   cypher_temporal(type [, x])            constructors: date(x), time(x), ...
@@ -29,6 +28,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include <math.h>
 
 #define NANOS_PER_DAY 86400000000000LL
@@ -107,7 +108,7 @@ static i64 weekStart(i64 weekYear){
 }
 
 static i64 floorDiv(i64 a, i64 b){ i64 q = a/b; if( (a%b!=0) && ((a<0)!=(b<0)) ) q--; return q; }
-static i64 floorMod(i64 a, i64 b){ return a - floorDiv(a,b)*b; }
+static i64 floorMod(i64 a, i64 b){ i64 r = a%b; return r<0 ? r+b : r; }
 
 /* Shift local time by a UTC offset without flattening the date into
 ** nanoseconds. Even year 0001 is outside a signed 64-bit nanosecond epoch. */
@@ -335,35 +336,126 @@ static int parseTimePart(const char **pz, i64 *pNanos){
   return 1;
 }
 
-/* Z, +HH, +HHMM, +HH:MM; returns 1 and the offset, 0 if none */
+/* Z, +HH, +HHMM, +HH:MM, +HHMMSS, +HH:MM:SS; returns 1 and the offset, 0 if none */
 static int parseOffset(const char **pz, int *pOff){
   const char *z = *pz;
-  i64 h, m = 0;
-  int sign;
+  i64 h, m = 0, s = 0;
+  int sign, bColon = 0;
   if( *z=='Z' ){ *pOff = 0; *pz = z+1; return 1; }
   if( *z!='+' && *z!='-' ) return 0;
   sign = *z=='-' ? -1 : 1;
   z++;
   if( digits(&z, 2, 2, &h)==0 ) return -1;
-  if( *z==':' ) z++;
-  digits(&z, 2, 2, &m);
-  if( h>18 || m>59 ) return -1;
-  *pOff = sign * (int)(h*3600 + m*60);
+  if( *z==':' ){ bColon = 1; z++; }
+  if( digits(&z, 2, 2, &m) ){
+    if( *z==':' ){
+      z++;
+      if( digits(&z, 2, 2, &s)==0 ) return -1;
+    }else if( !bColon && isdigit((unsigned char)*z) ){
+      if( digits(&z, 2, 2, &s)==0 ) return -1;
+    }
+  }else if( bColon ){
+    return -1;
+  }
+  if( h>18 || m>59 || s>59 || (h==18 && (m>0 || s>0)) ) return -1;
+  *pOff = sign * (int)(h*3600 + m*60 + s);
   *pz = z;
   return 1;
 }
 
-static int zoneOffset(const char *zZone, int *pOff){
-  if( sqlite3_stricmp(zZone, "UTC")==0 || sqlite3_stricmp(zZone, "GMT")==0
-   || strcmp(zZone, "Z")==0 || sqlite3_stricmp(zZone, "Etc/UTC")==0 ){
-    *pOff = 0;
-    return 1;
-  }
-  {
-    const char *z = zZone;
-    if( parseOffset(&z, pOff)==1 && *z==0 ) return 1;
+/* Zone names share transition histories. The POSIX footer of each TZif
+** supplies recurring transitions beyond the last recorded instant. */
+typedef struct { int month, week, weekday, seconds; } TzRule;
+typedef struct { int standard, summer; TzRule start, end; } TzTail;
+typedef struct { int first, count, initial, tail, firstOffset, nOffset; } TzHistory;
+typedef struct { const char *name; int history; } TzName;
+#include "cypher_tzdata.h"
+
+static const TzHistory *findZone(const char *name){
+  char key[64];
+  int lo = 0, hi = (int)(sizeof(tzNames)/sizeof(tzNames[0]));
+  size_t i, n = strlen(name);
+  if( n>=sizeof(key) ) return 0;
+  for(i=0; i<=n; i++) key[i] = name[i]==' ' ? '_' : name[i];
+  while( lo<hi ){
+    int mid = lo + (hi-lo)/2;
+    int cmp = strcmp(key, tzNames[mid].name);
+    if( cmp==0 ) return &tzHistories[tzNames[mid].history];
+    if( cmp<0 ) hi = mid;
+    else lo = mid+1;
   }
   return 0;
+}
+
+static i64 transitionUtc(i64 year, const TzRule *r, int before){
+  i64 first = daysFromCivil(year, r->month, 1);
+  int day = (r->weekday - dayOfWeek(first) + 7)%7 + 7*(r->week-1);
+  /* Week five means the last occurrence in the month. */
+  if( day>=daysInMonth(year,r->month) ) day -= 7;
+  return (first+day)*86400 + r->seconds - before;
+}
+
+static int offsetAtUtc(const TzHistory *h, i64 utc){
+  const TzTail *tail = &tzTails[h->tail];
+  int lo = h->first, hi = lo + h->count;
+  if( h->count && utc<=tzEpoch[hi-1] ){
+    while( lo<hi ){
+      int mid = lo+(hi-lo)/2;
+      if( tzEpoch[mid]<=utc ) lo = mid+1;
+      else hi = mid;
+    }
+    return lo==h->first ? h->initial : tzOffset[lo-1];
+  }
+  if( tail->standard!=tail->summer ){
+    i64 year, start, end;
+    int month, day;
+    civilFromDays(floorDiv(utc+tail->standard, 86400), &year, &month, &day);
+    start = transitionUtc(year, &tail->start, tail->standard);
+    end = transitionUtc(year, &tail->end, tail->summer);
+    if( start<end ? utc>=start && utc<end : utc>=start || utc<end ) return tail->summer;
+  }
+  return tail->standard;
+}
+
+static int fixedOffset(const char *z, int *off){
+  return parseOffset(&z, off)==1 && *z==0;
+}
+
+static int zoneOffsetAtUtc(const char *name, i64 days, i64 nanos, int *off){
+  const TzHistory *h;
+  if( fixedOffset(name, off) ) return 1;
+  h = findZone(name);
+  if( h==0 ) return 0;
+  *off = offsetAtUtc(h, days*86400 + nanos/1000000000);
+  return 1;
+}
+
+/* Choose the earlier instant in an overlap, preserving a valid preferred
+** offset when editing an existing datetime. In a gap, advance the clock
+** by the transition width, which need not be a whole hour. */
+static int resolveLocal(const char *name, TV *t, int preferOffset){
+  const TzHistory *h;
+  i64 wall;
+  int i, off, prior, gap = 0, after = 0;
+  if( fixedOffset(name, &off) ){ t->offset = off; return 1; }
+  h = findZone(name);
+  if( h==0 ) return 0;
+  wall = t->days*86400 + t->nanos/1000000000;
+  if( preferOffset && offsetAtUtc(h, wall-t->offset)==t->offset ) return 1;
+  /* Offsets are stored in descending order, so the first match is earliest. */
+  for(i=0; i<h->nOffset; i++){
+    prior = tzCandidates[h->firstOffset+i];
+    off = offsetAtUtc(h, wall-prior);
+    if( off==prior ){ t->offset = off; return 1; }
+    if( off>prior && offsetAtUtc(h, wall-off)==prior ){
+      gap = off-prior;
+      after = off;
+    }
+  }
+  if( !gap ) return 0;
+  shiftTime(t, gap);
+  t->offset = after;
+  return 1;
 }
 
 static char *parseDuration(const char *z, TV *t);
@@ -410,12 +502,18 @@ static const char *parseText(const char *zIn, int eHint, TV *t){
     memcpy(t->zZone, z+1, n);
     t->zZone[n] = 0;
     if( !bOff ){
-      if( !zoneOffset(t->zZone, &off) ){
-        return "named time zones are not supported; give the offset, e.g. +01:00";
-      }
+      t->days = days;
+      t->nanos = nanos;
+      if( !resolveLocal(t->zZone, t, 0) ) return "unknown time zone";
+      days = t->days;
+      nanos = t->nanos;
+      off = t->offset;
       bOff = 1;
-      if( strcmp(t->zZone,"Z")==0 ) t->zZone[0] = 0;
+    }else{
+      int unused;
+      if( !fixedOffset(t->zZone, &unused) && !findZone(t->zZone) ) return "unknown time zone";
     }
+    if( strcmp(t->zZone,"Z")==0 ) t->zZone[0] = 0;
     z = zEnd+1;
   }
   while( isspace((unsigned char)*z) ) z++;
@@ -651,6 +749,19 @@ static void convertTo(TV *t, int eWant){
   t->eType = eWant;
 }
 
+/* Split whole days before scaling seconds or milliseconds to nanoseconds.
+** Keep the result in the same nine-digit year range as the text parser. */
+static int fromEpoch(TV *t, i64 value, i64 extraNanos, int millis){
+  i64 perDay = millis ? 86400000 : 86400;
+  i64 nanos = floorMod(value, perDay)*(millis ? 1000000 : 1000000000)
+            + extraNanos%NANOS_PER_DAY;
+  memset(t, 0, sizeof(*t));
+  t->days = floorDiv(value, perDay) + extraNanos/NANOS_PER_DAY + floorDiv(nanos, NANOS_PER_DAY);
+  t->nanos = floorMod(nanos, NANOS_PER_DAY);
+  t->eType = T_DT;
+  return t->days>=daysFromCivil(-999999999,1,1) && t->days<=daysFromCivil(999999999,12,31);
+}
+
 /* Build from a map; returns an error message or 0. */
 static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLocal){
   double r;
@@ -694,19 +805,22 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
   }
   /* datetime from the epoch */
   if( mapNum(m,"epochSeconds",&r) || mapNum(m,"epochMillis",&r) ){
-    double ms = 0, ns = 0;
-    i64 total;
-    if( mapNum(m,"epochMillis",&ms) ){
-      total = (i64)ms * 1000000LL;
-    }else{
-      mapNum(m,"epochSeconds",&r);
-      total = (i64)r * 1000000000LL;
+    char *text = 0, *end = 0;
+    double ns = 0;
+    i64 value;
+    int millis = mapGet(m, "epochMillis", &text, 0, 0);
+    if( !millis ) mapGet(m, "epochSeconds", &text, 0, 0);
+    if( !text ) return "invalid epoch";
+    errno = 0;
+    value = strtoll(text, &end, 10);
+    if( errno==ERANGE || end==text || *end ){
+      sqlite3_free(text);
+      return "invalid epoch";
     }
-    if( mapNum(m,"nanosecond",&ns) ) total += (i64)ns;
-    t->days = floorDiv(total, NANOS_PER_DAY);
-    t->nanos = floorMod(total, NANOS_PER_DAY);
-    t->offset = 0;
-    t->eType = eType;
+    sqlite3_free(text);
+    mapNum(m,"nanosecond",&ns);
+    if( ns<0 || ns>=1000000000 || !fromEpoch(t, value, (i64)ns, millis) ) return "epoch out of range";
+    convertTo(t, eType);
     return 0;
   }
   /* date fields */
@@ -718,6 +832,7 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
     if( !mapNum(m,"year",&y) && !bBase ){
       if( !(mapNum(m,"week",&w) && 0) ) return "year is required";
     }
+    if( y < -999999999 || y > 999999999 ) return "year out of range";
     yy = (i64)y;
     if( mapNum(m,"week",&w) || (bBase && mapNum(m,"dayOfWeek",&dw)) ){
       i64 wy; int curWeek;
@@ -730,11 +845,19 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
       mapNum(m,"dayOfWeek",&dw);
       if( w<1 || w>53 || dw<1 || dw>7 ) return "invalid week date";
       t->days = weekStart(yy) + ((i64)w-1)*7 + ((i64)dw-1);
-    }else if( mapNum(m,"quarter",&q) ){
-      dq = 1;
+    }else if( mapNum(m,"quarter",&q) || (bBase && mapNum(m,"dayOfQuarter",&dq)) ){
+      i64 qStart = daysFromCivil(cur_y, ((cur_m-1)/3)*3+1, 1);
+      int curQ = (cur_m-1)/3 + 1;
+      dq = bBase ? (double)(t->days - qStart + 1) : 1.0;
+      if( bBase && !mapNum(m,"quarter",&q) ) q = curQ;
       mapNum(m,"dayOfQuarter",&dq);
       if( q<1 || q>4 || dq<1 || dq>92 ) return "invalid quarter date";
-      t->days = daysFromCivil(yy, ((int)q-1)*3+1, 1) + (i64)dq - 1;
+      {
+        i64 targetStart = daysFromCivil(yy, ((int)q-1)*3+1, 1);
+        i64 nextStart = (int)q==4 ? daysFromCivil(yy+1, 1, 1) : daysFromCivil(yy, (int)q*3+1, 1);
+        if( (i64)dq > nextStart - targetStart ) return "invalid quarter date";
+        t->days = targetStart + (i64)dq - 1;
+      }
     }else if( mapNum(m,"ordinalDay",&od) ){
       if( od<1 || od>(isLeap(yy)?366:365) ) return "invalid ordinal day";
       t->days = daysFromCivil(yy,1,1) + (i64)od - 1;
@@ -778,22 +901,38 @@ static const char *fromMap(MapArg *m, int eType, TV *t, int bBase, int bKeepLoca
   }
   /* time zone */
   if( hasZone(eType) && mapGet(m,"timezone",&zText,&r,&bNum) ){
-    int off;
-    if( zText && zoneOffset(zText, &off) ){
+    int off = 0, bOk = 0;
+    if( zText ){
       if( bBase && hasZone(t->eType) && !bKeepLocal ){
-        /* change zone, keeping the instant */
-        shiftTime(t, off - t->offset);
+        TV utc;
+        if( t->zZone[0] && (mapHasAny(m, azDateKeys) || mapHasAny(m, azTimeKeys)) ){
+          resolveLocal(t->zZone, t, 1);
+        }
+        utc = *t;
+        shiftTime(&utc, -t->offset);
+        bOk = zoneOffsetAtUtc(zText, utc.days, utc.nanos, &off);
+        if( bOk ) shiftTime(t, off - t->offset);
+      }else{
+        bOk = resolveLocal(zText, t, 0);
+        off = t->offset;
       }
+    }
+    if( bOk ){
       t->offset = off;
       t->zZone[0] = 0;
       if( zText[0]!='+' && zText[0]!='-' && strcmp(zText,"Z")!=0 ){
+        int zi;
         sqlite3_snprintf(sizeof(t->zZone), t->zZone, "%s", zText);
+        for(zi=0; t->zZone[zi]; zi++) if( t->zZone[zi]==' ' ) t->zZone[zi] = '_';
       }
     }else{
       sqlite3_free(zText);
-      return "named time zones are not supported; give the offset, e.g. +01:00";
+      return "unknown time zone";
     }
     sqlite3_free(zText);
+  }else if( hasZone(eType) && t->zZone[0] ){
+    /* Recompute DST offset if date/time changed while keeping named zone. */
+    resolveLocal(t->zZone, t, 1);
   }
   t->eType = eType;
   if( !hasDate(eType) ) t->days = 0;
@@ -816,18 +955,14 @@ static sqlite3_int64 nowMillis(sqlite3_context *ctx, int bRealtime){
 
 /* Set *t to the current instant as a T_DT at UTC offset off, and convert it
 ** to eType (keeping the wall-clock time for local types). */
-static const char *nowTv(sqlite3_context *ctx, int bRealtime, int off, int eType, TV *t){
-  sqlite3_int64 ms = nowMillis(ctx, bRealtime);
-  i64 total;
-  if( ms==0 ) return "cannot read the current time";
-  total = ms*1000000LL + (i64)off*1000000000LL;
+static void tvAtMillis(i64 ms, int off, int eType, TV *t){
   memset(t, 0, sizeof(*t));
-  t->days = floorDiv(total, NANOS_PER_DAY);
-  t->nanos = floorMod(total, NANOS_PER_DAY);
+  t->days = floorDiv(ms, 86400000);
+  t->nanos = floorMod(ms, 86400000)*1000000;
+  shiftTime(t, off);
   t->offset = off;
   t->eType = T_DT;
   convertTo(t, eType);
-  return 0;
 }
 
 /* timestamp(): milliseconds since the Unix epoch, the statement's time. */
@@ -850,7 +985,9 @@ static void fnTemporal(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( eType==0 ){ sqlite3_result_error(ctx, "unknown temporal type", -1); return; }
   if( argc<2 ){
     if( eType==T_DUR ){ sqlite3_result_error(ctx, "SyntaxError: duration() needs an argument", -1); return; }
-    zErr = nowTv(ctx, sqlite3_user_data(ctx)!=0, 0, eType, &t);
+    i64 ms = nowMillis(ctx, sqlite3_user_data(ctx)!=0);
+    if( ms ) tvAtMillis(ms, 0, eType, &t);
+    else zErr = "cannot read the current time";
     if( zErr ){ sqlite3_result_error(ctx, zErr, -1); return; }
     resultTv(ctx, &t);
     return;
@@ -870,19 +1007,29 @@ static void fnTemporal(sqlite3_context *ctx, int argc, sqlite3_value **argv){
           /* {timezone: tz} alone: the current time in that time zone */
           char *zZone = 0;
           double r;
-          int bNum, off = 0;
+          int bNum, off = 0, bRealtime = sqlite3_user_data(ctx)!=0;
+          i64 ms, utcDays, utcNanos;
           mapGet(&m, "timezone", &zZone, &r, &bNum);
-          if( zZone==0 || !zoneOffset(zZone, &off) ){
+          ms = nowMillis(ctx, bRealtime);
+          if( ms==0 ){
             sqlite3_free(zZone);
-            sqlite3_result_error(ctx, "ArgumentError: named time zones are not supported; give the offset, e.g. +01:00", -1);
+            sqlite3_result_error(ctx, "cannot read the current time", -1);
             return;
           }
-          zErr = nowTv(ctx, sqlite3_user_data(ctx)!=0, off, eType, &t);
-          if( zErr==0 && t.eType==T_DT && zZone[0]!='+' && zZone[0]!='-' && strcmp(zZone, "Z")!=0 ){
+          utcDays = floorDiv(ms, 86400000);
+          utcNanos = floorMod(ms, 86400000)*1000000;
+          if( zZone==0 || !zoneOffsetAtUtc(zZone, utcDays, utcNanos, &off) ){
+            sqlite3_free(zZone);
+            sqlite3_result_error(ctx, "ArgumentError: unknown time zone", -1);
+            return;
+          }
+          tvAtMillis(ms, off, eType, &t);
+          if( t.eType==T_DT && zZone[0]!='+' && zZone[0]!='-' && strcmp(zZone, "Z")!=0 ){
+            int zi;
             sqlite3_snprintf(sizeof(t.zZone), t.zZone, "%s", zZone);
+            for(zi=0; t.zZone[zi]; zi++) if( t.zZone[zi]==' ' ) t.zZone[zi] = '_';
           }
           sqlite3_free(zZone);
-          if( zErr ){ sqlite3_result_error(ctx, zErr, -1); return; }
           resultTv(ctx, &t);
           return;
         }
@@ -969,13 +1116,21 @@ static void addDuration(TV *t, TV *d, int sign){
   if( hasDate(t->eType) ){
     plusMonths(t, sign*d->months);
     t->days += sign*d->ddays;
+    if( t->eType==T_DT && t->zZone[0] && (d->months || d->ddays) ){
+      resolveLocal(t->zZone, t, 1);
+    }
   }
   if( hasTime(t->eType) ){
-    i64 total = t->nanos + sign*(d->secs*1000000000LL + d->nsec);
-    if( hasDate(t->eType) ){
-      t->days += floorDiv(total, NANOS_PER_DAY);
-    }
+    int zoned = t->eType==T_DT && t->zZone[0] && (d->secs || d->nsec);
+    i64 total;
+    if( zoned ) shiftTime(t, -t->offset);
+    total = t->nanos + sign*((d->secs%86400)*1000000000LL + d->nsec);
+    if( hasDate(t->eType) ) t->days += sign*(d->secs/86400) + floorDiv(total, NANOS_PER_DAY);
     t->nanos = floorMod(total, NANOS_PER_DAY);
+    if( zoned ){
+      zoneOffsetAtUtc(t->zZone, t->days, t->nanos, &t->offset);
+      shiftTime(t, t->offset);
+    }
   }else if( t->eType==T_DATE ){
     /* whole days of the time part */
     t->days += sign*(d->secs / 86400);
@@ -1020,8 +1175,8 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
   if( (op=='*' || op=='/') && bx && x.eType==T_DUR
    && (sqlite3_value_type(b)==SQLITE_INTEGER || sqlite3_value_type(b)==SQLITE_FLOAT) ){
     double f = sqlite3_value_double(b);
-    double fm, fd, fs;
-    i64 mo, d, s;
+    double fm, fd, fsWhole, fNs;
+    i64 mo, d, s, ns;
     if( op=='/' ){
       if( f==0.0 ){ sqlite3_result_error(ctx, "ArithmeticError: / by zero", -1); return 1; }
       f = 1.0/f;
@@ -1030,9 +1185,11 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
     mo = (i64)fm;
     fd = x.ddays*f + (fm - mo)*30.436875;
     d = (i64)fd;
-    fs = (x.secs + x.nsec/1e9)*f + (fd - d)*86400.0;
-    s = (i64)fs;
-    x.months = mo; x.ddays = d; x.secs = s; x.nsec = (i64)llround((fs - s)*1e9);
+    fsWhole = (double)x.secs*f + (fd - d)*86400.0;
+    s = (i64)fsWhole;
+    fNs = (fsWhole - (double)s)*1e9 + (double)x.nsec*f;
+    ns = (i64)(fNs + (fNs>=0.0 ? 1e-6 : -1e-6));
+    x.months = mo; x.ddays = d; x.secs = s; x.nsec = ns;
     normDuration(&x);
     resultTv(ctx, &x);
     return 1;
@@ -1049,25 +1206,63 @@ int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_
 /* Components                                                           */
 /* ------------------------------------------------------------------ */
 
+/* Multiply whole seconds and add a fractional unit. Align their signs
+** before checking INT64 bounds, including the first millisecond of INT64_MIN. */
+static void resultScaled(sqlite3_context *ctx, i64 whole, int units, i64 sub,
+                         const char *zError){
+  i64 base;
+  if( whole<0 && sub>0 ){ whole++; sub -= units; }
+  if( whole>0 && sub<0 ){ whole--; sub += units; }
+  if( whole<=INT64_MAX/units && whole>=INT64_MIN/units ){
+    base = whole*units;
+    if( (sub<=0 || base<=INT64_MAX-sub) && (sub>=0 || base>=INT64_MIN-sub) ){
+      sqlite3_result_int64(ctx, base+sub);
+      return;
+    }
+  }
+  sqlite3_result_error(ctx, zError, -1);
+}
+
 /* x.key for a temporal value; returns 1 if handled (result set). */
 int cypherTemporalComponent(sqlite3_context *ctx, sqlite3_value *v, const char *zKey){
   TV t;
   if( !tvFromValue(v, &t, 1) ) return 0;
   if( t.eType==T_DUR ){
-    i64 nanosTotal;
+    i64 compSecs, compNsec;
     normDuration(&t);
-    nanosTotal = t.secs*1000000000LL + t.nsec;
+    /* Component accessors follow openCypher/java.time.Duration: nanosecondsOfSecond
+    ** is non-negative [0, 999999999], with seconds floored accordingly. */
+    compSecs = t.secs;
+    compNsec = t.nsec;
+    if( compNsec<0 ){
+      if( compSecs==INT64_MIN ){
+        sqlite3_result_error(ctx, "ArgumentError: duration out of range", -1);
+        return 1;
+      }
+      compSecs--;
+      compNsec += 1000000000LL;
+    }
 #define DK(name, val) if( sqlite3_stricmp(zKey, name)==0 ){ sqlite3_result_int64(ctx, (val)); return 1; }
     DK("years", t.months/12) DK("quarters", t.months/3) DK("months", t.months)
     DK("weeks", t.ddays/7) DK("days", t.ddays)
-    DK("hours", t.secs/3600) DK("minutes", t.secs/60) DK("seconds", t.secs)
-    DK("milliseconds", nanosTotal/1000000) DK("microseconds", nanosTotal/1000)
-    DK("nanoseconds", nanosTotal)
+    DK("hours", compSecs/3600) DK("minutes", compSecs/60) DK("seconds", compSecs)
+    if( sqlite3_stricmp(zKey,"milliseconds")==0 ){
+      resultScaled(ctx, t.secs, 1000, t.nsec/1000000, "ArgumentError: duration milliseconds out of range");
+      return 1;
+    }
+    if( sqlite3_stricmp(zKey,"microseconds")==0 ){
+      resultScaled(ctx, t.secs, 1000000, t.nsec/1000, "ArgumentError: duration microseconds out of range");
+      return 1;
+    }
+    if( sqlite3_stricmp(zKey,"nanoseconds")==0 ){
+      resultScaled(ctx, t.secs, 1000000000, t.nsec, "ArgumentError: duration nanoseconds out of range");
+      return 1;
+    }
     DK("quartersOfYear", (t.months/3)%4) DK("monthsOfQuarter", t.months%3)
     DK("monthsOfYear", t.months%12) DK("daysOfWeek", t.ddays%7)
-    DK("minutesOfHour", (t.secs/60)%60) DK("secondsOfMinute", t.secs%60)
-    DK("millisecondsOfSecond", t.nsec/1000000) DK("microsecondsOfSecond", t.nsec/1000)
-    DK("nanosecondsOfSecond", t.nsec)
+    DK("minutesOfHour", (compSecs/60)%60) DK("secondsOfMinute", compSecs%60)
+    DK("millisecondsOfSecond", compNsec/1000000) DK("microsecondsOfSecond", compNsec/1000)
+    DK("nanosecondsOfSecond", compNsec)
 #undef DK
     return 0;
   }
@@ -1108,9 +1303,13 @@ int cypherTemporalComponent(sqlite3_context *ctx, sqlite3_value *v, const char *
     if( sqlite3_stricmp(zKey,"offsetSeconds")==0 ){ sqlite3_result_int(ctx, t.offset); return 1; }
   }
   if( t.eType==T_DT || t.eType==T_LDT ){
-    i64 utcNs = t.days*NANOS_PER_DAY + t.nanos - (i64)t.offset*1000000000LL;
-    if( sqlite3_stricmp(zKey,"epochSeconds")==0 ){ sqlite3_result_int64(ctx, floorDiv(utcNs,1000000000LL)); return 1; }
-    if( sqlite3_stricmp(zKey,"epochMillis")==0 ){ sqlite3_result_int64(ctx, floorDiv(utcNs,1000000LL)); return 1; }
+    i64 utcSec = t.days*86400LL - (i64)t.offset + floorDiv(t.nanos, 1000000000LL);
+    i64 remNs = floorMod(t.nanos, 1000000000LL);
+    if( sqlite3_stricmp(zKey,"epochSeconds")==0 ){ sqlite3_result_int64(ctx, utcSec); return 1; }
+    if( sqlite3_stricmp(zKey,"epochMillis")==0 ){
+      resultScaled(ctx, utcSec, 1000, remNs/1000000, "ArgumentError: epochMillis out of range");
+      return 1;
+    }
   }
   return 0;
 }
@@ -1150,7 +1349,10 @@ static void fnTruncate(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     return;
   }
   if( hasZone(eType) && !hasZone(t.eType) ){ t.offset = 0; t.zZone[0] = 0; }
-  t.eType = hasZone(t.eType) ? T_DT : T_LDT;
+  t.eType = (hasZone(t.eType) || hasZone(eType)) ? T_DT : T_LDT;
+  if( t.zZone[0] ){
+    resolveLocal(t.zZone, &t, 1);
+  }
   if( argc>3 && sqlite3_value_type(argv[3])==SQLITE_TEXT ){
     MapArg mm;
     const char *zErr;
@@ -1173,8 +1375,8 @@ static void fnTruncate(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static void fnBetween(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *zKind = (const char*)sqlite3_value_text(argv[0]);
   TV a, b, r;
-  i64 months = 0, days = 0, rest;
-  int bDates;
+  i64 months = 0, days = 0, dDays, dNanos, dSecs, dNs;
+  int bDates, bHasZoneBoth;
   (void)argc;
   if( sqlite3_value_type(argv[1])==SQLITE_NULL || sqlite3_value_type(argv[2])==SQLITE_NULL ) return;
   if( !tvFromValue(argv[1], &a, 1) || !tvFromValue(argv[2], &b, 1)
@@ -1182,11 +1384,24 @@ static void fnBetween(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     sqlite3_result_error(ctx, "TypeError: duration functions expect temporal values", -1);
     return;
   }
-  /* compare b in a's offset when both have one */
-  if( hasZone(a.eType) && hasZone(b.eType) ){
-    i64 total = b.days*NANOS_PER_DAY + b.nanos + (i64)(a.offset - b.offset)*1000000000LL;
-    b.days = floorDiv(total, NANOS_PER_DAY);
-    b.nanos = floorMod(total, NANOS_PER_DAY);
+  /* When one side has a named zone and the other is local (date/localtime/localdatetime),
+  ** resolve the local operand in the named zone (inheriting date if localtime). */
+  if( a.eType==T_DT && a.zZone[0] && !hasZone(b.eType) ){
+    if( !hasDate(b.eType) ) b.days = a.days;
+    if( !hasTime(b.eType) ) b.nanos = 0;
+    memcpy(b.zZone, a.zZone, sizeof(b.zZone));
+    resolveLocal(b.zZone, &b, 0);
+    b.eType = T_DT;
+  }else if( b.eType==T_DT && b.zZone[0] && !hasZone(a.eType) ){
+    if( !hasDate(a.eType) ) a.days = b.days;
+    if( !hasTime(a.eType) ) a.nanos = 0;
+    memcpy(a.zZone, b.zZone, sizeof(a.zZone));
+    resolveLocal(a.zZone, &a, 0);
+    a.eType = T_DT;
+  }
+  bHasZoneBoth = hasZone(a.eType) && hasZone(b.eType);
+  if( bHasZoneBoth ){
+    shiftTime(&b, a.offset - b.offset);
   }
   bDates = hasDate(a.eType) && hasDate(b.eType);
   if( !bDates ){ a.days = b.days = 0; }
@@ -1208,21 +1423,26 @@ static void fnBetween(sqlite3_context *ctx, int argc, sqlite3_value **argv){
     mid = a; plusMonths(&mid, months);
     a = mid;
   }
-  rest = (b.days - a.days)*NANOS_PER_DAY + (b.nanos - a.nanos);
+  /* Compute difference in (seconds, nanoseconds) without overflowing 64-bit nanoseconds. */
+  dDays = b.days - a.days;
+  dNanos = b.nanos - a.nanos;
+  dSecs = dDays * 86400LL + dNanos / 1000000000LL;
+  dNs = dNanos % 1000000000LL;
+  if( dSecs>0 && dNs<0 ){ dSecs--; dNs += 1000000000LL; }
+  if( dSecs<0 && dNs>0 ){ dSecs++; dNs -= 1000000000LL; }
   if( sqlite3_stricmp(zKind,"inMonths")==0 ){
     r.months = months;
   }else if( sqlite3_stricmp(zKind,"inDays")==0 ){
-    r.ddays = rest / NANOS_PER_DAY;
+    r.ddays = dSecs / 86400LL;
   }else if( sqlite3_stricmp(zKind,"inSeconds")==0 ){
-    r.secs = rest / 1000000000LL;
-    r.nsec = rest % 1000000000LL;
+    r.secs = dSecs;
+    r.nsec = dNs;
   }else{
     r.months = months;
-    days = bDates ? rest / NANOS_PER_DAY : 0;
-    rest -= days*NANOS_PER_DAY;
+    days = bDates ? dSecs / 86400LL : 0;
     r.ddays = days;
-    r.secs = rest / 1000000000LL;
-    r.nsec = rest % 1000000000LL;
+    r.secs = dSecs - days * 86400LL;
+    r.nsec = dNs;
   }
   normDuration(&r);
   resultTv(ctx, &r);
@@ -1231,19 +1451,14 @@ static void fnBetween(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 /* cypher_temporal_epoch(seconds, nanos, bMillis) */
 static void fnEpoch(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   TV t;
-  i64 total;
+  i64 extra = 0;
   int bMillis = argc>2 && sqlite3_value_int(argv[2]);
   if( sqlite3_value_type(argv[0])==SQLITE_NULL ) return;
-  if( bMillis ){
-    total = sqlite3_value_int64(argv[0]) * 1000000LL;
-  }else{
-    total = sqlite3_value_int64(argv[0]) * 1000000000LL;
-    if( argc>1 && sqlite3_value_type(argv[1])!=SQLITE_NULL ) total += sqlite3_value_int64(argv[1]);
+  if( !bMillis && argc>1 ) extra = sqlite3_value_int64(argv[1]);
+  if( !fromEpoch(&t, sqlite3_value_int64(argv[0]), extra, bMillis) ){
+    sqlite3_result_error(ctx, "ArgumentError: epoch out of range", -1);
+    return;
   }
-  memset(&t, 0, sizeof(t));
-  t.eType = T_DT;
-  t.days = floorDiv(total, NANOS_PER_DAY);
-  t.nanos = floorMod(total, NANOS_PER_DAY);
   resultTv(ctx, &t);
 }
 

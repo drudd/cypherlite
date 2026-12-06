@@ -595,48 +595,196 @@ static void fnToStringOrNull(sqlite3_context *ctx, int argc, sqlite3_value **arg
   fnToString(ctx, argc, argv);
 }
 
-static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  sqlite3_int64 a, b, step = 1;
-  sqlite3_str *s;
-  int k, n = 0;
+/* Fast signed 64-bit integer to ASCII without printf overhead. */
+static int fmtInt64(char *buf, sqlite3_int64 v){
+  char tmp[24];
+  int i = 0, j = 0;
+  sqlite3_uint64 u;
+  if( v<0 ){
+    buf[j++] = '-';
+    u = 0 - (sqlite3_uint64)v;
+  }else{
+    u = (sqlite3_uint64)v;
+  }
+  do {
+    tmp[i++] = (char)('0' + (u % 10));
+    u /= 10;
+  } while( u );
+  while( i>0 ) buf[j++] = tmp[--i];
+  return j;
+}
+
+typedef struct {
+  sqlite3_int64 first, last, step;
+  int count;
+} CypherRange;
+
+/* Shared by range() and UNWIND range(). Calculate the count before
+** iterating, including when the endpoints span the entire signed domain. */
+static const char *readRange(int argc, sqlite3_value **argv, CypherRange *r){
+  int k;
   for(k=0; k<argc; k++){
-    if( sqlite3_value_type(argv[k])!=SQLITE_INTEGER ){
-      sqlite3_result_error(ctx, "ArgumentError: range() expects integer arguments", -1);
-      return;
-    }
+    if( sqlite3_value_type(argv[k])!=SQLITE_INTEGER )
+      return "ArgumentError: range() expects integer arguments";
   }
-  a = sqlite3_value_int64(argv[0]);
-  b = sqlite3_value_int64(argv[1]);
-  if( argc>2 ) step = sqlite3_value_int64(argv[2]);
-  if( step==0 ){
-    sqlite3_result_error(ctx, "ArgumentError: range() step must not be 0", -1);
-    return;
+  r->first = sqlite3_value_int64(argv[0]);
+  r->last = sqlite3_value_int64(argv[1]);
+  r->step = argc==3 ? sqlite3_value_int64(argv[2]) : 1;
+  r->count = 0;
+  if( !r->step ) return "ArgumentError: range() step must not be 0";
+  if( r->step>0 ? r->first<=r->last : r->first>=r->last ){
+    sqlite3_uint64 a = (sqlite3_uint64)r->first, b = (sqlite3_uint64)r->last;
+    sqlite3_uint64 step = (sqlite3_uint64)r->step;
+    sqlite3_uint64 steps = r->step>0 ? (b-a)/step : (a-b)/(0-step);
+    if( steps>=10000000 ) return "ArgumentError: range() is too large";
+    r->count = (int)steps+1;
   }
-  if( step>0 ? a<=b : a>=b ){
-    /* Both the distance between endpoints and the magnitude of the most
-    ** negative step can exceed the largest signed integer. */
-    sqlite3_uint64 distance = step>0 ? (sqlite3_uint64)b-(sqlite3_uint64)a
-                                     : (sqlite3_uint64)a-(sqlite3_uint64)b;
-    sqlite3_uint64 stride = step>0 ? (sqlite3_uint64)step : 0-(sqlite3_uint64)step;
-    sqlite3_uint64 steps = distance/stride;
-    if( steps>=10000000 ){
-      sqlite3_result_error(ctx, "ArgumentError: range() is too large", -1);
-      return;
-    }
-    n = (int)steps + 1;
-  }
+  return 0;
+}
+
+static void fnRange(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CypherRange r;
+  const char *err = readRange(argc, argv, &r);
+  sqlite3_int64 a;
+  sqlite3_str *s;
+  int k;
+  char buf[32];
+  if( err ){ sqlite3_result_error(ctx, err, -1); return; }
+  a = r.first;
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
   sqlite3_str_appendchar(s, 1, '[');
-  for(k=0; k<n; k++){
+  for(k=0; k<r.count; k++){
+    int len;
     if( k ){
-      a += step;
-      sqlite3_str_appendchar(s, 1, ',');
+      a += r.step;
+      buf[0] = ',';
+      len = 1 + fmtInt64(buf+1, a);
+    }else{
+      len = fmtInt64(buf, a);
     }
-    sqlite3_str_appendf(s, "%lld", a);
+    sqlite3_str_append(s, buf, len);
   }
   sqlite3_str_appendchar(s, 1, ']');
   resultJson(ctx, s);
 }
+
+/* ------------------------------------------------------------------ */
+/* Eponymous virtual table: cypher_range_each(start, stop [, step])     */
+/* Yields native INTEGER rows for UNWIND range(...) without JSON.       */
+/* ------------------------------------------------------------------ */
+typedef struct RangeCursor RangeCursor;
+struct RangeCursor {
+  sqlite3_vtab_cursor base;
+  sqlite3_int64 cur;
+  CypherRange range;
+  sqlite3_int64 stride;
+  int rem;
+  int reverse;
+};
+
+static int rangeConnect(sqlite3 *db, void *pAux, int argc, const char *const *argv,
+                        sqlite3_vtab **ppVtab, char **pzErr){
+  sqlite3_vtab *v;
+  int rc;
+  (void)pAux; (void)argc; (void)argv; (void)pzErr;
+  sqlite3_vtab_config(db, SQLITE_VTAB_INNOCUOUS);
+  rc = sqlite3_declare_vtab(db, "CREATE TABLE x(value INTEGER, _a HIDDEN, _b HIDDEN, _s HIDDEN)");
+  if( rc!=SQLITE_OK ) return rc;
+  v = (sqlite3_vtab*)sqlite3_malloc(sizeof(*v));
+  if( v==0 ) return SQLITE_NOMEM;
+  memset(v, 0, sizeof(*v));
+  *ppVtab = v;
+  return SQLITE_OK;
+}
+static int rangeDisconnect(sqlite3_vtab *pVtab){
+  sqlite3_free(pVtab);
+  return SQLITE_OK;
+}
+static int rangeBestIndex(sqlite3_vtab *pVtab, sqlite3_index_info *p){
+  int aCol[3] = {-1, -1, -1}, i, n = 0, mask = 0, supplied = 0;
+  (void)pVtab;
+  for(i=0; i<p->nConstraint; i++){
+    const struct sqlite3_index_constraint *c = &p->aConstraint[i];
+    int k = c->iColumn - 1;
+    if( k<0 || k>=3 || c->op!=SQLITE_INDEX_CONSTRAINT_EQ ) continue;
+    supplied |= 1<<k;
+    if( c->usable ) aCol[k] = i;
+  }
+  if( aCol[0]<0 || aCol[1]<0 ) return SQLITE_CONSTRAINT;
+  for(i=0; i<3; i++){
+    if( aCol[i]<0 ) continue;
+    p->aConstraintUsage[aCol[i]].argvIndex = ++n;
+    p->aConstraintUsage[aCol[i]].omit = 1;
+    mask |= 1<<i;
+  }
+  if( mask!=supplied ) return SQLITE_CONSTRAINT;
+  if( mask==3 && p->nOrderBy==1 && p->aOrderBy[0].iColumn==0 ){
+    p->orderByConsumed = 1;
+    if( p->aOrderBy[0].desc ) mask |= 8;
+  }
+  p->idxNum = mask;
+  p->estimatedCost = 10.0;
+  p->estimatedRows = 100;
+  return SQLITE_OK;
+}
+static int rangeOpen(sqlite3_vtab *pVtab, sqlite3_vtab_cursor **ppCur){
+  RangeCursor *c = (RangeCursor*)sqlite3_malloc(sizeof(*c));
+  (void)pVtab;
+  if( c==0 ) return SQLITE_NOMEM;
+  memset(c, 0, sizeof(*c));
+  *ppCur = &c->base;
+  return SQLITE_OK;
+}
+static int rangeClose(sqlite3_vtab_cursor *pCur){
+  sqlite3_free(pCur);
+  return SQLITE_OK;
+}
+static int rangeFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
+                       int argc, sqlite3_value **argv){
+  RangeCursor *c = (RangeCursor*)pCur;
+  sqlite3_vtab *v = pCur->pVtab;
+  const char *err = readRange(argc, argv, &c->range);
+  (void)idxStr;
+  if( err ){
+    sqlite3_free(v->zErrMsg);
+    v->zErrMsg = sqlite3_mprintf("%s", err);
+    return v->zErrMsg ? SQLITE_ERROR : SQLITE_NOMEM;
+  }
+  c->reverse = (idxNum & 8)!=0;
+  c->rem = c->range.count;
+  c->cur = c->reverse ? c->range.last : c->range.first;
+  c->stride = c->reverse ? -1 : c->range.step;
+  return SQLITE_OK;
+}
+static int rangeNext(sqlite3_vtab_cursor *pCur){
+  RangeCursor *c = (RangeCursor*)pCur;
+  if( --c->rem>0 ) c->cur += c->stride;
+  return SQLITE_OK;
+}
+static int rangeEof(sqlite3_vtab_cursor *pCur){
+  return ((RangeCursor*)pCur)->rem <= 0;
+}
+static int rangeColumn(sqlite3_vtab_cursor *pCur, sqlite3_context *ctx, int i){
+  RangeCursor *c = (RangeCursor*)pCur;
+  switch( i ){
+    case 0: sqlite3_result_int64(ctx, c->cur); break;
+    case 1: sqlite3_result_int64(ctx, c->range.first); break;
+    case 2: sqlite3_result_int64(ctx, c->range.last); break;
+    case 3: sqlite3_result_int64(ctx, c->range.step); break;
+  }
+  return SQLITE_OK;
+}
+static int rangeRowid(sqlite3_vtab_cursor *pCur, sqlite3_int64 *pRowid){
+  RangeCursor *c = (RangeCursor*)pCur;
+  *pRowid = c->reverse ? c->rem : c->range.count-c->rem+1;
+  return SQLITE_OK;
+}
+static const sqlite3_module rangeModule = {
+  0, 0, rangeConnect, rangeBestIndex, rangeDisconnect, 0,
+  rangeOpen, rangeClose, rangeFilter, rangeNext, rangeEof,
+  rangeColumn, rangeRowid,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 
 /* ------------------------------------------------------------------ */
 /* Checks and errors                                                    */
@@ -1382,6 +1530,8 @@ int cypherFuncsRegister(sqlite3 *db){
                                SQLITE_UTF8|SQLITE_INNOCUOUS, 0, 0, longestStep, longestFinal);
   if( rc!=SQLITE_OK ) return rc;
   rc = sqlite3_create_module(db, "cypher_procedure", &procModule, 0);
+  if( rc!=SQLITE_OK ) return rc;
+  rc = sqlite3_create_module(db, "cypher_range_each", &rangeModule, 0);
   if( rc!=SQLITE_OK ) return rc;
   rc = cypherValuesRegister(db);
   if( rc!=SQLITE_OK ) return rc;

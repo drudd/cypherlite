@@ -99,6 +99,8 @@ $(CYPHER_BLD)/cypherlite.pic.o: $(CYPHER_BLD)/cypherlite.c
 $(CYPHER_BLD)/shell.o: $(CYPHER_BLD)/cypherlite.c
 	$(CC_CYPHER) -c $(SQLITE_BLD)/shell.c -o $@
 
+$(CYPHER_BLD)/cypher_temporal.o $(CYPHER_BLD)/cypher_temporal.pic.o: $(CYPHER_SRC)/cypher_tzdata.h
+
 $(CYPHER_BLD)/%.o: $(CYPHER_SRC)/%.c $(CYPHER_HDR) $(CYPHER_BLD)/cypherlite.c
 	$(CC_CYPHER) -c $< -o $@
 

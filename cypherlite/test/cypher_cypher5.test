@@ -195,4 +195,32 @@ do_catchsql_test c5-10.1 {
   SELECT cypher_check('RETURN 1', 'run');
 } {1 {ArgumentError: cypher_check() mode must be 'parse'}}
 
+do_execsql_test c5-11.0 {
+  INSERT (order:Order {amount:17}) RETURN order.amount;
+} {17}
+
+do_execsql_test c5-11.1 {
+  UNWIND range(1,5) AS x FILTER WHERE x%2=1 RETURN x ORDER BY x DESC OFFSET 1;
+} {3 1}
+
+do_execsql_test c5-11.2 {
+  MATCH (order:Order) FILTER order IS LABELED Order RETURN order.amount, order IS NOT LABELED Order;
+} {17 false}
+
+do_execsql_test c5-11.3 {
+  MATCH (order:Order) NODETACH DELETE order;
+  MATCH (order:Order) RETURN count(order);
+} {0}
+
+do_execsql_test c5-11.4 {
+  CREATE TABLE order_audit(value INTEGER UNIQUE);
+  INSERT INTO order_audit VALUES(3);
+  INSERT OR REPLACE INTO order_audit VALUES(3);
+  SELECT count(*),sum(value) FROM order_audit;
+} {1 3}
+
+do_catchsql_test c5-11.5 {
+  UNWIND [1,2] AS x RETURN sum(count(x));
+} {1 {SyntaxError: NestedAggregation: Cannot nest aggregating functions}}
+
 finish_test
