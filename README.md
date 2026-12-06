@@ -246,7 +246,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **659/659 tests**. Its multigraph cases cross-check Cypher
+The core suite passes **688/688 tests**. Its multigraph cases cross-check Cypher
 against SQL joins over parallel tracks, self-loops and an isolated stop. They
 also check path identity, traversal depth and nullable label predicates.
 [Multigraph tests](cypherlite/test/cypher_multigraph.test)
@@ -327,7 +327,7 @@ results the manual shows. Results as of this commit:
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 57.1% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 57.2% |
 
 Cypherlite compiles 3,536 of the 6,182 Kuzu queries. One dialect difference
 is `labels(r)` for a relationship. Cypher uses `type(r)` to return its type
@@ -377,8 +377,8 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 70.6% |
 | Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 100% |
-| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 60.3% |
-| **All** | **14,636** | **90.6%** | **76.4%** | **1,369** | **57.1%** |
+| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 62.1% |
+| **All** | **14,636** | **90.6%** | **76.4%** | **1,369** | **57.2%** |
 
 #### By query category and source
 
@@ -411,8 +411,8 @@ queries in that category.
 | Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 70.0% (50) | 86% (22) | 89% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 70.6% (143) |
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 100.0% (1) |
-| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 60% (58) |
-| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **57.1%** |
+| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 62% (58) |
+| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **57.2%** |
 
 What the categories show:
 
