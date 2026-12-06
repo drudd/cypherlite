@@ -9,7 +9,7 @@ Each query is put in one category: the most specific feature it uses, in the ord
 | Category | Queries | Parses | Compiles | Manual examples | Manual: right result |
 |---|---:|---:|---:|---:|---:|
 | Schema and administration | 56 | 1.8% | 0.0% | 3 | 0.0% |
-| Data import (LOAD CSV, LOAD FROM) | 224 | 0.0% | 0.0% | 40 | 0.0% |
+| Data import (LOAD CSV, LOAD FROM) | 224 | 14.7% | 14.3% | 40 | 0.0% |
 | Procedure calls | 188 | 68.1% | 1.1% | 1 | 0.0% |
 | Subqueries (CALL { }, EXISTS { }, COUNT { }) | 292 | 87.7% | 76.4% | 97 | 39.2% |
 | UNION | 187 | 70.1% | 59.9% | 8 | 50.0% |
@@ -30,8 +30,8 @@ Each query is put in one category: the most specific feature it uses, in the ord
 | Basic MATCH ... RETURN | 1966 | 88.5% | 66.9% | 143 | 70.6% |
 | Expressions (RETURN only) | 1871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0.0% | 1 | 100.0% |
-| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | 14636 | 90.3% | 76.2% | 1369 | 56.8% |
+| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 60.3% |
+| **All** | 14636 | 90.6% | 76.4% | 1369 | 57.1% |
 
 ### Corpus by query category and source
 
@@ -40,7 +40,7 @@ Queries that compile (for the Neo4j manual: examples that give the manual's resu
 | Category | antlr-grammars | apache-age | cypher-dsl | cypher-language-support | kuzu | ldbc-snb-bi | ldbc-snb-interactive-v1 | ldbc-snb-interactive-v2 | libcypher-parser | opencypher-front-end | opencypher-transpiler | pycypher | shopify-cypher-parser | text2cypher | neo4j-manual |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Schema and administration | | | | 0.0% (1) | 0.0% (42) | | | | 0.0% (1) | 0.0% (12) | | | | | 0.0% (3) |
-| Data import (LOAD CSV, LOAD FROM) | | | | | 0.0% (189) | 0.0% (31) | | | 0.0% (3) | 0.0% (1) | | | | | 0.0% (40) |
+| Data import (LOAD CSV, LOAD FROM) | | | | | 0.0% (189) | 100.0% (31) | | | 33.3% (3) | 0.0% (1) | | | | | 0.0% (40) |
 | Procedure calls | 0.0% (3) | 10.0% (10) | 0.0% (4) | 100.0% (1) | 0.0% (157) | 0.0% (7) | | 0.0% (1) | | 0.0% (5) | | | | | 0.0% (1) |
 | Subqueries (CALL { }, EXISTS { }, COUNT { }) | | 93.5% (46) | 73.8% (61) | 37.0% (27) | 84.6% (39) | 50.0% (2) | | | | 14.3% (28) | | 100.0% (3) | 100.0% (8) | 97.4% (78) | 39.2% (97) |
 | UNION | 100.0% (3) | 41.2% (17) | | 100.0% (1) | 1.5% (65) | | | | 50.0% (2) | 100.0% (2) | | 100.0% (2) | | 100.0% (95) | 50.0% (8) |
@@ -51,7 +51,7 @@ Queries that compile (for the Neo4j manual: examples that give the manual's resu
 | Paths and variable-length patterns | 100.0% (3) | 99.0% (200) | 40.0% (15) | 35.7% (14) | 48.9% (362) | 100.0% (4) | 100.0% (12) | 100.0% (11) | 85.7% (7) | 0.0% (2) | | 100.0% (7) | 100.0% (4) | 100.0% (342) | 41.0% (78) |
 | List and pattern comprehensions | 71.4% (7) | 95.9% (218) | 85.7% (7) | 16.7% (12) | 87.5% (16) | 100.0% (1) | | | 12.5% (8) | 50.0% (2) | | 100.0% (8) | | 100.0% (94) | 62.9% (35) |
 | UNWIND | 100.0% (1) | 100.0% (12) | 33.3% (3) | 100.0% (1) | 57.3% (82) | 100.0% (1) | | | 100.0% (1) | 0.0% (1) | | 100.0% (1) | 84.6% (13) | 92.9% (14) | 72.5% (51) |
-| Aggregation | | 97.1% (70) | 89.2% (37) | 11.1% (9) | 88.9% (574) | 100.0% (8) | 100.0% (2) | 100.0% (2) | 0.0% (1) | | 72.7% (11) | 62.5% (8) | 85.7% (7) | 99.9% (1370) | 62.8% (86) |
+| Aggregation | | 95.7% (70) | 89.2% (37) | 11.1% (9) | 88.9% (574) | 100.0% (8) | 100.0% (2) | 100.0% (2) | 0.0% (1) | | 72.7% (11) | 62.5% (8) | 85.7% (7) | 99.9% (1370) | 62.8% (86) |
 | WITH (multi-part queries) | 100.0% (2) | 58.3% (103) | 87.5% (8) | 30.4% (23) | 83.7% (86) | | | | 37.5% (8) | 20.0% (5) | 88.0% (25) | 66.7% (3) | 100.0% (4) | 99.6% (250) | 59.7% (154) |
 | OPTIONAL MATCH | | 100.0% (6) | | 100.0% (1) | 86.8% (38) | | 100.0% (1) | 100.0% (1) | 100.0% (1) | | 88.9% (9) | 100.0% (1) | 66.7% (3) | 100.0% (2) | 64.7% (17) |
 | Temporal and spatial values | | | 50.0% (4) | 33.3% (3) | 7.9% (127) | | | | | | | | | 100.0% (75) | 16.3% (98) |
@@ -61,6 +61,6 @@ Queries that compile (for the Neo4j manual: examples that give the manual's resu
 | Basic MATCH ... RETURN | 23.1% (13) | 65.1% (352) | 86.3% (73) | 70.0% (50) | 45.8% (874) | | 100.0% (3) | 100.0% (3) | 81.8% (11) | 23.1% (13) | 94.7% (19) | 86.4% (22) | 88.5% (26) | 100.0% (507) | 70.6% (143) |
 | Expressions (RETURN only) | 90.9% (11) | 72.5% (592) | 54.5% (11) | 22.9% (35) | 13.8% (1177) | | | | 57.7% (26) | 66.7% (6) | | 84.6% (13) | | | 51.4% (177) |
 | Other | | | | | 0.0% (2) | | | | 0.0% (1) | | | | | | 100.0% (1) |
-| Invalid queries (must be rejected) | | | | | | | | | 100.0% (7) | | | 100.0% (2) | 83.3% (6) | | 53.4% (58) |
-| **All** | 66.7% (63) | 83.4% (2560) | 80.5% (297) | 45.9% (246) | 57.2% (6182) | 27.8% (54) | 100.0% (29) | 97.3% (37) | 51.5% (101) | 22.2% (108) | 89.9% (79) | 91.7% (109) | 90.6% (96) | 99.9% (4675) | 56.8% (1369) |
+| Invalid queries (must be rejected) | | | | | | | | | 100.0% (7) | | | 100.0% (2) | 83.3% (6) | | 60.3% (58) |
+| **All** | 66.7% (63) | 83.4% (2560) | 80.5% (297) | 45.9% (246) | 57.2% (6182) | 85.2% (54) | 100.0% (29) | 97.3% (37) | 52.5% (101) | 22.2% (108) | 89.9% (79) | 91.7% (109) | 90.6% (96) | 99.9% (4675) | 57.1% (1369) |
 

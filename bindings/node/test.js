@@ -35,3 +35,35 @@ test('errors', () => {
   const db = freshDb();
   assert.throws(() => db.query('RETURN nosuch'), /SyntaxError: Variable `nosuch` not defined/);
 });
+
+/* Neither parameter names nor query text can reach the shell's own commands
+ * or the SQL functions it adds (readfile, writefile, ...). */
+test('parameter names cannot inject SQL', () => {
+  const db = freshDb();
+  const dir = path.dirname(db.file);
+  const out = path.join(dir, 'pwned.txt');
+  const name = `a "writefile('${out}','pwned')||`;
+  assert.throws(() => db.query('RETURN 1 AS x', { [name]: 5 }), /invalid parameter name/);
+  assert.strictEqual(fs.existsSync(out), false);
+  assert.deepStrictEqual(db.query('RETURN $_ok1 AS v', { _ok1: 2 }), [{ v: 2 }]);
+});
+
+test('query text is never a shell command or script', () => {
+  const db = freshDb();
+  const dir = path.dirname(db.file);
+  const marker = path.join(dir, 'ran.txt');
+  assert.throws(() => db.query(`.shell touch ${marker}`));
+  assert.strictEqual(fs.existsSync(marker), false);
+  const script = path.join(dir, 'script.sql');
+  fs.writeFileSync(script, `CREATE TABLE ran(x);\n`);
+  assert.throws(() => db.query(script));
+  assert.deepStrictEqual(db.query("MATCH (n) RETURN count(n) AS c"), [{ c: 0 }]);
+  assert.throws(() => db.query("SELECT * FROM ran"), /no such table/);
+});
+
+test('query text that is plain SQL cannot reach the shell-only functions', () => {
+  const db = freshDb();
+  const out = path.join(path.dirname(db.file), 'sql-write.txt');
+  assert.throws(() => db.query(`SELECT writefile('${out}', 'x')`), /safe mode/);
+  assert.strictEqual(fs.existsSync(out), false);
+});

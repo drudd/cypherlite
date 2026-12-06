@@ -1,0 +1,124 @@
+# 2026 December 5
+#
+# Type errors that openCypher requires for values that can never be
+# used where they appear: a list of maps as a property value, a node or
+# relationship as a predicate, a property of a path, and a non-integer
+# list index given by a parameter. The closely related valid forms must
+# keep working.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test typecheck-0.0 {
+  CREATE (:T {name: 'a'})-[:R {w: 1}]->(:T {name: 'b'});
+} {}
+
+# --- SET n.key = a list of maps ---------------------------------------------
+do_catchsql_test typecheck-1.0 {
+  CREATE (a) SET a.maplist = [{num: 1}];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-1.1 {
+  MATCH (a:T {name: 'a'}) SET a.l = [1, {num: 1}];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-1.2 {
+  WITH [{num: 1}] AS l MATCH (a:T {name: 'a'}) SET a.l = l;
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-1.3 {
+  MATCH (a:T {name: 'a'})-[r:R]->() SET r.l = [{w: 2}];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-1.4 {
+  MATCH (a:T {name: 'a'}) SET a.l = [a];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_execsql_test typecheck-1.5 {
+  MATCH (a:T {name: 'a'}) RETURN keys(a);
+} {{["name"]}}
+
+# Lists of primitives, temporal values, strings that look like JSON, and
+# null (which removes the property) are still accepted.
+do_execsql_test typecheck-1.6 {
+  MATCH (a:T {name: 'a'})
+  SET a.l = [1, 'x', true], a.e = [], a.d = [date('2020-01-01')],
+      a.s = '[{"num":1}]'
+  RETURN a.l, a.e, a.d, a.s;
+} {{[1,"x",true]} {[]} {["2020-01-01"]} {[{"num":1}]}}
+
+do_execsql_test typecheck-1.7 {
+  MATCH (a:T {name: 'a'}) SET a.l = null, a.e = null, a.d = null, a.s = null
+  RETURN keys(a);
+} {{["name"]}}
+
+# --- A node or relationship as a predicate ------------------------------------
+do_catchsql_test typecheck-2.0 {
+  MATCH (n) WHERE (n) RETURN n;
+} {1 {SyntaxError: Type mismatch: expected a boolean, not a node or relationship}}
+
+do_catchsql_test typecheck-2.1 {
+  MATCH (n) WHERE n RETURN n;
+} {1 {SyntaxError: Type mismatch: expected a boolean, not a node or relationship}}
+
+do_catchsql_test typecheck-2.2 {
+  MATCH ()-[r]->() WHERE NOT r RETURN r;
+} {1 {SyntaxError: Type mismatch: expected a boolean, not a node or relationship}}
+
+do_execsql_test typecheck-2.3 {
+  MATCH (n:T) WHERE (n)-->() RETURN n.name;
+} {a}
+
+do_execsql_test typecheck-2.4 {
+  WITH true AS b MATCH (n:T) WHERE b AND n IS NOT NULL RETURN n.name ORDER BY n.name;
+} {a b}
+
+# --- A property of a path -----------------------------------------------------
+do_catchsql_test typecheck-3.0 {
+  MATCH (n) MATCH r = (n)-[*]->() WHERE r.name = 'apa' RETURN r;
+} {1 {SyntaxError: Type mismatch: property access needs a map, node or relationship}}
+
+do_catchsql_test typecheck-3.1 {
+  MATCH p = (:T)-->() WITH p RETURN p.name;
+} {1 {SyntaxError: Type mismatch: property access needs a map, node or relationship}}
+
+do_execsql_test typecheck-3.2 {
+  MATCH p = (:T)-[r]->() RETURN nodes(p)[0].name, relationships(p)[0].w, length(p);
+} {a 1 1}
+
+do_execsql_test typecheck-3.3 {
+  MATCH p = (:T)-->() WITH {name: 'm'} AS p RETURN p.name;
+} {m}
+
+# --- A list index given by a parameter ---------------------------------------
+do_catchsql_test typecheck-4.0 {
+  .parameter init
+  REPLACE INTO temp.sqlite_parameters(key, value) VALUES('$idx', '1');
+  WITH ['Apa'] AS list RETURN list[$idx];
+} {1 {TypeError: a list index must be an integer}}
+
+do_execsql_test typecheck-4.1 {
+  .parameter init
+  .parameter set $idx 0
+  WITH ['Apa'] AS list RETURN list[$idx];
+} {Apa}
+
+# The property check also applies under MERGE ON MATCH, in FOREACH and to
+# a node held as a value; a boolean alias named like a node stays usable.
+do_catchsql_test typecheck-5.0 {
+  MERGE (t:T {name: 'a'}) ON MATCH SET t.l = [{x: 1}];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-5.1 {
+  MATCH (t:T) FOREACH (i IN [1] | SET t.l = [{x: i}]);
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-5.2 {
+  MATCH (t:T) WITH collect(t) AS ts UNWIND ts AS x SET x.l = [x];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_execsql_test typecheck-5.3 {
+  MATCH (n:T) WITH n.name = 'a' AS n WHERE n RETURN count(*);
+} {1}
+
+finish_test

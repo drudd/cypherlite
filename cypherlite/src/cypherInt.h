@@ -72,6 +72,7 @@ void cypherStrFree(CypherStr*);
 #define CYPH_CLAUSE_FOREACH       15  /* FOREACH (zUnwindAlias IN pUnwindExpr | pSub) */
 #define CYPH_CLAUSE_MANDATORY_MATCH 16 /* MANDATORY MATCH: MATCH that fails when a row has no match */
 #define CYPH_CLAUSE_FILTER       17  /* FILTER [WHERE] expression */
+#define CYPH_CLAUSE_LOAD_CSV     18  /* LOAD CSV [WITH HEADERS] FROM pUnwindExpr AS zUnwindAlias */
 
 /*
 ** Expression kinds.
@@ -226,9 +227,12 @@ struct CypherClause {
   CypherExpr *pWhere;
   /* RETURN / WITH */
   CypherProjList *pProj;
-  /* UNWIND */
+  /* UNWIND (also FOREACH, and LOAD CSV: the URL and the row variable) */
   CypherExpr *pUnwindExpr;
   char *zUnwindAlias;
+  /* LOAD CSV */
+  int bCsvHeaders;    /* WITH HEADERS was given */
+  char cCsvDelim;     /* FIELDTERMINATOR, ',' by default */
   /* CREATE / MERGE */
   /* (reuses apPattern + nPattern) */
   /* SET */
@@ -424,6 +428,9 @@ struct CypherConn {
   ** (Julian day milliseconds), so that every statement of the script reads
   ** the same clock, as one Cypher statement should. 0 otherwise. */
   sqlite3_int64 iExecTime;
+  /* The directory LOAD CSV may read files from, as a canonical absolute
+  ** path, or NULL while LOAD CSV is disabled (see cypher_csv.c). */
+  char *zImportDir;
 };
 
 /*
@@ -445,6 +452,10 @@ int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq);
 void cypherTemporalSortKey(sqlite3_value *v, sqlite3_str *s);
 int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_value *b);
 int cypherTemporalComponent(sqlite3_context *ctx, sqlite3_value *v, const char *zKey);
+
+/* LOAD CSV (cypher_csv.c). */
+int cypherCsvRegister(sqlite3 *db);
+int cypherCsvSetImportDir(sqlite3 *db, const char *zDir, char **pzErr);
 
 /*
 ** Identifier validator. Cypher allows letters, digits, and underscores

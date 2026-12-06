@@ -473,6 +473,42 @@ static void emitArgs(Translator *t, CypherStr *o, CypherExpr *e, int iFirst){
   }
 }
 
+/* Is zName an SQL function that a Cypher query must not call? These have
+** effects outside the database: load_extension() loads native code;
+** fts3_tokenizer() takes a raw pointer; the shell's readfile(),
+** writefile() and realpath() use the file system, edit() runs a program,
+** sha1_query()/sha3_query() run an SQL string (which could call any of the
+** others), the shell_*() helpers reveal the user, host and paths or write
+** to the output, sqlite_expert_*() belong to the shell's .expert, and
+** usleep() stalls the process. cypher_exec() runs the
+** scripts the translator writes; its token stops a forged script, but
+** EXPLAIN shows the token. Any function registered SQLITE_DIRECTONLY is
+** refused too: its author marked it unsafe outside top-level SQL, and that
+** also covers such functions a host application or extension adds. */
+static int isUnsafeSqlFunc(Translator *t, const char *zName){
+  static const char *const azUnsafe[] = {
+    "load_extension", "fts3_tokenizer", "readfile", "writefile", "realpath",
+    "edit", "sha1_query", "sha3_query", "usleep", "cypher_exec", 0
+  };
+  sqlite3_stmt *pStmt = 0;
+  int i, bUnsafe = 0;
+  for(i=0; azUnsafe[i]; i++){
+    if( sqlite3_stricmp(zName, azUnsafe[i])==0 ) return 1;
+  }
+  if( sqlite3_strnicmp(zName, "shell_", 6)==0 ) return 1;
+  if( sqlite3_strnicmp(zName, "sqlite_expert_", 14)==0 ) return 1;
+  /* pragma_function_list may be compiled out; then the names above are
+  ** the whole check. */
+  if( sqlite3_prepare_v2(t->p->db, "SELECT 1 FROM pragma_function_list"
+        " WHERE name = lower(?1) AND (flags & ?2)<>0", -1, &pStmt, 0)==SQLITE_OK ){
+    sqlite3_bind_text(pStmt, 1, zName, -1, SQLITE_STATIC);
+    sqlite3_bind_int(pStmt, 2, SQLITE_DIRECTONLY);
+    bUnsafe = sqlite3_step(pStmt)==SQLITE_ROW;
+  }
+  sqlite3_finalize(pStmt);
+  return bUnsafe;
+}
+
 static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
   const char *zFn = e->zStr;
   CypherExpr *a0 = arg(e, 0);
@@ -780,6 +816,15 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     }
   }
 
+  /* SQL functions that reach outside the database are never passed
+  ** through: a Cypher query must not read or write files, run programs,
+  ** load code or run SQL of its own. The cypherlite shell, which the
+  ** Node.js binding runs for every query, registers several of them. */
+  if( isUnsafeSqlFunc(t, zFn) ){
+    cypherParseError(t->p, "Unknown function '%s'", zFn);
+    return;
+  }
+
   /* Anything else is passed to SQL under its own name, so avg, min, max,
   ** and SQL functions such as printf() work. A name SQLite does not know
   ** is reported here rather than as an SQL error. */
@@ -864,9 +909,13 @@ static void checkExpr(Translator *t, CypherExpr *e){
     case CYPH_EXPR_IN:
       if( isLit(e->pRight, "ifsbm") ) typeError(t, "IN expects a list");
       break;
-    case CYPH_EXPR_PROP:
-      if( isLit(e->pLeft, "ifsbl") ) typeError(t, "property access needs a map, node or relationship");
+    case CYPH_EXPR_PROP: {
+      Var *v = exprVar(t, e->pLeft);
+      if( isLit(e->pLeft, "ifsbl") || (v && v->zPathLength) ){
+        typeError(t, "property access needs a map, node or relationship");
+      }
       break;
+    }
     case CYPH_EXPR_INDEX:
       if( isLit(e->pLeft, "ifsb") ) typeError(t, "expected a list or a map");
       else if( isLit(e->pLeft, "l") && isLit(e->pRight, "fsblm") ) typeError(t, "list index must be an integer");
@@ -882,6 +931,57 @@ static void checkExpr(Translator *t, CypherExpr *e){
             : sqlite3_stricmp(e->zStr,"type")==0 ? "relationship" : "node");
       }
       break;
+  }
+}
+
+/* The operator, if e applies % to the variable zVar; else 0. Only % is
+** checked: it fails on every string and boolean, while Cypherlite's -, *
+** and / also accept strings that hold dates, times and durations
+** ('2020-01-01' - duration('P1D')), ^ gives null for them, and + joins
+** strings and lists. Nested scopes that rebind zVar are skipped. */
+static int numericOpOnVar(CypherExpr *e, const char *zVar){
+  int i, c;
+  if( e==0 || e->eOp==CYPH_EXPR_PATTERN || e->eOp==CYPH_EXPR_PATCOMP ) return 0;
+  if( (e->eOp==CYPH_EXPR_LISTCOMP || e->eOp==CYPH_EXPR_QUANT)
+   && strcmp(e->zStr, zVar)==0 ){
+    return numericOpOnVar(e->pLeft, zVar);
+  }
+  if( e->eOp==CYPH_EXPR_REDUCE
+   && (strcmp(e->zStr, zVar)==0 || strcmp(e->azKeys[0], zVar)==0) ){
+    c = numericOpOnVar(e->pLeft, zVar);
+    return c ? c : numericOpOnVar(e->pList->apExpr[0], zVar);
+  }
+  c = e->eOp==CYPH_EXPR_POW ? '^' : e->eOp==CYPH_EXPR_BINOP ? e->iOp : 0;
+  if( c=='%'
+   && ((e->pLeft->eOp==CYPH_EXPR_VAR && strcmp(e->pLeft->zStr, zVar)==0)
+    || (e->pRight->eOp==CYPH_EXPR_VAR && strcmp(e->pRight->zStr, zVar)==0)) ){
+    return c;
+  }
+  if( (c = numericOpOnVar(e->pLeft, zVar))!=0 ) return c;
+  if( (c = numericOpOnVar(e->pRight, zVar))!=0 ) return c;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( (c = numericOpOnVar(e->pList->apExpr[i], zVar))!=0 ) return c;
+  }
+  return 0;
+}
+
+/* openCypher rejects at compile time a quantifier or list comprehension
+** whose predicate applies % to a variable that can only hold strings and
+** booleans. Only a literal list of string and boolean literals is
+** known to give that; any other element (a number, null, an expression)
+** leaves the check to run time. */
+static void checkLoopArith(Translator *t, CypherExpr *e){
+  CypherExprList *pL = e->pLeft && e->pLeft->eOp==CYPH_EXPR_LIST ? e->pLeft->pList : 0;
+  int i, c;
+  if( pL==0 || pL->nExpr==0 ) return;
+  for(i=0; i<pL->nExpr; i++){
+    if( !isLit(pL->apExpr[i], "sb") ) return;
+  }
+  c = numericOpOnVar(e->pRight, e->zStr);
+  if( c==0 && e->pList && e->pList->nExpr ) c = numericOpOnVar(e->pList->apExpr[0], e->zStr);
+  if( c ){
+    cypherParseError(t->p, "SyntaxError: InvalidArgumentType: %c expects numbers,"
+                     " but `%s` is a string or boolean", c, e->zStr);
   }
 }
 
@@ -1046,6 +1146,11 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
   int i;
   if( e==0 ){ cypherStrAppend(o, "NULL", 4); return; }
   checkExpr(t, e);
+  if( isEntity(exprVar(t, e)) ){
+    /* WHERE n, or WHERE (n): (n) alone is not a pattern predicate */
+    typeError(t, "expected a boolean, not a node or relationship");
+    return;
+  }
   switch( e->eOp ){
     case CYPH_EXPR_TRUE:  cypherStrAppend(o, "1", 1); return;
     case CYPH_EXPR_FALSE: cypherStrAppend(o, "0", 1); return;
@@ -1180,6 +1285,7 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
       char *zL = exprSql(t, e->pLeft);
       int nVar0 = t->nVar;
       char *zP;
+      checkLoopArith(t, e);
       scopeAdd(t, e->zStr, tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ), VK_VALUE);
       zP = predSql(t, e->pRight);
       t->nVar = nVar0;
@@ -1447,6 +1553,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       int nVar0 = t->nVar;
       char *zPred = 0, *zProj;
       char *zElem = tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ);
+      checkLoopArith(t, e);
       scopeAdd(t, e->zStr, zElem, VK_VALUE);
       if( e->pRight ) zPred = predSql(t, e->pRight);
       zProj = (e->pList && e->pList->nExpr) ? exprSql(t, e->pList->apExpr[0]) : zElem;
@@ -2487,6 +2594,142 @@ static void validateAggExpr(Translator *t, CypherExpr *e, int bInAgg, int bInLoo
 }
 
 /*
+** Projection scope. A projection that aggregates or is DISTINCT hides the
+** variables in scope before it, except where an expression equals one it
+** projects. The checks below are deliberately narrow: they give up (and
+** accept) at anything that binds its own variables or that they cannot
+** compare, so that they never reject a valid query.
+*/
+
+/* Does e bind variables of its own, or hide them in a pattern? */
+static int bindsVars(CypherExpr *e){
+  switch( e->eOp ){
+    case CYPH_EXPR_LISTCOMP: case CYPH_EXPR_QUANT: case CYPH_EXPR_REDUCE:
+    case CYPH_EXPR_PATCOMP:  case CYPH_EXPR_PATTERN: case CYPH_EXPR_MAPPROJ:
+      return 1;
+  }
+  return 0;
+}
+
+static int isAggCall(CypherExpr *e){
+  return e->eOp==CYPH_EXPR_FUNC && (isAggName(e->zStr) || e->iVal==1);
+}
+
+/* Are a and b the same expression? False only when the trees differ:
+** every field is compared. */
+static int exprSame(CypherExpr *a, CypherExpr *b){
+  int i;
+  if( a==0 || b==0 ) return a==b;
+  if( a->eOp!=b->eOp || a->iOp!=b->iOp || a->iVal!=b->iVal ) return 0;
+  if( bindsVars(a) ) return 0;
+  if( a->eOp!=CYPH_EXPR_MAP && (a->azKeys || b->azKeys) ) return 0;
+  if( (a->zStr==0)!=(b->zStr==0) ) return 0;
+  if( a->zStr && (a->eOp==CYPH_EXPR_FUNC ? sqlite3_stricmp(a->zStr, b->zStr)
+                                         : strcmp(a->zStr, b->zStr)) ) return 0;
+  if( !exprSame(a->pLeft, b->pLeft) || !exprSame(a->pRight, b->pRight) ) return 0;
+  if( nArg(a)!=nArg(b) ) return 0;
+  for(i=0; i<nArg(a); i++){
+    if( !exprSame(a->pList->apExpr[i], b->pList->apExpr[i]) ) return 0;
+    if( a->eOp==CYPH_EXPR_MAP && strcmp(a->azKeys[i], b->azKeys[i]) ) return 0;
+  }
+  return 1;
+}
+
+/* Is zName a grouping key, i.e. a variable projected as itself? */
+static int isGroupVar(PItem *a, int n, const char *zName){
+  int j;
+  for(j=0; j<n; j++){
+    if( a[j].bAgg ) continue;
+    if( a[j].pCarry && strcmp(a[j].zName, zName)==0 ) return 1;
+    if( a[j].pExpr && a[j].pExpr->eOp==CYPH_EXPR_VAR
+     && strcmp(a[j].pExpr->zStr, zName)==0 ) return 1;
+  }
+  return 0;
+}
+
+static int isProjName(PItem *a, int n, const char *zName){
+  int j;
+  for(j=0; j<n; j++) if( strcmp(a[j].zName, zName)==0 ) return 1;
+  return 0;
+}
+
+/*
+** In an expression that aggregates, the parts outside the aggregating
+** functions may use only grouping keys that are variables or property
+** accesses (and, in ORDER BY, the projection's names): a key such as
+** a.x + b.x cannot be reused inside a.x + b.x + count(*).
+*/
+static void checkAmbiguousAgg(Translator *t, CypherExpr *e, PItem *a, int n,
+                              int bOrderBy){
+  int i;
+  if( e==0 || tFailed(t) || isAggCall(e) || bindsVars(e) ) return;
+  if( e->eOp==CYPH_EXPR_PROP ){
+    for(i=0; i<n; i++){
+      if( !a[i].bAgg && exprSame(a[i].pExpr, e) ) return;
+    }
+  }
+  if( e->eOp==CYPH_EXPR_VAR ){
+    if( isGroupVar(a, n, e->zStr) ) return;
+    if( bOrderBy && isProjName(a, n, e->zStr) ) return;
+    if( scopeLookup(t, e->zStr)==0 ) return;
+    cypherParseError(t->p, "SyntaxError: AmbiguousAggregationExpression: "
+      "`%s` is used outside an aggregating function in an expression that "
+      "aggregates, but is not a grouping key", e->zStr);
+    return;
+  }
+  checkAmbiguousAgg(t, e->pLeft, a, n, bOrderBy);
+  checkAmbiguousAgg(t, e->pRight, a, n, bOrderBy);
+  for(i=0; i<nArg(e); i++){
+    checkAmbiguousAgg(t, e->pList->apExpr[i], a, n, bOrderBy);
+  }
+}
+
+/*
+** ORDER BY after an aggregating or DISTINCT projection sees only the
+** projection's names and expressions equal to projected ones.
+*/
+static void checkOrderScope(Translator *t, CypherExpr *e, PItem *a, int n){
+  int i;
+  if( e==0 || tFailed(t) || bindsVars(e) ) return;
+  for(i=0; i<n; i++){
+    if( exprSame(a[i].pExpr, e) ) return;
+  }
+  if( e->eOp==CYPH_EXPR_VAR ){
+    if( isProjName(a, n, e->zStr) || scopeLookup(t, e->zStr)==0 ) return;
+    cypherParseError(t->p, "SyntaxError: UndefinedVariable: Variable `%s` "
+      "not defined (ORDER BY after DISTINCT or aggregation sees only what "
+      "the projection returns)", e->zStr);
+    return;
+  }
+  checkOrderScope(t, e->pLeft, a, n);
+  checkOrderScope(t, e->pRight, a, n);
+  for(i=0; i<nArg(e); i++) checkOrderScope(t, e->pList->apExpr[i], a, n);
+}
+
+static void checkProjScope(Translator *t, CypherProjList *pj, PItem *a, int n,
+                           int bAgg){
+  CypherExprList *pOrd = pj->pOrderBy;
+  int i;
+  if( bAgg ){
+    for(i=0; i<n; i++){
+      if( a[i].bAgg ) checkAmbiguousAgg(t, a[i].pExpr, a, n, 0);
+    }
+  }
+  if( pOrd==0 || (!bAgg && !pj->bDistinct) ) return;
+  for(i=0; i<pOrd->nExpr; i++){
+    /* Without aggregation, projSelect reports an aggregate in ORDER BY. */
+    if( bAgg || !containsAgg(pOrd->apExpr[i]) ){
+      checkOrderScope(t, pOrd->apExpr[i], a, n);
+    }
+  }
+  for(i=0; bAgg && i<pOrd->nExpr; i++){
+    if( containsAgg(pOrd->apExpr[i]) ){
+      checkAmbiguousAgg(t, pOrd->apExpr[i], a, n, 1);
+    }
+  }
+}
+
+/*
 ** The SELECT for a projection over the current block. Columns are
 ** c0, c1, ... carrying values to the next stage (eMode 0), the Cypher
 ** column names with nodes as JSON objects (eMode 1), or o0, o1, ... with
@@ -2504,6 +2747,7 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
   for(i=0; pj->pOrderBy && i<pj->pOrderBy->nExpr; i++){
     validateAggExpr(t, pj->pOrderBy->apExpr[i], 0, 0);
   }
+  checkProjScope(t, pj, a, n, bAgg);
   if( tFailed(t) ) return 0;
   cypherStrAppend(&o, "SELECT ", -1);
   if( pj->bDistinct ) cypherStrAppend(&o, "DISTINCT ", -1);
@@ -2780,6 +3024,28 @@ static void compileUnwind(Translator *t, CypherClause *c){
   if( t->bWrite ) t->bDirty = 1;
 }
 
+/* LOAD CSV ... AS row: one row per CSV record, read by the table-valued
+** function cypher_csv_rows() (see cypher_csv.c), which yields each record
+** as a JSON array of strings or, WITH HEADERS, a JSON object. */
+static void compileLoadCsv(Translator *t, CypherClause *c){
+  const char *zU = newAlias(t, "csv");
+  char zDelim[2];
+  char *x;
+  Var *v;
+  if( scopeLookup(t, c->zUnwindAlias) ){
+    cypherParseError(t->p, "Variable `%s` already declared", c->zUnwindAlias);
+    return;
+  }
+  x = exprSql(t, c->pUnwindExpr);
+  zDelim[0] = c->cCsvDelim;
+  zDelim[1] = 0;
+  blkJoin(t, tPrintf(t, "cypher_csv_rows(%s,%d,'%q') %s", x, c->bCsvHeaders, zDelim, zU));
+  v = scopeAdd(t, c->zUnwindAlias, tPrintf(t, "cypher_elem('%s',%s.value)",
+               c->bCsvHeaders ? "object" : "array", zU), VK_VALUE);
+  if( v ) v->bNotNode = 1;
+  if( t->bWrite ) t->bDirty = 1;
+}
+
 /* --------------------------------------------------------------- */
 /* Writing clauses (write mode only)                                */
 /* --------------------------------------------------------------- */
@@ -3037,26 +3303,35 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
       return;
     }
     if( si->eKind==0 || si->eKind==1 || si->eKind==3 ){
-      /* The new value, computed from the row that holds the target. */
+      /* The new value of each target, computed from the first stored row
+      ** that holds it, as the target is updated, so that a value can read
+      ** what an earlier target's update wrote. temp.cypher_keys maps each
+      ** target's id to that row's rid, both primary keys: finding the row
+      ** by the target's id in temp.cypher_rows instead scans the stored
+      ** rows once per target, which is quadratic. (UPDATE ... FROM would
+      ** compute every value before writing any, which changes results.) */
       CypherStr val;
       Var *vv = exprVar(t, si->pValue);
+      cypherStrAppendf(&t->script,
+        "DELETE FROM temp.cypher_keys; INSERT OR IGNORE INTO temp.cypher_keys(id, rid)"
+        " SELECT s.c%d, s.rid FROM temp.cypher_rows s WHERE s.c%d IS NOT NULL%s%s"
+        " ORDER BY s.rid; ",
+        v->iSlot, v->iSlot, zFilter ? " AND " : "", zFilter ? zFilter : "");
       cypherStrInit(&val);
       cypherStrAppend(&val, "json((SELECT json_quote(", -1);
       if( si->eKind!=0 && isEntity(vv) ){
         cypherStrAppendf(&val, "json(%s.properties)", vv->zAlias);
       }else{
-        /* a map given as JSON text (a parameter) is read as a map */
-        if( si->eKind!=0 ) cypherStrAppend(&val, "json(", -1);
+        /* n.key = x: x must be a valid property value. n = x, n += x: a
+        ** map given as JSON text (a parameter) is read as a map. */
+        cypherStrAppend(&val, si->eKind!=0 ? "json(" : "cypher_propvalue(", -1);
         emitExpr(t, &val, si->pValue);
-        if( si->eKind!=0 ) cypherStrAppend(&val, ")", 1);
+        cypherStrAppend(&val, ")", 1);
       }
       cypherStrAppend(&val, ")", 1);
-      {
-        char *zCond = tPrintf(t, "s.c%d = tgt.id%s%s", v->iSlot,
-                              zFilter ? " AND " : "", zFilter ? zFilter : "");
-        emitBlockFiltered(t, &val, zCond);
-      }
-      cypherStrAppend(&val, " LIMIT 1))", -1);
+      emitBlockFiltered(t, &val, "s.rid = (SELECT k.rid FROM temp.cypher_keys k WHERE k.id = tgt.id)");
+      cypherStrAppend(&val, "))", -1);
+      zIds = "(SELECT k.id FROM temp.cypher_keys k)";
       if( si->eKind==0 ){
         cypherStrAppendf(&t->script,
           "UPDATE %s AS tgt SET properties = json_patch(tgt.properties, json_object('%q', %s))"
@@ -4185,6 +4460,7 @@ static char *compilePartClauses(Translator *t, CypherClause *pFirst, CypherClaus
       case CYPH_CLAUSE_OPTIONAL_MATCH: compileOptional(t, c); break;
       case CYPH_CLAUSE_MANDATORY_MATCH: compileMandatory(t, c); break;
       case CYPH_CLAUSE_UNWIND:         compileUnwind(t, c); break;
+      case CYPH_CLAUSE_LOAD_CSV:       compileLoadCsv(t, c); break;
       case CYPH_CLAUSE_WITH:           compileWith(t, c->pProj); break;
       case CYPH_CLAUSE_FILTER:
         if( c->pWhere ){
@@ -4267,7 +4543,8 @@ static char *compilePartClauses(Translator *t, CypherClause *pFirst, CypherClaus
       cypherParseError(t->p,
         "Query cannot conclude with %s (must be RETURN or an update clause)",
         pLast->eClause==CYPH_CLAUSE_WITH ? "WITH" :
-        pLast->eClause==CYPH_CLAUSE_UNWIND ? "UNWIND" : "MATCH");
+        pLast->eClause==CYPH_CLAUSE_UNWIND ? "UNWIND" :
+        pLast->eClause==CYPH_CLAUSE_LOAD_CSV ? "LOAD CSV" : "MATCH");
       return 0;
     }
   }
