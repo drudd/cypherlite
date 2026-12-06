@@ -1,0 +1,120 @@
+# 2026 December 5
+#
+# Tests for the scope of a projection that aggregates or is DISTINCT:
+# expressions mixing aggregates with values that are not grouping keys
+# (AmbiguousAggregationExpression), and ORDER BY referring to variables
+# such a projection removes (UndefinedVariable). Each rejected form is
+# next to the closely related forms that must keep working.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+do_execsql_test projscope-0.0 {
+  CREATE (:Sp {name: 'a', age: 30})-[:K]->(:Sp {name: 'b', age: 20}),
+         (:Sp {name: 'c', age: 30});
+} {}
+
+# --- Aggregating expressions use only grouping keys -------------------------
+do_catchsql_test projscope-1.0 {
+  MATCH (me:Sp)-->(you:Sp) RETURN me.age + count(you.age);
+} {1 {SyntaxError: AmbiguousAggregationExpression: `me` is used outside an aggregating function in an expression that aggregates, but is not a grouping key}}
+
+do_catchsql_test projscope-1.1 {
+  MATCH (me:Sp)-->(you:Sp) WITH me.age + count(you.age) AS agg RETURN agg;
+} {1 {SyntaxError: AmbiguousAggregationExpression: `me` is used outside an aggregating function in an expression that aggregates, but is not a grouping key}}
+
+# A grouping key that is a larger expression cannot be reused inside one.
+do_catchsql_test projscope-1.2 {
+  MATCH (me:Sp)-->(you:Sp)
+  RETURN me.age + you.age, me.age + you.age + count(*);
+} {1 {SyntaxError: AmbiguousAggregationExpression: `me` is used outside an aggregating function in an expression that aggregates, but is not a grouping key}}
+
+do_catchsql_test projscope-1.3 {
+  MATCH (me:Sp)-->(you:Sp)
+  WITH me.age + you.age AS grp, me.age + you.age + count(*) AS agg
+  RETURN grp, agg;
+} {1 {SyntaxError: AmbiguousAggregationExpression: `me` is used outside an aggregating function in an expression that aggregates, but is not a grouping key}}
+
+do_catchsql_test projscope-1.4 {
+  MATCH (me:Sp)-->(you:Sp)
+  RETURN me.age + you.age, count(*) AS cnt ORDER BY me.age + you.age + count(*);
+} {1 {SyntaxError: AmbiguousAggregationExpression: `me` is used outside an aggregating function in an expression that aggregates, but is not a grouping key}}
+
+# Grouping keys that are variables or property accesses may be used.
+do_execsql_test projscope-1.10 {
+  MATCH (me:Sp)-->(you:Sp) RETURN me.age, me.age + count(you.age) AS x;
+} {30 31}
+
+do_execsql_test projscope-1.11 {
+  MATCH (me:Sp)-->(you:Sp) WITH me.age AS age, you
+  RETURN age, age + count(you.age) AS x;
+} {30 31}
+
+do_execsql_test projscope-1.12 {
+  MATCH (n:Sp) WITH n, n.age + count(*) AS x RETURN n.name, x ORDER BY n.name;
+} {a 31 b 21 c 31}
+
+do_execsql_test projscope-1.13 {
+  MATCH (n:Sp) RETURN 10 + count(*) AS x;
+} {13}
+
+# Map projections and comprehensions bind or group their own variables.
+do_execsql_test projscope-1.14 {
+  MATCH (n:Sp {name: 'a'}) RETURN n {.name, c: count(*)} AS m;
+} {{{"name":"a","c":1}}}
+
+do_execsql_test projscope-1.15 {
+  MATCH (n:Sp) RETURN size([x IN collect(n.age) WHERE x > 25 | x]) AS s;
+} {2}
+
+# --- ORDER BY after aggregation or DISTINCT --------------------------------
+do_catchsql_test projscope-2.0 {
+  MATCH (n:Sp) RETURN DISTINCT n.name ORDER BY n.age;
+} {1 {SyntaxError: UndefinedVariable: Variable `n` not defined (ORDER BY after DISTINCT or aggregation sees only what the projection returns)}}
+
+do_catchsql_test projscope-2.1 {
+  MATCH (me:Sp)-->(you:Sp)
+  RETURN count(you.age) AS agg ORDER BY me.age + count(you.age);
+} {1 {SyntaxError: UndefinedVariable: Variable `me` not defined (ORDER BY after DISTINCT or aggregation sees only what the projection returns)}}
+
+do_catchsql_test projscope-2.2 {
+  MATCH (me:Sp)-->(you:Sp)
+  WITH count(you.age) AS agg ORDER BY me.age + count(you.age) RETURN agg;
+} {1 {SyntaxError: UndefinedVariable: Variable `me` not defined (ORDER BY after DISTINCT or aggregation sees only what the projection returns)}}
+
+# An aggregate in ORDER BY that the projection does not return.
+do_catchsql_test projscope-2.3 {
+  MATCH (n:Sp) WITH n.age AS age, min(n.name) AS m ORDER BY max(n.name)
+  RETURN age, m;
+} {1 {SyntaxError: UndefinedVariable: Variable `n` not defined (ORDER BY after DISTINCT or aggregation sees only what the projection returns)}}
+
+do_execsql_test projscope-2.10 {
+  MATCH (n:Sp) RETURN n.age AS age, count(*) AS c ORDER BY age + count(*);
+} {20 1 30 2}
+
+do_execsql_test projscope-2.11 {
+  MATCH (n:Sp) RETURN n.age AS age, count(*) AS c ORDER BY n.age + count(*) DESC;
+} {30 2 20 1}
+
+do_execsql_test projscope-2.12 {
+  MATCH (n:Sp) RETURN n.age AS age, max(n.name) AS m ORDER BY max(n.name);
+} {20 b 30 c}
+
+do_execsql_test projscope-2.13 {
+  MATCH (n:Sp) WITH DISTINCT n ORDER BY n.name DESC LIMIT 1 RETURN n.name;
+} {c}
+
+do_execsql_test projscope-2.14 {
+  MATCH (n:Sp) RETURN DISTINCT n.age AS age ORDER BY n.age * -1;
+} {30 20}
+
+do_execsql_test projscope-2.15 {
+  MATCH (n:Sp) RETURN DISTINCT n.age ORDER BY n.age;
+} {20 30}
+
+# Without DISTINCT or aggregation, ORDER BY sees the earlier variables.
+do_execsql_test projscope-2.16 {
+  MATCH (n:Sp) RETURN n.name ORDER BY n.age, n.name;
+} {b a c}
+
+finish_test
