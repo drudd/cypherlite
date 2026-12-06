@@ -3061,91 +3061,124 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
   }
 }
 
+/* Can a DELETE target of this form hold a node, relationship or path?
+** Literals, arithmetic, comparisons and the like never do, and are
+** rejected when the query is compiled, as openCypher requires. */
+static int deletableExpr(CypherExpr *e){
+  switch( e->eOp ){
+    case CYPH_EXPR_VAR:  case CYPH_EXPR_PARAM: case CYPH_EXPR_PROP:
+    case CYPH_EXPR_FUNC: case CYPH_EXPR_CASE:  case CYPH_EXPR_INDEX:
+    case CYPH_EXPR_REDUCE:
+      return 1;
+  }
+  return 0;
+}
+
+/* A DELETE target that is not a node or relationship variable: a value
+** variable (bound by WITH, UNWIND, ...) or an expression such as
+** friends[0] or m.key. Its value is computed into a new slot, packed so
+** that its Cypher type survives, and *pzNodes and *pzRels are set to
+** subqueries returning the ids it holds: a node's or relationship's own
+** id, or the ids of every node and relationship of a path. A null value
+** holds none. Any other value is a TypeError when the query runs. */
+static void deleteValueIds(Translator *t, CypherExpr *e, char **pzNodes, char **pzRels){
+  int iSlot = newSlot(t);
+  char *zX = exprSql(t, e);
+  char *zV;
+  CypherStr q;
+  if( zX==0 ) return;
+  cypherStrInit(&q);
+  cypherStrAppendf(&q, "UPDATE temp.cypher_rows AS u SET c%d = (SELECT cypher_pack(%s)",
+                   iSlot, zX);
+  emitBlockFiltered(t, &q, "s.rid = u.rid");
+  cypherStrAppend(&q, "); ", 2);
+  cypherStrAppend(&t->script, strZ(&q), q.n);
+  cypherStrFree(&q);
+  zV = tPrintf(t, "cypher_unpack(s.c%d)", iSlot);
+  cypherStrAppendf(&t->script,
+    "SELECT cypher_raise('TypeError: DELETE expects a node, relationship or path, but got '"
+    "||cypher_valuetype(%s)) FROM temp.cypher_rows s WHERE cypher_valuetype(%s) NOT IN"
+    " ('NULL','NODE NOT NULL','RELATIONSHIP NOT NULL','PATH NOT NULL'); ", zV, zV);
+  *pzNodes = tPrintf(t,
+    "(SELECT json_extract(%s,'$._id') FROM temp.cypher_rows s"
+    " WHERE cypher_valuetype(%s)='NODE NOT NULL' UNION ALL"
+    " SELECT json_extract(j.value,'$._id') FROM temp.cypher_rows s, json_each(%s,'$._nodes') j"
+    " WHERE cypher_valuetype(%s)='PATH NOT NULL')", zV, zV, zV, zV);
+  *pzRels = tPrintf(t,
+    "(SELECT json_extract(%s,'$._id') FROM temp.cypher_rows s"
+    " WHERE cypher_valuetype(%s)='RELATIONSHIP NOT NULL' UNION ALL"
+    " SELECT json_extract(j.value,'$._id') FROM temp.cypher_rows s, json_each(%s,'$._rels') j"
+    " WHERE cypher_valuetype(%s)='PATH NOT NULL')", zV, zV, zV, zV);
+}
+
 static void compileDelete(Translator *t, CypherClause *c){
-  int i, pass;
+  int i, nTarget;
   int bDetach = c->eClause==CYPH_CLAUSE_DETACH_DELETE;
+  char **azNodes, **azRels;   /* per target: subquery of ids to delete, or 0 */
   ensureStored(t);
   if( c->pDelTargets==0 ) return;
-  /* Value variables holding nodes or relationships: delete by their ids. */
-  for(i=0; i<c->pDelTargets->nExpr; i++){
+  nTarget = c->pDelTargets->nExpr;
+  azNodes = (char**)cypherAlloc(t->p, sizeof(char*)*(nTarget+1));
+  azRels = (char**)cypherAlloc(t->p, sizeof(char*)*(nTarget+1));
+  if( azNodes==0 || azRels==0 ) return;
+  for(i=0; i<nTarget; i++){
     CypherExpr *e = c->pDelTargets->apExpr[i];
     Var *v = e->eOp==CYPH_EXPR_VAR ? scopeLookup(t, e->zStr) : 0;
-    if( v && v->eKind==VK_VALUE ){
-      Var *vn = 0, *vr = 0;
-      CypherExprList *pNew = (CypherExprList*)cypherAlloc(t->p, sizeof(CypherExprList));
-      CypherExpr *en = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
-      CypherExpr *er = (CypherExpr*)cypherAlloc(t->p, sizeof(CypherExpr));
-      int k;
-      if( pNew==0 || en==0 || er==0 ) return;
-      entityVarsFor(t, v, &vn, &vr);
-      if( vn==0 || vr==0 ) return;
-      en->eOp = er->eOp = CYPH_EXPR_VAR;
-      en->zStr = vn->zName;
-      er->zStr = vr->zName;
-      pNew->apExpr = (CypherExpr**)cypherAlloc(t->p, sizeof(CypherExpr*)*(c->pDelTargets->nExpr+2));
-      if( pNew->apExpr==0 ) return;
-      for(k=0; k<c->pDelTargets->nExpr; k++){
-        if( k!=i ) pNew->apExpr[pNew->nExpr++] = c->pDelTargets->apExpr[k];
-      }
-      pNew->apExpr[pNew->nExpr++] = er;
-      pNew->apExpr[pNew->nExpr++] = en;
-      pNew->nAlloc = pNew->nExpr;
-      c->pDelTargets = pNew;
-      i = -1;   /* look again: there may be more */
+    azNodes[i] = azRels[i] = 0;
+    if( e->eOp==CYPH_EXPR_NULL ) continue;
+    if( e->eOp==CYPH_EXPR_VAR && v==0 ){
+      cypherParseError(t->p, "Variable `%s` not defined", e->zStr);
+      return;
+    }
+    if( !deletableExpr(e) ){
+      cypherParseError(t->p,
+        "InvalidArgumentType: DELETE expects a node, relationship or path");
+      return;
+    }
+    if( containsAgg(e) ){
+      /* would be computed per row, not over the rows */
+      cypherParseError(t->p,
+        "InvalidAggregation: DELETE cannot use an aggregating function");
+      return;
     }
   }
-  for(i=0; i<c->pDelTargets->nExpr; i++){
+  for(i=0; i<nTarget && !tFailed(t); i++){
     CypherExpr *e = c->pDelTargets->apExpr[i];
     Var *v = e->eOp==CYPH_EXPR_VAR ? scopeLookup(t, e->zStr) : 0;
     if( e->eOp==CYPH_EXPR_NULL ) continue;
-    if( v==0 ){
-      if( e->eOp==CYPH_EXPR_VAR ){
-        cypherParseError(t->p, "Variable `%s` not defined", e->zStr);
-      }else{
-        cypherParseError(t->p, "DELETE supports only variables");
-      }
-      return;
-    }
-    if( !isEntity(v) ){
-      cypherParseError(t->p, "Type mismatch: `%s` is not a node or relationship", v->zName);
-      return;
+    if( isEntity(v) ){
+      char *zIds = tPrintf(t, "(SELECT s.c%d FROM temp.cypher_rows s)", v->iSlot);
+      if( v->eKind==VK_NODE ) azNodes[i] = zIds; else azRels[i] = zIds;
+    }else{
+      deleteValueIds(t, e, &azNodes[i], &azRels[i]);
     }
   }
+  if( tFailed(t) ) return;
   /* Relationships first, so that deleting a node together with its
   ** relationships in one DELETE works without DETACH. */
-  for(pass=0; pass<2; pass++){
-    for(i=0; i<c->pDelTargets->nExpr; i++){
-      CypherExpr *eT = c->pDelTargets->apExpr[i];
-      Var *v = eT->eOp==CYPH_EXPR_VAR ? scopeLookup(t, eT->zStr) : 0;
-      char *zIds;
-      if( v==0 ) continue;
-      zIds = tPrintf(t, "(SELECT s.c%d FROM temp.cypher_rows s)", v->iSlot);
-      if( pass==0 && v->eKind==VK_REL ){
-        cypherStrAppendf(&t->script, "DELETE FROM cypher_edges WHERE id IN %s; ", zIds);
-      }else if( pass==1 && v->eKind==VK_NODE ){
-        if( bDetach ){
-          cypherStrAppendf(&t->script,
-            "DELETE FROM cypher_edges WHERE src IN %s OR dst IN %s; ", zIds, zIds);
-        }else{
-          cypherStrAppendf(&t->script,
-            "SELECT cypher_raise('ConstraintVerificationFailed: Cannot delete node<'||id||'>, because it still has"
-            " relationships. To delete this node, you must first delete its relationships"
-            " or use DETACH DELETE.') FROM cypher_nodes WHERE id IN %s AND (EXISTS"
-            " (SELECT 1 FROM cypher_edges WHERE src = cypher_nodes.id) OR EXISTS"
-            " (SELECT 1 FROM cypher_edges WHERE dst = cypher_nodes.id)); ", zIds);
-        }
-      }
+  for(i=0; i<nTarget; i++){
+    if( azRels[i] ){
+      cypherStrAppendf(&t->script, "DELETE FROM cypher_edges WHERE id IN %s; ", azRels[i]);
     }
-    if( pass==1 ){
-      for(i=0; i<c->pDelTargets->nExpr; i++){
-        CypherExpr *eT = c->pDelTargets->apExpr[i];
-        Var *v = eT->eOp==CYPH_EXPR_VAR ? scopeLookup(t, eT->zStr) : 0;
-        if( v && v->eKind==VK_NODE ){
-          cypherStrAppendf(&t->script,
-            "DELETE FROM cypher_nodes WHERE id IN (SELECT s.c%d FROM temp.cypher_rows s); ",
-            v->iSlot);
-        }
-      }
+  }
+  for(i=0; i<nTarget; i++){
+    const char *zIds = azNodes[i];
+    if( zIds==0 ) continue;
+    if( bDetach ){
+      cypherStrAppendf(&t->script,
+        "DELETE FROM cypher_edges WHERE src IN %s OR dst IN %s; ", zIds, zIds);
+    }else{
+      cypherStrAppendf(&t->script,
+        "SELECT cypher_raise('ConstraintVerificationFailed: Cannot delete node<'||id||'>, because it still has"
+        " relationships. To delete this node, you must first delete its relationships"
+        " or use DETACH DELETE.') FROM cypher_nodes WHERE id IN %s AND (EXISTS"
+        " (SELECT 1 FROM cypher_edges WHERE src = cypher_nodes.id) OR EXISTS"
+        " (SELECT 1 FROM cypher_edges WHERE dst = cypher_nodes.id)); ", zIds);
+    }
+  }
+  for(i=0; i<nTarget; i++){
+    if( azNodes[i] ){
+      cypherStrAppendf(&t->script, "DELETE FROM cypher_nodes WHERE id IN %s; ", azNodes[i]);
     }
   }
 }

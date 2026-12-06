@@ -18,6 +18,17 @@ Each release's binaries for Windows and Linux are on the
   `UNWIND` copied the whole list into every row, which took time and space
   quadratic in its length: deleting 2,000 nodes that way took about a second,
   and now takes a few milliseconds.
+### Added
+
+- `DELETE` and `DETACH DELETE` accept any expression that holds a node, a
+  relationship or a path, such as `DELETE friends[0]`, `DELETE m.key` or
+  `DELETE nodes(p)[1]`. Deleting a path deletes its nodes and relationships.
+
+### Fixed
+
+- `DELETE p` on a path variable, a list or a map deleted nothing and raised no
+  error. A path is now deleted, and any value that is not a node, a
+  relationship, a path or null raises a `TypeError`.
 
 ## [0.2.0] - 2026-12-05
 
