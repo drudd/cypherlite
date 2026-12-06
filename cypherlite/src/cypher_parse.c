@@ -306,7 +306,7 @@ static CypherExpr *parseAtom(CypherParse *p){
   }
   if( r.e==CYPH_TK_STRING ){
     next(p);
-    /* Strip surrounding quotes; do not decode escapes (kept literal). */
+    /* Strip surrounding quotes and decode escapes below. */
     CypherExpr *e = newExpr(p, CYPH_EXPR_STRING);
     if( e && r.t.n>=2 ){
       const char *zRaw = r.t.z + 1;
@@ -323,8 +323,17 @@ static CypherExpr *parseAtom(CypherParse *p){
             int nOut = 0;
             int nIn = unicodeEscape(zRaw+iIn, nRaw-iIn, zOut+iOut, &nOut);
             if( nIn==0 ){
-              int nShow = c=='u' ? 6 : 10;
-              if( nShow>nRaw-iIn ) nShow = nRaw-iIn;
+              /* Show the backslash, the letter and the hex digits that
+              ** follow, so a multi-byte character is never cut in half. */
+              int nShow = 2, nMax = c=='u' ? 6 : 10;
+              if( nMax>nRaw-iIn ) nMax = nRaw-iIn;
+              while( nShow<nMax ){
+                char h = zRaw[iIn+nShow];
+                if( !((h>='0' && h<='9') || (h>='a' && h<='f') || (h>='A' && h<='F')) ) break;
+                nShow++;
+              }
+              /* and the offending character, if it is a single byte */
+              if( nShow<nMax && (unsigned char)zRaw[iIn+nShow]<0x80 ) nShow++;
               cypherParseError(p, "InvalidUnicodeLiteral: Invalid Unicode escape `%.*s`"
                   " in string literal at line %d col %d",
                   nShow, zRaw+iIn, r.t.iLine, r.t.iCol);
