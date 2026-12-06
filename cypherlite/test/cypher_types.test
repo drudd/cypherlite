@@ -389,8 +389,8 @@ do_execsql_test types-12.7 {
 } {1 0 0}
 
 # --- Compile-time type errors in quantifiers and list comprehensions -------------
-# Arithmetic on a variable that iterates over a literal list of strings and
-# booleans fails at translation, so cypher_sql() raises it too.
+# % on a variable that iterates over a literal list of strings and booleans
+# fails at translation, so cypher_sql() raises it too.
 do_catchsql_test types-13.0 {
   RETURN none(x IN ['Clara'] WHERE x % 2 = 0) AS r;
 } {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
@@ -404,20 +404,20 @@ do_catchsql_test types-13.2 {
 } {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
 
 do_catchsql_test types-13.3 {
-  RETURN all(x IN ['a', true] WHERE 2 ^ x > 1) AS r;
-} {1 {SyntaxError: InvalidArgumentType: ^ expects numbers, but `x` is a string or boolean}}
+  RETURN all(x IN ['a', true] WHERE 2 % x = 1) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
 
 do_catchsql_test types-13.4 {
-  RETURN [x IN ['a'] WHERE x * 2 > 1] AS r;
-} {1 {SyntaxError: InvalidArgumentType: * expects numbers, but `x` is a string or boolean}}
+  RETURN [x IN ['a'] WHERE x % 2 = 1] AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
 
 do_catchsql_test types-13.5 {
-  RETURN [x IN ['a'] | x - 1] AS r;
-} {1 {SyntaxError: InvalidArgumentType: - expects numbers, but `x` is a string or boolean}}
+  RETURN [x IN ['a'] | x % 2] AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
 
 do_catchsql_test types-13.6 {
-  RETURN any(x IN ['a'] WHERE any(y IN [2] WHERE y / x = 1)) AS r;
-} {1 {SyntaxError: InvalidArgumentType: / expects numbers, but `x` is a string or boolean}}
+  RETURN any(x IN ['a'] WHERE any(y IN [2] WHERE y % x = 1)) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
 
 do_catchsql_test types-13.7 {
   SELECT cypher_sql('RETURN any(x IN [''a''] WHERE x % 2 = 0)');
@@ -454,5 +454,14 @@ do_execsql_test types-13.13 {
          [x IN ['a'] | [x IN [3] | x * 2]],
          [x IN ['a'] | reduce(x = 1, y IN [2, 3] | x * y)];
 } {true true true {[[6]]} {[6]}}
+
+# -, * and / accept strings that hold dates, times and durations, and ^
+# gives null for a string: none of them is rejected.
+do_execsql_test types-13.14 {
+  RETURN any(x IN ['2020-01-01'] WHERE x - duration('P1D') = date('2019-12-31')),
+         [d IN ['P1D', 'P2D'] | d * 2],
+         [d IN ['P2D'] | d / 2],
+         any(x IN ['a', true] WHERE x ^ 2 IS NULL);
+} {true {["P2D","P4D"]} {["P1D"]} true}
 
 finish_test

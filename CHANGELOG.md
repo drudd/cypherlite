@@ -13,9 +13,10 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
-- A quantifier or list comprehension that does arithmetic other than `+` on
-  a variable over a literal list of strings and booleans raises
-  `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires.
+- A quantifier or list comprehension that applies `%` to a variable over a
+  literal list of strings and booleans raises
+  `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires,
+  also where that `%` would never be evaluated.
 
 ## [0.2.0] - 2026-12-05
 

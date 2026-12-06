@@ -842,9 +842,11 @@ static void checkExpr(Translator *t, CypherExpr *e){
   }
 }
 
-/* The operator, if e is arithmetic that needs numbers ('+' is left out
-** because it also concatenates strings and lists) with the variable zVar
-** as an operand; else 0. Nested scopes that rebind zVar are skipped. */
+/* The operator, if e applies % to the variable zVar; else 0. Only % is
+** checked: it fails on every string and boolean, while Cypherlite's -, *
+** and / also accept strings that hold dates, times and durations
+** ('2020-01-01' - duration('P1D')), ^ gives null for them, and + joins
+** strings and lists. Nested scopes that rebind zVar are skipped. */
 static int numericOpOnVar(CypherExpr *e, const char *zVar){
   int i, c;
   if( e==0 || e->eOp==CYPH_EXPR_PATTERN || e->eOp==CYPH_EXPR_PATCOMP ) return 0;
@@ -858,7 +860,7 @@ static int numericOpOnVar(CypherExpr *e, const char *zVar){
     return c ? c : numericOpOnVar(e->pList->apExpr[0], zVar);
   }
   c = e->eOp==CYPH_EXPR_POW ? '^' : e->eOp==CYPH_EXPR_BINOP ? e->iOp : 0;
-  if( (c=='^' || c=='-' || c=='*' || c=='/' || c=='%')
+  if( c=='%'
    && ((e->pLeft->eOp==CYPH_EXPR_VAR && strcmp(e->pLeft->zStr, zVar)==0)
     || (e->pRight->eOp==CYPH_EXPR_VAR && strcmp(e->pRight->zStr, zVar)==0)) ){
     return c;
@@ -872,8 +874,8 @@ static int numericOpOnVar(CypherExpr *e, const char *zVar){
 }
 
 /* openCypher rejects at compile time a quantifier or list comprehension
-** whose predicate does arithmetic on a variable that can only hold strings
-** and booleans. Only a literal list of string and boolean literals is
+** whose predicate applies % to a variable that can only hold strings and
+** booleans. Only a literal list of string and boolean literals is
 ** known to give that; any other element (a number, null, an expression)
 ** leaves the check to run time. */
 static void checkLoopArith(Translator *t, CypherExpr *e){
