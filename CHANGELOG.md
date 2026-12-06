@@ -52,6 +52,11 @@ Each release's binaries for Windows and Linux are on the
   `UNWIND` copied the whole list into every row, which took time and space
   quadratic in its length: deleting 2,000 nodes that way took about a second,
   and now takes a few milliseconds.
+- Reading the properties or labels of a node or relationship that the same
+  query deleted raises `EntityNotFound: DeletedEntityAccess` instead of
+  returning null, and `MERGE` with a null property value raises
+  `SemanticError: MergeReadOwnWrites` instead of creating a duplicate each
+  run.
 
 ### Security
 
