@@ -35,7 +35,7 @@ csv_write import/overlong.csv "\xE0\x80\xAF\n"
 csv_write import/surrogate.csv "\xED\xA0\x80\n"
 csv_write import/toobig.csv "\xF4\x90\x80\x80\n"
 csv_write import/emoji.csv "\xF0\x9F\x98\x80,\xF4\x8F\xBF\xBF\n"
-csv_write import/nul.csv "a\x00b\n"
+csv_write import/nulbyte.csv "a\x00b\n"
 csv_write import/wide.csv "[string repeat , 1000000]\n"
 csv_write outside.csv "secret\n"
 
@@ -311,8 +311,8 @@ do_execsql_test loadcsv-5.9 "
 
 # A NUL byte would cut the value short.
 do_catchsql_test loadcsv-5.10 "
-  LOAD CSV FROM 'file:///nul.csv' AS r RETURN r;
-" {1 {ExternalResourceFailed: file:///nul.csv line 1: contains a NUL byte}}
+  LOAD CSV FROM 'file:///nulbyte.csv' AS r RETURN r;
+" {1 {ExternalResourceFailed: file:///nulbyte.csv line 1: contains a NUL byte}}
 
 # An error in a query that writes undoes its writes.
 do_catchsql_test loadcsv-5.3 "
