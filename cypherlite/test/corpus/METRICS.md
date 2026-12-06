@@ -9,7 +9,7 @@ Each query is put in one category: the most specific feature it uses, in the ord
 | Category | Queries | Parses | Compiles | Manual examples | Manual: right result |
 |---|---:|---:|---:|---:|---:|
 | Schema and administration | 56 | 1.8% | 0.0% | 3 | 0.0% |
-| Data import (LOAD CSV, LOAD FROM) | 224 | 0.0% | 0.0% | 40 | 0.0% |
+| Data import (LOAD CSV, LOAD FROM) | 224 | 14.7% | 14.3% | 40 | 0.0% |
 | Procedure calls | 188 | 68.1% | 1.1% | 1 | 0.0% |
 | Subqueries (CALL { }, EXISTS { }, COUNT { }) | 292 | 87.7% | 76.4% | 97 | 39.2% |
 | UNION | 187 | 70.1% | 59.9% | 8 | 50.0% |
@@ -31,7 +31,7 @@ Each query is put in one category: the most specific feature it uses, in the ord
 | Expressions (RETURN only) | 1871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0.0% | 1 | 100.0% |
 | Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | 14636 | 90.3% | 76.2% | 1369 | 56.8% |
+| **All** | 14636 | 90.6% | 76.4% | 1369 | 56.8% |
 
 ### Corpus by query category and source
 
@@ -40,7 +40,7 @@ Queries that compile (for the Neo4j manual: examples that give the manual's resu
 | Category | antlr-grammars | apache-age | cypher-dsl | cypher-language-support | kuzu | ldbc-snb-bi | ldbc-snb-interactive-v1 | ldbc-snb-interactive-v2 | libcypher-parser | opencypher-front-end | opencypher-transpiler | pycypher | shopify-cypher-parser | text2cypher | neo4j-manual |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Schema and administration | | | | 0.0% (1) | 0.0% (42) | | | | 0.0% (1) | 0.0% (12) | | | | | 0.0% (3) |
-| Data import (LOAD CSV, LOAD FROM) | | | | | 0.0% (189) | 0.0% (31) | | | 0.0% (3) | 0.0% (1) | | | | | 0.0% (40) |
+| Data import (LOAD CSV, LOAD FROM) | | | | | 0.0% (189) | 100.0% (31) | | | 33.3% (3) | 0.0% (1) | | | | | 0.0% (40) |
 | Procedure calls | 0.0% (3) | 10.0% (10) | 0.0% (4) | 100.0% (1) | 0.0% (157) | 0.0% (7) | | 0.0% (1) | | 0.0% (5) | | | | | 0.0% (1) |
 | Subqueries (CALL { }, EXISTS { }, COUNT { }) | | 93.5% (46) | 73.8% (61) | 37.0% (27) | 84.6% (39) | 50.0% (2) | | | | 14.3% (28) | | 100.0% (3) | 100.0% (8) | 97.4% (78) | 39.2% (97) |
 | UNION | 100.0% (3) | 41.2% (17) | | 100.0% (1) | 1.5% (65) | | | | 50.0% (2) | 100.0% (2) | | 100.0% (2) | | 100.0% (95) | 50.0% (8) |
@@ -62,5 +62,5 @@ Queries that compile (for the Neo4j manual: examples that give the manual's resu
 | Expressions (RETURN only) | 90.9% (11) | 72.5% (592) | 54.5% (11) | 22.9% (35) | 13.8% (1177) | | | | 57.7% (26) | 66.7% (6) | | 84.6% (13) | | | 51.4% (177) |
 | Other | | | | | 0.0% (2) | | | | 0.0% (1) | | | | | | 100.0% (1) |
 | Invalid queries (must be rejected) | | | | | | | | | 100.0% (7) | | | 100.0% (2) | 83.3% (6) | | 53.4% (58) |
-| **All** | 66.7% (63) | 83.4% (2560) | 80.5% (297) | 45.9% (246) | 57.2% (6182) | 27.8% (54) | 100.0% (29) | 97.3% (37) | 51.5% (101) | 22.2% (108) | 89.9% (79) | 91.7% (109) | 90.6% (96) | 99.9% (4675) | 56.8% (1369) |
+| **All** | 66.7% (63) | 83.4% (2560) | 80.5% (297) | 45.9% (246) | 57.2% (6182) | 85.2% (54) | 100.0% (29) | 97.3% (37) | 52.5% (101) | 22.2% (108) | 89.9% (79) | 91.7% (109) | 90.6% (96) | 99.9% (4675) | 56.8% (1369) |
 
