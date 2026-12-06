@@ -1,0 +1,101 @@
+# 2026 December 5
+#
+# Tests for how SET finds the value of each target. A property SET runs
+# as one UPDATE whose value for each target is computed from the first
+# stored row that holds the target. That row is found through
+# temp.cypher_keys, keyed by the target's id; scanning temp.cypher_rows
+# for it instead made SET quadratic in the number of targets.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# --- Every form of property SET -----------------------------------------
+do_execsql_test set-1.0 {
+  .open :memory:
+  UNWIND range(1,5) AS i CREATE (:N {i:i});
+  MATCH (n:N) SET n.k = n.i * 2;
+  MATCH (n:N) RETURN sum(n.k);
+} {30}
+
+do_execsql_test set-1.1 {
+  .open :memory:
+  CREATE (:N {i:1, j:2});
+  MATCH (n:N) SET n += {j: 20, k: 30};
+  MATCH (n:N) RETURN n.i, n.j, n.k;
+} {1 20 30}
+
+do_execsql_test set-1.2 {
+  .open :memory:
+  CREATE (:N {i:1, j:2});
+  MATCH (n:N) SET n = {k: 3};
+  MATCH (n:N) RETURN keys(n), n.k;
+} {{["k"]} 3}
+
+# From another node, a parameter map, and on relationships.
+do_execsql_test set-1.3 {
+  .open :memory:
+  CREATE (:S {a:1, b:2}), (:T {c:3});
+  MATCH (s:S), (t:T) SET t += s;
+  MATCH (t:T) RETURN t.a, t.b, t.c;
+} {1 2 3}
+
+do_execsql_test set-1.4 {
+  .open :memory:
+  .parameter set $m {"pa":1,"pb":"x"}
+  CREATE (:P {q:0});
+  MATCH (p:P) SET p = $m;
+  MATCH (p:P) RETURN keys(p), p.pa, p.pb;
+} {{["pa","pb"]} 1 x}
+
+do_execsql_test set-1.5 {
+  .open :memory:
+  CREATE (:A)-[:R {w:1}]->(:B);
+  MATCH ()-[r:R]->() SET r.w = r.w + 1, r += {q: 2};
+  MATCH ()-[r:R]->() RETURN r.w, r.q;
+} {2 2}
+
+# --- Which row's value is used -------------------------------------------
+# Several rows for one target: the first row's value is used.
+do_execsql_test set-2.0 {
+  .open :memory:
+  CREATE (:B);
+  UNWIND [3,1,2] AS x MATCH (b:B) SET b.first = x;
+  MATCH (b:B) RETURN b.first;
+} {3}
+
+# Each target is updated in turn, and a value read from another target
+# sees that target's update if it came first.
+do_execsql_test set-2.1 {
+  .open :memory:
+  CREATE (:A {n:1, v:1}), (:A {n:2, v:2});
+  MATCH (a:A), (b:A) WHERE a <> b SET a.v = b.v;
+  MATCH (a:A) RETURN a.n, a.v ORDER BY a.n;
+} {1 2 2 2}
+
+# Only rows that pass MERGE's ON CREATE / ON MATCH filter set a value.
+do_execsql_test set-2.2 {
+  .open :memory:
+  CREATE (:M {k:1});
+  UNWIND [1,2] AS k MERGE (m:M {k:k})
+    ON CREATE SET m.c = 'new' ON MATCH SET m.hits = coalesce(m.hits, 0) + 1;
+  MATCH (m:M) RETURN m.k, m.c, m.hits ORDER BY m.k;
+} {1 {} 1 2 new {}}
+
+# A value variable holding nodes.
+do_execsql_test set-2.3 {
+  .open :memory:
+  UNWIND range(1,3) AS i CREATE (:N {i:i});
+  MATCH (n:N) WITH collect(n) AS l UNWIND l AS x SET x.u = x.i + 10;
+  MATCH (n:N) RETURN sum(n.u);
+} {36}
+
+# --- The value is found by key, not by scanning the stored rows ----------
+do_execsql_test set-3.0 {
+  SELECT instr(cypher_sql('MATCH (n) SET n.k = 1'), 'k.id = tgt.id') > 0;
+} {1}
+
+do_execsql_test set-3.1 {
+  SELECT instr(cypher_sql('MATCH (n) SET n.k = 1'), 's.c0 = tgt.id');
+} {0}
+
+finish_test
