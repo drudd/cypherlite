@@ -1763,7 +1763,6 @@ Notable gaps today:
 | Procedures that change the graph | a procedure you define is a `SELECT` (see [Your own procedures](#your-own-procedures)), so it can read but not write; the only built-in one that writes is the reference's example `addNodeToIndex()` |
 | `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
-| `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables (`FOREACH (n IN nodes(p) \| DELETE n)` works) |
 | Variable-length relationships (`*`) | correct, but they enumerate every path; give an upper bound such as `*1..5` on large, densely connected graphs |
 
 ## 20. Where to go next
