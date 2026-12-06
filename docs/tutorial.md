@@ -1693,10 +1693,10 @@ For a property you filter on a lot, `CREATE PROPERTY COLUMN FOR (n) ON
 then compares the column instead of reading the JSON, `CREATE INDEX FOR`
 indexes the column, and plain SQL can use it too.
 
-Quantifiers (`all()`, `any()`, `none()`, `single()`) over small literal lists
-(including lists aliased in `WITH ... WHERE`) evaluate directly over their
-elements without serializing or parsing JSON, and quantifiers over `range(...)`
-stream integers without materializing a JSON list.
+A quantifier (`all()`, `any()`, `none()`, `single()`) over a literal list of
+up to 8 elements tests each element directly, without building the list as
+JSON, and one over `range(...)` reads the integers as it goes. Either way the
+answer is the same as for any other list.
 
 ## 18. Using Cypherlite from your programs
 

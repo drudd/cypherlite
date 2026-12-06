@@ -11,26 +11,29 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Added
+
+- The README charts the share of official openCypher TCK scenarios that pass
+  at each commit on main, drawn by `cypherlite/tool/plot-compliance.py`.
+
 ### Changed
 
-- Quantifiers (`all()`, `any()`, `none()`, `single()`) over small literal lists
-  (up to 8 elements, including `WITH`-aliased lists) unroll directly onto their
-  elements using variadic `cypher_*_v()` helpers instead of serializing to JSON
-  and scanning `json_each()`, preserving element subtypes (such as temporal
-  values) and runtime error semantics while keeping generated SQL strictly
-  linear. Quantifiers over `range(...)` stream integers through
-  `cypher_range_each()` without building a JSON list, and binary arithmetic
-  (`cypher_add`, `cypher_sub`, `cypher_mul`, `cypher_div`, `cypher_mod`) checks
-  native integers before temporal, list or string cases. On Windows x64
-  (MSVC `/O2`), `any()` over 100,000 three-element lists drops from 201.1 ms to
-  58.0 ms (3.5× faster), and `any()` over `range(1, 100000)` drops from 28.9 ms
-  to 16.9 ms (1.7× faster).
+- A quantifier over a literal list of up to 8 elements, also one named in
+  `WITH`, tests each element directly instead of building the list as JSON
+  and reading it back with `json_each()`; an element that JSON would change
+  (a float or a temporal) is converted as the list would convert it, so the
+  answer is the same as for a longer list. A quantifier over `range(...)`
+  streams its integers, and arithmetic on two integers skips the checks for
+  other types. `any()` over 100,000 three-element lists takes 58 ms instead
+  of 200 ms, `any()` over a literal list on 100,000 rows 51 ms instead of
+  167 ms, and `any()` over `range(1, 100000)` 20 ms instead of 33 ms.
 
 ### Fixed
 
-- A quantifier, comprehension or `reduce()` loop variable inside `WITH ... WHERE`
-  or `ORDER BY` now shadows a `WITH` alias of the same name instead of being
-  shadowed by it.
+- In `WITH ... WHERE`, a quantifier, list comprehension or `reduce()`
+  variable with the same name as an alias of that `WITH` refers to the list
+  element: `WITH 99 AS x, [1, 2, 3] AS l WHERE any(x IN l WHERE x = 2)`
+  returned no rows.
 
 ## [0.3.1] - 2026-12-06
 
