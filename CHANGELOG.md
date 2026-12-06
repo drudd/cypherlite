@@ -11,6 +11,11 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- Type errors for a list of maps as a property value (`SET n.key = [{...}]`),
+  a node or relationship as a predicate (`WHERE n`), and a path property.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility
