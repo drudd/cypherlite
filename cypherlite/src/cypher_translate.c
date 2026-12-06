@@ -842,6 +842,55 @@ static void checkExpr(Translator *t, CypherExpr *e){
   }
 }
 
+/* The operator, if e is arithmetic that needs numbers ('+' is left out
+** because it also concatenates strings and lists) with the variable zVar
+** as an operand; else 0. Nested scopes that rebind zVar are skipped. */
+static int numericOpOnVar(CypherExpr *e, const char *zVar){
+  int i, c;
+  if( e==0 || e->eOp==CYPH_EXPR_PATTERN || e->eOp==CYPH_EXPR_PATCOMP ) return 0;
+  if( (e->eOp==CYPH_EXPR_LISTCOMP || e->eOp==CYPH_EXPR_QUANT)
+   && strcmp(e->zStr, zVar)==0 ){
+    return numericOpOnVar(e->pLeft, zVar);
+  }
+  if( e->eOp==CYPH_EXPR_REDUCE
+   && (strcmp(e->zStr, zVar)==0 || strcmp(e->azKeys[0], zVar)==0) ){
+    c = numericOpOnVar(e->pLeft, zVar);
+    return c ? c : numericOpOnVar(e->pList->apExpr[0], zVar);
+  }
+  c = e->eOp==CYPH_EXPR_POW ? '^' : e->eOp==CYPH_EXPR_BINOP ? e->iOp : 0;
+  if( (c=='^' || c=='-' || c=='*' || c=='/' || c=='%')
+   && ((e->pLeft->eOp==CYPH_EXPR_VAR && strcmp(e->pLeft->zStr, zVar)==0)
+    || (e->pRight->eOp==CYPH_EXPR_VAR && strcmp(e->pRight->zStr, zVar)==0)) ){
+    return c;
+  }
+  if( (c = numericOpOnVar(e->pLeft, zVar))!=0 ) return c;
+  if( (c = numericOpOnVar(e->pRight, zVar))!=0 ) return c;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( (c = numericOpOnVar(e->pList->apExpr[i], zVar))!=0 ) return c;
+  }
+  return 0;
+}
+
+/* openCypher rejects at compile time a quantifier or list comprehension
+** whose predicate does arithmetic on a variable that can only hold strings
+** and booleans. Only a literal list of string and boolean literals is
+** known to give that; any other element (a number, null, an expression)
+** leaves the check to run time. */
+static void checkLoopArith(Translator *t, CypherExpr *e){
+  CypherExprList *pL = e->pLeft && e->pLeft->eOp==CYPH_EXPR_LIST ? e->pLeft->pList : 0;
+  int i, c;
+  if( pL==0 || pL->nExpr==0 ) return;
+  for(i=0; i<pL->nExpr; i++){
+    if( !isLit(pL->apExpr[i], "sb") ) return;
+  }
+  c = numericOpOnVar(e->pRight, e->zStr);
+  if( c==0 && e->pList && e->pList->nExpr ) c = numericOpOnVar(e->pList->apExpr[0], e->zStr);
+  if( c ){
+    cypherParseError(t->p, "SyntaxError: InvalidArgumentType: %c expects numbers,"
+                     " but `%s` is a string or boolean", c, e->zStr);
+  }
+}
+
 static void emitPred(Translator *t, CypherStr *o, CypherExpr *e);
 static int hasPropColumn(Translator *t, int bRel, const char *zKey);
 static void matchPatterns(Translator *t, CypherPattern **ap, int n, CypherExpr *pWhere);
@@ -1137,6 +1186,7 @@ static void emitPred(Translator *t, CypherStr *o, CypherExpr *e){
       char *zL = exprSql(t, e->pLeft);
       int nVar0 = t->nVar;
       char *zP;
+      checkLoopArith(t, e);
       scopeAdd(t, e->zStr, tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ), VK_VALUE);
       zP = predSql(t, e->pRight);
       t->nVar = nVar0;
@@ -1404,6 +1454,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
       int nVar0 = t->nVar;
       char *zPred = 0, *zProj;
       char *zElem = tPrintf(t, "cypher_elem(%s.type,%s.value)", zJ, zJ);
+      checkLoopArith(t, e);
       scopeAdd(t, e->zStr, zElem, VK_VALUE);
       if( e->pRight ) zPred = predSql(t, e->pRight);
       zProj = (e->pList && e->pList->nExpr) ? exprSql(t, e->pList->apExpr[0]) : zElem;

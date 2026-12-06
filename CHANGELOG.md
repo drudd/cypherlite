@@ -11,6 +11,12 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- A quantifier or list comprehension that does arithmetic other than `+` on
+  a variable over a literal list of strings and booleans raises
+  `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility

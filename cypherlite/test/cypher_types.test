@@ -388,4 +388,71 @@ do_execsql_test types-12.7 {
          cypher_eq(json('[1,-20,30]'),json('[1,-20,3]'));
 } {1 0 0}
 
+# --- Compile-time type errors in quantifiers and list comprehensions -------------
+# Arithmetic on a variable that iterates over a literal list of strings and
+# booleans fails at translation, so cypher_sql() raises it too.
+do_catchsql_test types-13.0 {
+  RETURN none(x IN ['Clara'] WHERE x % 2 = 0) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.1 {
+  RETURN single(x IN [false, true] WHERE x % 2 = 0) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.2 {
+  RETURN any(x IN ['Clara', 'Bob', 'Dave', 'Alice'] WHERE x % 2 = 0) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.3 {
+  RETURN all(x IN ['a', true] WHERE 2 ^ x > 1) AS r;
+} {1 {SyntaxError: InvalidArgumentType: ^ expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.4 {
+  RETURN [x IN ['a'] WHERE x * 2 > 1] AS r;
+} {1 {SyntaxError: InvalidArgumentType: * expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.5 {
+  RETURN [x IN ['a'] | x - 1] AS r;
+} {1 {SyntaxError: InvalidArgumentType: - expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.6 {
+  RETURN any(x IN ['a'] WHERE any(y IN [2] WHERE y / x = 1)) AS r;
+} {1 {SyntaxError: InvalidArgumentType: / expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.7 {
+  SELECT cypher_sql('RETURN any(x IN [''a''] WHERE x % 2 = 0)');
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+# A list that may hold a number (a number, null or a non-literal element, a
+# parameter, a property) leaves the check to run time.
+do_execsql_test types-13.8 {
+  RETURN any(x IN [1, 2] WHERE x % 2 = 0), [x IN [1.5] | x * 2], none(x IN [] WHERE x % 2 = 0);
+} {true {[3.0]} true}
+
+do_catchsql_test types-13.9 {
+  RETURN any(x IN ['a', 2] WHERE x % 2 = 0) AS r;
+} {1 {TypeError: % expects numbers}}
+
+do_catchsql_test types-13.10 {
+  RETURN any(x IN ['a', null] WHERE x % 2 = 0) AS r;
+} {1 {TypeError: % expects numbers}}
+
+do_catchsql_test types-13.11 {
+  MATCH (i:Item {name: 'a'}) RETURN any(x IN i.tags WHERE x % 2 = 0) AS r;
+} {1 {TypeError: % expects numbers}}
+
+do_execsql_test types-13.12 {
+  SELECT cypher_sql('RETURN any(x IN $p WHERE x % 2 = 0)') IS NOT NULL;
+} {1}
+
+# + concatenates strings; arithmetic on something other than the variable,
+# or on a nested variable that shadows it, is not checked.
+do_execsql_test types-13.13 {
+  RETURN any(x IN ['a'] WHERE x + 'b' = 'ab'),
+         all(x IN ['ab', true] WHERE size(toString(x)) % 2 = 0),
+         any(x IN ['a'] WHERE any(x IN [2] WHERE x % 2 = 0)),
+         [x IN ['a'] | [x IN [3] | x * 2]],
+         [x IN ['a'] | reduce(x = 1, y IN [2, 3] | x * y)];
+} {true true true {[[6]]} {[6]}}
+
 finish_test
