@@ -59,7 +59,8 @@ CYPHER_OBJ = \
   $(CYPHER_BLD)\cypher_main.obj \
   $(CYPHER_BLD)\cypher_regexp.obj \
   $(CYPHER_BLD)\cypher_values.obj \
-  $(CYPHER_BLD)\cypher_temporal.obj
+  $(CYPHER_BLD)\cypher_temporal.obj \
+  $(CYPHER_BLD)\cypher_csv.obj
 
 CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC) -Isqlite\src
 
@@ -94,8 +95,12 @@ $(CYPHER_BLD)\cypherlite.obj: $(CYPHER_BLD)\cypherlite.c
 $(CYPHER_BLD)\cypherlite_dll.obj: $(CYPHER_BLD)\cypherlite.c
 	$(CC_CYPHER) "-DSQLITE_API=__declspec(dllexport)" -Fo$@ -c $(CYPHER_BLD)\cypherlite.c
 
+# The shell calls cypherliteShellInit() (cypher_shell.c, linked into the
+# shell only) to start up.
 $(CYPHER_BLD)\shell.obj: $(CYPHER_BLD)\cypherlite.c
-	$(CC_CYPHER) -DHAVE_READLINE=0 -Fo$@ -c $(SQLITE_BLD)\shell.c
+	$(CC_CYPHER) -DHAVE_READLINE=0 -DSQLITE_SHELL_INIT_PROC=cypherliteShellInit -Fo$@ -c $(SQLITE_BLD)\shell.c
+
+$(CYPHER_BLD)\cypher_shell.obj: $(CYPHER_HDR) $(CYPHER_BLD)\cypherlite.c
 
 {$(CYPHER_SRC)}.c{$(CYPHER_BLD)}.obj:
 	$(CC_CYPHER) -Fo$@ -c $<
@@ -104,8 +109,8 @@ $(CYPHER_BLD)\cypher_temporal.obj: $(CYPHER_SRC)\cypher_tzdata.h
 
 $(CYPHER_OBJ): $(CYPHER_HDR) $(CYPHER_BLD)\cypherlite.c
 
-$(CYPHER_BLD)\cypherlite.exe: $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
-	link $(LDFLAGS) /NOIMPLIB /OUT:$@ $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+$(CYPHER_BLD)\cypherlite.exe: $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypher_shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
+	link $(LDFLAGS) /NOIMPLIB /OUT:$@ $(CYPHER_BLD)\shell.obj $(CYPHER_BLD)\cypher_shell.obj $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
 
 $(CYPHER_BLD)\libcypherlite.lib: $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)
 	lib /NOLOGO /OUT:$@ $(CYPHER_BLD)\cypherlite.obj $(CYPHER_OBJ)

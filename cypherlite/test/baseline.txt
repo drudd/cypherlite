@@ -1,8 +1,8 @@
 # Minimum passing counts per conformance suite. See all.tcl.
-# The TCK and Neo4j manual use randomized fixtures. Their release runs passed
-# 3784 and 778 respectively. Keep the existing margins of six and four.
+# The TCK and Neo4j manual use randomized fixtures. Their latest runs passed
+# 3804 and 778 respectively. Keep the existing margins of six and four.
 opencypher9 245
-tck 3780
+tck 3798
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
 corpus/apache-age 2136
@@ -14,17 +14,17 @@ parse/cypher-language-support 176
 # Kuzu also accepts labels(relationship). Cypher requires a node for labels().
 corpus/kuzu 3536
 parse/kuzu 5278
-corpus/ldbc-snb-bi 15
-parse/ldbc-snb-bi 23
+corpus/ldbc-snb-bi 46
+parse/ldbc-snb-bi 54
 corpus/ldbc-snb-interactive-v1 29
 parse/ldbc-snb-interactive-v1 29
 corpus/ldbc-snb-interactive-v2 36
 parse/ldbc-snb-interactive-v2 37
-corpus/libcypher-parser 52
-parse/libcypher-parser 89
+corpus/libcypher-parser 53
+parse/libcypher-parser 90
 corpus/neo4j-manual 774
 corpus/opencypher-front-end 24
-parse/opencypher-front-end 61
+parse/opencypher-front-end 62
 corpus/opencypher-transpiler 71
 parse/opencypher-transpiler 78
 corpus/pycypher 100
