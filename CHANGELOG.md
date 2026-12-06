@@ -11,6 +11,15 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- A name in backticks may contain a double quote, as in `` n.`a"b` ``; it
+  raised a syntax error. A map projection or `REMOVE` of a property whose
+  name contains a double quote or a backslash now works: the backslash case
+  removed nothing.
+- `CREATE INDEX` and `DROP INDEX ... IF EXISTS` accept an index name in
+  backticks; they were read as SQL and failed.
+
 ## [0.3.0] - 2026-12-06
 
 Official M23 compatibility increases from 3,784 to 3,861 of 3,897 scenarios

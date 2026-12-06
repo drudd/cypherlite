@@ -187,6 +187,21 @@ static char *strTake(Translator *t, CypherStr *s){
   return z ? z : "";
 }
 
+/* The SQL string '$."zKey"', a JSON path to the member zKey. A double
+** quote or backslash in the key is escaped for the path. */
+static char *keyPath(Translator *t, const char *zKey){
+  CypherStr s;
+  strInit(t, &s);
+  cypherStrAppend(&s, "'$.\"", 4);
+  for(; *zKey; zKey++){
+    if( *zKey=='"' || *zKey=='\\' ) cypherStrAppend(&s, "\\", 1);
+    cypherStrAppend(&s, zKey, 1);
+    if( *zKey=='\'' ) cypherStrAppend(&s, "'", 1);
+  }
+  cypherStrAppend(&s, "\"'", 2);
+  return strTake(t, &s);
+}
+
 static void strSet(CypherStr *s, const char *z){
   cypherStrFree(s);
   cypherStrAppend(s, z, -1);
@@ -1781,7 +1796,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
         cypherStrAppendf(o, "(CASE WHEN %s IS NULL THEN NULL ELSE json_set(%s", zNull, zBase);
         for(i=0; i<e->pList->nExpr; i++){
           if( strcmp(e->azKeys[i], ".*")==0 ) continue;
-          cypherStrAppendf(o, ",'$.\"%q\"',", e->azKeys[i]);
+          cypherStrAppendf(o, ",%s,", keyPath(t, e->azKeys[i]));
           emitJsonVal(t, o, e->pList->apExpr[i]);
         }
         cypherStrAppend(o, ") END)", -1);
@@ -1797,7 +1812,7 @@ static void emitExpr(Translator *t, CypherStr *o, CypherExpr *e){
         }
         for(i=0; i<e->pList->nExpr; i++){
           if( strcmp(e->azKeys[i], ".*")==0 ) continue;
-          cypherStrAppendf(o, ",'$.\"%q\"',", e->azKeys[i]);
+          cypherStrAppendf(o, ",%s,", keyPath(t, e->azKeys[i]));
           emitJsonVal(t, o, e->pList->apExpr[i]);
         }
         if( zB ){
@@ -4023,8 +4038,8 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
         zL, zIds, zL);
     }else if( si->eKind==4 ){
       cypherStrAppendf(&t->script,
-        "UPDATE %s SET properties = json_remove(properties,'$.\"%q\"') WHERE id IN %s; ",
-        zTbl, si->zProp, zIds);
+        "UPDATE %s SET properties = json_remove(properties,%s) WHERE id IN %s; ",
+        zTbl, keyPath(t, si->zProp), zIds);
     }else if( si->eKind==5 ){
       char *zL = si->zLabel ? tPrintf(t, "'%q'", si->zLabel) : exprSql(t, si->pValue);
       cypherStrAppendf(&t->script,

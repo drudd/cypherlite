@@ -276,6 +276,17 @@ static const char *readIdent(const char *z, int *pn){
   return zStart;
 }
 
+/* Like readIdent(), but a `quoted` name is read whole, backticks
+** included, so it never matches a keyword. */
+static const char *readName(const char *z, int *pn){
+  if( z[0]=='`' ){
+    const char *zEnd = strchr(z+1, '`');
+    *pn = zEnd ? (int)(zEnd + 1 - z) : 0;
+    return z;
+  }
+  return readIdent(z, pn);
+}
+
 /*
 ** z points just after a leading WITH. Return 1 if what follows is an SQL
 ** common table expression, "WITH [RECURSIVE] name [(columns)] AS
@@ -340,7 +351,7 @@ int sqlite3CypherSniffDialect(const char *zSql){
     if( n2>0 && icmp(id2,n2,"INDEX") ){
       const char *z3 = skipTriviaForward(z2 + n2);
       int n3;
-      const char *id3 = readIdent(z3, &n3);
+      const char *id3 = readName(z3, &n3);
       if( n3==0 || icmp(id3,n3,"IF") ) return 0;
       z3 = skipTriviaForward(z3 + n3);
       id3 = readIdent(z3, &n3);
@@ -393,7 +404,7 @@ int sqlite3CypherSniffDialect(const char *zSql){
         for(k=0; k<6; k++){
           const char *id3;
           z3 = skipTriviaForward(z3);
-          id3 = readIdent(z3, &n3);
+          id3 = readName(z3, &n3);
           if( n3==0 ) return 0;
           if( icmp(id3,n3,"FOR") ) return 1;
           if( icmp(id3,n3,"ON") ) return 0;
