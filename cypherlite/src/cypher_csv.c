@@ -17,8 +17,8 @@
 ** Reading files from a query is off until the application names a
 ** directory, because a query may be built from untrusted input. No SQL or
 ** Cypher text can name it: only the C function cypherlite_set_import_dir()
-** (see cypher.h) or the environment variable CYPHERLITE_IMPORT_DIR, read
-** when a connection opens. Only file: URLs are read, as paths relative to
+** (see cypher.h). The cypherlite shell also reads the environment variable
+** CYPHERLITE_IMPORT_DIR (cypher_shell.c); the library does not. Only file: URLs are read, as paths relative to
 ** that directory (file:///a.csv is <dir>/a.csv). The file is opened first
 ** and then checked: what was opened must be a regular file whose canonical
 ** path, with symbolic links resolved, is inside the directory. The table
@@ -231,7 +231,8 @@ static FILE *csvOpenFile(const char *zDir, const char *zPath, const char *zUrl,
   }
 #else
   struct stat st;
-  int flags = O_RDONLY | O_NONBLOCK;   /* do not wait on a FIFO */
+  /* Do not wait on a FIFO, nor let a terminal become the controlling one. */
+  int flags = O_RDONLY | O_NONBLOCK | O_NOCTTY;
   int fd;
 # ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
@@ -265,6 +266,35 @@ static FILE *csvOpenFile(const char *zDir, const char *zPath, const char *zUrl,
   }
   return in;
 }
+
+#ifdef _WIN32
+/* 1 if a component of path zRel ('/'-separated) is a DOS device name, such
+** as CON or com1.csv: Windows opens the device, whatever the directory. */
+static int csvDosDevice(const char *zRel){
+  static const char *const azDev[] = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", 0};
+  const char *z = zRel;
+  while( *z ){
+    const char *zEnd = strchr(z, '/');
+    int n = zEnd ? (int)(zEnd - z) : (int)strlen(z);
+    int m = 0, k;
+    /* the name before any extension, without trailing spaces and dots */
+    while( m<n && z[m]!='.' ) m++;
+    while( m>0 && (z[m-1]==' ' || z[m-1]=='.') ) m--;
+    for(k=0; azDev[k]; k++){
+      if( (int)strlen(azDev[k])==m && sqlite3_strnicmp(z, azDev[k], m)==0 ) return 1;
+    }
+    /* COM0-9 and LPT0-9, also with a superscript 1, 2 or 3 (in UTF-8) */
+    if( (m==4 || m==5) && (sqlite3_strnicmp(z, "COM", 3)==0 || sqlite3_strnicmp(z, "LPT", 3)==0)
+     && ((m==4 && z[3]>='0' && z[3]<='9')
+      || (m==5 && z[3]=='\xC2' && (z[4]=='\xB9' || z[4]=='\xB2' || z[4]=='\xB3'))) ){
+      return 1;
+    }
+    z += n;
+    if( *z=='/' ) z++;
+  }
+  return 0;
+}
+#endif
 
 static int csvHex(int c){
   if( c>='0' && c<='9' ) return c - '0';
@@ -357,6 +387,14 @@ static FILE *csvOpenUrl(const char *zDir, const char *zUrl, char **pzErr){
     *pzErr = sqlite3_mprintf(CSV_ERR "Cannot load from URL '%s': no file name", zUrl);
     return 0;
   }
+#ifdef _WIN32
+  if( csvDosDevice(zRel) ){
+    sqlite3_free(zRel);
+    *pzErr = sqlite3_mprintf(CSV_ERR "Cannot load from URL '%s': it names a Windows device",
+                             zUrl);
+    return 0;
+  }
+#endif
 
   zJoin = sqlite3_mprintf("%s/%s", zDir, zRel);
   sqlite3_free(zRel);
@@ -383,36 +421,16 @@ int cypherCsvSetImportDir(sqlite3 *db, const char *zDir, char **pzErr){
     *pzErr = sqlite3_mprintf("Cypherlite is not initialized on this connection");
     return SQLITE_MISUSE;
   }
-  if( zDir ){
-    zCanon = csvCanonicalDir(zDir);
-    if( zCanon==0 ){
-      *pzErr = sqlite3_mprintf("not a directory: %s", zDir);
-      return SQLITE_CANTOPEN;
-    }
-  }
+  if( zDir ) zCanon = csvCanonicalDir(zDir);
+  /* On failure, fail closed: LOAD CSV is off, not left at an older
+  ** directory that the caller meant to replace. */
   sqlite3_free(pConn->zImportDir);
   pConn->zImportDir = zCanon;
-  pConn->bImportDirBad = 0;
+  if( zDir && zCanon==0 ){
+    *pzErr = sqlite3_mprintf("not a directory: %s", zDir);
+    return SQLITE_CANTOPEN;
+  }
   return SQLITE_OK;
-}
-
-/* At connection setup: the import directory from CYPHERLITE_IMPORT_DIR,
-** if that is set. A value that is not a directory leaves LOAD CSV off, and
-** its error then says why. */
-void cypherCsvInitConn(sqlite3 *db){
-  CypherConn *pConn = cypherConnGet(db);
-  char *zDir = 0, *zErr = 0;
-#ifdef _WIN32
-  const wchar_t *w = _wgetenv(L"CYPHERLITE_IMPORT_DIR");
-  if( w && w[0] ) zDir = csvFromWide(w);
-#else
-  const char *z = getenv("CYPHERLITE_IMPORT_DIR");
-  if( z && z[0] ) zDir = sqlite3_mprintf("%s", z);
-#endif
-  if( pConn==0 || zDir==0 ) return;
-  if( cypherCsvSetImportDir(db, zDir, &zErr)!=SQLITE_OK ) pConn->bImportDirBad = 1;
-  sqlite3_free(zErr);
-  sqlite3_free(zDir);
 }
 
 /* ------------------------------------------------------------------ */
@@ -840,13 +858,10 @@ static int csvFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
   csvReset(c);
   if( argc!=3 ) return csvError(c, "cypher_csv_rows(): expected 3 arguments");
   if( pConn==0 || pConn->zImportDir==0 ){
-    if( pConn && pConn->bImportDirBad ){
-      return csvError(c, CSV_ERR "LOAD CSV is disabled: the environment variable"
-                      " CYPHERLITE_IMPORT_DIR does not name a directory");
-    }
     return csvError(c, CSV_ERR "LOAD CSV is disabled on this connection. To let it read"
-                    " the files in a directory, set the environment variable"
-                    " CYPHERLITE_IMPORT_DIR or call cypherlite_set_import_dir() from the application");
+                    " the files in a directory, the application calls"
+                    " cypherlite_set_import_dir(); in the cypherlite shell, set the"
+                    " environment variable CYPHERLITE_IMPORT_DIR");
   }
   if( sqlite3_value_type(argv[0])!=SQLITE_TEXT ){
     return csvError(c, "TypeError: LOAD CSV FROM expects a string URL");

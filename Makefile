@@ -97,8 +97,10 @@ $(CYPHER_BLD)/cypherlite.o: $(CYPHER_BLD)/cypherlite.c
 $(CYPHER_BLD)/cypherlite.pic.o: $(CYPHER_BLD)/cypherlite.c
 	$(CC_CYPHER) -fPIC -c $< -o $@
 
+# The shell calls cypherliteShellInit() (cypher_shell.c, linked into the
+# shell only) to start up.
 $(CYPHER_BLD)/shell.o: $(CYPHER_BLD)/cypherlite.c
-	$(CC_CYPHER) -c $(SQLITE_BLD)/shell.c -o $@
+	$(CC_CYPHER) -DSQLITE_SHELL_INIT_PROC=cypherliteShellInit -c $(SQLITE_BLD)/shell.c -o $@
 
 $(CYPHER_BLD)/cypher_temporal.o $(CYPHER_BLD)/cypher_temporal.pic.o: $(CYPHER_SRC)/cypher_tzdata.h
 
@@ -108,7 +110,7 @@ $(CYPHER_BLD)/%.o: $(CYPHER_SRC)/%.c $(CYPHER_HDR) $(CYPHER_BLD)/cypherlite.c
 $(CYPHER_BLD)/%.pic.o: $(CYPHER_SRC)/%.c $(CYPHER_HDR) $(CYPHER_BLD)/cypherlite.c
 	$(CC_CYPHER) -fPIC -c $< -o $@
 
-$(CYPHER_BLD)/cypherlite: $(CYPHER_BLD)/shell.o $(CYPHER_BLD)/cypherlite.o $(CYPHER_OBJ)
+$(CYPHER_BLD)/cypherlite: $(CYPHER_BLD)/shell.o $(CYPHER_BLD)/cypher_shell.o $(CYPHER_BLD)/cypherlite.o $(CYPHER_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 $(CYPHER_BLD)/libcypherlite.a: $(CYPHER_BLD)/cypherlite.o $(CYPHER_OBJ)

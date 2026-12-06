@@ -429,7 +429,6 @@ struct CypherConn {
   /* The directory LOAD CSV may read files from, as a canonical absolute
   ** path, or NULL while LOAD CSV is disabled (see cypher_csv.c). */
   char *zImportDir;
-  int bImportDirBad;  /* CYPHERLITE_IMPORT_DIR is set but not a directory */
 };
 
 /*
@@ -455,7 +454,6 @@ int cypherTemporalComponent(sqlite3_context *ctx, sqlite3_value *v, const char *
 /* LOAD CSV (cypher_csv.c). */
 int cypherCsvRegister(sqlite3 *db);
 int cypherCsvSetImportDir(sqlite3 *db, const char *zDir, char **pzErr);
-void cypherCsvInitConn(sqlite3 *db);
 
 /*
 ** Identifier validator. Cypher allows letters, digits, and underscores

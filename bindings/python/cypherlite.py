@@ -224,9 +224,13 @@ class Connection:
 
     def set_import_dir(self, path):
         """Let LOAD CSV read the files in directory `path` on this connection
-        (as file:///name URLs), or turn LOAD CSV off with None. It is off
-        unless CYPHERLITE_IMPORT_DIR names a directory when the connection
-        opens; no query can turn it on."""
+        (as file:///name URLs), or turn LOAD CSV off with None. It is off on
+        a new connection, and no query can turn it on. If `path` is not a
+        directory, this raises Error and LOAD CSV is off, whatever directory
+        was set before. (CYPHERLITE_IMPORT_DIR applies to the cypherlite
+        shell only, not to this binding.)"""
+        if not self._db:
+            raise Error("connection is closed")
         arg = None if path is None else os.fsencode(path)
         if _library().cypherlite_set_import_dir(self._db, arg) != SQLITE_OK:
             raise self._error()

@@ -1,10 +1,11 @@
 # 2026 December 5
 #
 # Tests for LOAD CSV: reading CSV files into rows, and the import
-# directory that the application must name (with the environment variable
-# CYPHERLITE_IMPORT_DIR, or the C function cypherlite_set_import_dir())
-# before a query may read any file. The Python binding's tests cover the C
-# function.
+# directory that must be named before a query may read any file. These
+# tests run the cypherlite shell, which takes it from the environment
+# variable CYPHERLITE_IMPORT_DIR; the Python binding's tests cover the C
+# function cypherlite_set_import_dir() and show that the library itself
+# ignores the variable.
 
 set testdir [file dirname $argv0]
 source $testdir/tester.tcl
@@ -44,7 +45,7 @@ unset -nocomplain ::env(CYPHERLITE_IMPORT_DIR)
 # --- Off by default ----------------------------------------------------------------------
 do_catchsql_test loadcsv-1.0 {
   LOAD CSV FROM 'file:///people.csv' AS r RETURN r;
-} {1 {ExternalResourceFailed: LOAD CSV is disabled on this connection. To let it read the files in a directory, set the environment variable CYPHERLITE_IMPORT_DIR or call cypherlite_set_import_dir() from the application}}
+} {1 {ExternalResourceFailed: LOAD CSV is disabled on this connection. To let it read the files in a directory, the application calls cypherlite_set_import_dir(); in the cypherlite shell, set the environment variable CYPHERLITE_IMPORT_DIR}}
 
 # No SQL or Cypher text can turn it on: an application may paste untrusted
 # input into a query, and one string may hold several statements.
@@ -69,11 +70,12 @@ do_catchsql_test loadcsv-1.5 {
   LOAD CSV FROM 'file:///people.csv' AS r RETURN r;
 } {/^1 {ExternalResourceFailed: LOAD CSV is disabled on this connection\..*}$/}
 
-# CYPHERLITE_IMPORT_DIR must name a directory.
+# CYPHERLITE_IMPORT_DIR must name a directory: otherwise the shell cannot
+# open the database, so the mistake is seen.
 set ::env(CYPHERLITE_IMPORT_DIR) [file normalize outside.csv]
 do_catchsql_test loadcsv-1.6 {
   LOAD CSV FROM 'file:///people.csv' AS r RETURN r;
-} {1 {ExternalResourceFailed: LOAD CSV is disabled: the environment variable CYPHERLITE_IMPORT_DIR does not name a directory}}
+} {/^1 {unable to open database "test.db": automatic extension loading failed: CYPHERLITE_IMPORT_DIR: not a directory: .*outside.csv}$/}
 
 # From here on, ./import is the import directory.
 set ::env(CYPHERLITE_IMPORT_DIR) $importDir

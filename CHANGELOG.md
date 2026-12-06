@@ -16,9 +16,10 @@ Each release's binaries for Windows and Linux are on the
 - `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
   files (RFC 4180 quoting) as lists or maps of strings. It is off by
   default, and no query can turn it on: the application names a directory
-  with the environment variable `CYPHERLITE_IMPORT_DIR`, the C function
-  `cypherlite_set_import_dir()` or Python's `Connection.set_import_dir()`,
-  and queries may then read `file:` URLs inside that directory only.
+  with the C function `cypherlite_set_import_dir()` or Python's
+  `Connection.set_import_dir()` (the `cypherlite` shell, and so the Node.js
+  binding, reads the environment variable `CYPHERLITE_IMPORT_DIR`), and
+  queries may then read `file:` URLs inside that directory only.
 
 ## [0.2.0] - 2026-12-05
 

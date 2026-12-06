@@ -141,11 +141,26 @@ class LoadCsvTest(unittest.TestCase):
         with self.assertRaisesRegex(cypherlite.Error, "not a directory"):
             self.db.set_import_dir(self.secret)
 
-    def test_environment_variable(self):
+    def test_bad_directory_fails_closed(self):
+        self.db.set_import_dir(self.dir)
+        self.assertEqual(len(self.load("file:///people.csv")), 2)
+        with self.assertRaisesRegex(cypherlite.Error, "not a directory"):
+            self.db.set_import_dir(os.path.join(self.tmp.name, "missing"))
+        self.assertDisabled()
+
+    def test_closed_connection(self):
+        db = cypherlite.connect(":memory:")
+        db.close()
+        with self.assertRaisesRegex(cypherlite.Error, "connection is closed"):
+            db.set_import_dir(self.dir)
+        # The C function refuses a NULL connection rather than crash.
+        self.assertNotEqual(cypherlite._library().cypherlite_set_import_dir(None, None), 0)
+
+    def test_environment_variable_is_ignored(self):
+        # CYPHERLITE_IMPORT_DIR is for the cypherlite shell only: a program
+        # using the library is not affected by its environment.
         os.environ["CYPHERLITE_IMPORT_DIR"] = self.dir
         with cypherlite.connect(":memory:") as db:
-            self.assertEqual(len(db.execute("LOAD CSV FROM 'file:///people.csv' AS r RETURN r")), 2)
-            db.set_import_dir(None)          # the C API wins
             with self.assertRaisesRegex(cypherlite.Error, "disabled"):
                 db.execute("LOAD CSV FROM 'file:///people.csv' AS r RETURN r")
 
@@ -161,12 +176,11 @@ class LoadCsvTest(unittest.TestCase):
         with self.assertRaisesRegex(cypherlite.Error, "Unknown function"):
             self.db.execute("RETURN cypher_import_dir('/') AS d")
         plan = self.db.execute("EXPLAIN CREATE (n)")
-        tokens = [str(r[4]) for r in plan if isinstance(r[4], str) and len(r[4]) == 32]
+        tokens = [r["p4"] for r in plan if r["opcode"] == "String8" and len(str(r["p4"])) == 32]
+        self.assertTrue(tokens, "EXPLAIN shows no cypher_exec token; update this test")
         for tok in tokens:
-            try:
+            with self.assertRaises(cypherlite.Error):
                 self.db.execute("RETURN cypher_exec('" + tok + "', \"SELECT cypher_import_dir('/')\") AS r")
-            except cypherlite.Error:
-                pass
         self.assertDisabled()
 
 

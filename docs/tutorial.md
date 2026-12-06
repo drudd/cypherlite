@@ -1750,13 +1750,15 @@ Cypher's `LOAD CSV` reads a CSV file into rows, one per line. Reading files
 from a query is off by default, because an application may run queries that
 contain untrusted input. For the same reason no SQL or Cypher statement can
 turn it on: the program that opens the database names the directory that
-queries may read from. In the shell (or for the Node.js binding, which runs
-the shell), set the environment variable `CYPHERLITE_IMPORT_DIR`:
+queries may read from. In the `cypherlite` shell, set the environment
+variable `CYPHERLITE_IMPORT_DIR` when you start it (this also works for the
+Node.js binding, which runs the shell):
 
 ```sh
 CYPHERLITE_IMPORT_DIR=/home/me/bookclub-import ./build/cypherlite/cypherlite bookclub.db
 ```
 
+Only the shell reads that variable; the library ignores its environment.
 From Python, call `db.set_import_dir("/home/me/bookclub-import")`
 (`set_import_dir(None)` turns it off), and from C,
 `cypherlite_set_import_dir(db, "/home/me/bookclub-import")`, declared in

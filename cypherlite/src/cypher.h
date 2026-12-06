@@ -71,11 +71,12 @@ int sqlite3CypherExplainPrefix(const char *zSql);
 
 /*
 ** Let Cypher's LOAD CSV on connection db read the files in directory zDir
-** (as file:///name URLs), or turn LOAD CSV off if zDir is NULL. It is off
-** unless the environment variable CYPHERLITE_IMPORT_DIR names a directory
-** when the connection opens; this call overrides that. Returns SQLITE_OK,
-** or an error code with the message in sqlite3_errmsg(db) if zDir is not
-** a directory.
+** (as file:///name URLs), or turn LOAD CSV off if zDir is NULL. LOAD CSV
+** is off on every new connection. Returns SQLITE_OK, or an error code with
+** the message in sqlite3_errmsg(db) if zDir is not a directory; LOAD CSV
+** is then off, whatever directory was set before. (The cypherlite shell
+** calls this for the environment variable CYPHERLITE_IMPORT_DIR; the
+** library itself never reads the environment.)
 **
 ** There is deliberately no SQL or Cypher way to do this: applications may
 ** run queries that contain untrusted input, and such a query must not be
