@@ -11,9 +11,6 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
-### Fixed
-
-- String literals decode `\uXXXX` and `\UXXXXXXXX` escapes and reject invalid ones.
 ### Added
 
 - `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
@@ -29,6 +26,7 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- String literals decode `\uXXXX` and `\UXXXXXXXX` escapes and reject invalid ones.
 - A quantifier or list comprehension that applies `%` to a variable over a
   literal list of strings and booleans raises
   `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires,
