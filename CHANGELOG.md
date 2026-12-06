@@ -11,6 +11,12 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- A quantifier or list comprehension that applies `%` to a variable over a
+  literal list of strings and booleans raises
+  `SyntaxError: InvalidArgumentType` at compile time, as openCypher requires,
+  also where that `%` would never be evaluated.
 ### Added
 
 - `DELETE` and `DETACH DELETE` accept any expression that holds a node, a

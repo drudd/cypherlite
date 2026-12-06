@@ -1,8 +1,8 @@
 # Minimum passing counts per conformance suite. See all.tcl.
 # The TCK and Neo4j manual use randomized fixtures. Their latest runs passed
-# 3792 and 778 respectively. Keep the existing margins of six and four.
+# 3796 and 778 respectively. Keep the existing margins of six and four.
 opencypher9 245
-tck 3786
+tck 3790
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
 corpus/apache-age 2136
