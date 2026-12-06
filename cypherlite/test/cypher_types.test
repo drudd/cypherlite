@@ -156,11 +156,16 @@ do_execsql_test types-6.2 {
   SELECT sql FROM sqlite_schema WHERE name = 'index_LINK_weight_kind';
 } {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind')) WHERE type = 'LINK'}}
 
-# Covering type-first relationship lookup index and directed vertex-centric indexes.
+# Covering type-first relationship lookup index, O(1) cypher_counts store,
+# and directed vertex-centric indexes.
 do_test types-6.2.1 {
-  set plan [execsql {EXPLAIN QUERY PLAN MATCH ()-[r:LINK]->() RETURN count(r);}]
-  string match {*COVERING INDEX cypher_edges_type*} $plan
-} {1}
+  set pType [execsql {EXPLAIN QUERY PLAN MATCH (a)-[r:LINK]->(b) RETURN id(a), id(b);}]
+  set pCntE [execsql {EXPLAIN QUERY PLAN MATCH ()-[r:LINK]->() RETURN count(r);}]
+  set pCntN [execsql {EXPLAIN QUERY PLAN MATCH (i:Item) RETURN count(i);}]
+  list [string match {*COVERING INDEX cypher_edges_type*} $pType] \
+       [string match {*cypher_counts*} $pCntE] \
+       [string match {*cypher_counts*} $pCntN]
+} {1 1 1}
 
 do_execsql_test types-6.2.2 {
   CREATE INDEX vc_out FOR ()-[r:EVENT]->() ON (r.ts);
@@ -828,5 +833,32 @@ do_execsql_test types-17.6 {
 do_execsql_test types-17.7 {
   RETURN {_temporal: '2020-01-01', x: 1} AS m, valueType({_temporal: 'x', y: 2}) AS t;
 } {{{"_temporal":"2020-01-01","x":1}} {MAP NOT NULL}}
+
+# O(1) cypher_counts metadata store stays in sync across Cypher and raw SQL writes.
+do_execsql_test types-18.0 {
+  .open :memory:
+  MATCH (n) RETURN count(n);
+  MATCH (n:Doc) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  CREATE (a:Doc {k:1}), (b:Doc:Extra {k:2}), (a)-[:CITES]->(b), (b)-[:LINKS]->(a);
+  MATCH (n) RETURN count(*);
+  MATCH (n:Doc) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(*);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  MATCH (a:Doc {k:1}) SET a:Extra;
+  MATCH (b:Doc {k:2}) REMOVE b:Doc;
+  MATCH (n:Doc) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  UPDATE cypher_edges SET type = 'CITES' WHERE type = 'LINKS';
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  MATCH ()-[r:LINKS]->() RETURN count(r);
+  MATCH (a {k:1}) DETACH DELETE a;
+  MATCH (n) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+} {0 0 0 0 2 2 1 2 1 1 2 2 0 1 1 0 0}
 
 finish_test

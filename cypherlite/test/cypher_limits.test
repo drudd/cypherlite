@@ -293,4 +293,27 @@ do_execsql_test limits-5.10 {
   RETURN valueType(x) ORDER BY coalesce(x, null);
 } {{STRING NOT NULL} {BOOLEAN NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {FLOAT NOT NULL} NULL}
 
+# Nested expressions wrapping bare aggregates (count(*), sum(1)) stay linear
+# and keep exact outer-query aggregation semantics on both empty and non-empty
+# inputs.
+set q_agg_lc   "MATCH (n) RETURN [nest {[x IN } {[count(*)]} { | x]} 16] AS r"
+set q_agg_case "MATCH (n) RETURN [nest {CASE } {count(*)} { WHEN 0 THEN 0 WHEN 3 THEN 3 ELSE -1 END} 16] AS r"
+do_execsql_test limits-5.11 "
+  .open :memory:
+  SELECT length(cypher_sql('$q_agg_lc')) < 8192,
+         length(cypher_sql('$q_agg_case')) < 8192;
+  $q_agg_lc;
+  $q_agg_case;
+  CREATE (:A), (:A), (:A);
+  $q_agg_lc;
+  $q_agg_case;
+" {1 1 {[0]} 0 {[3]} 3}
+
+do_execsql_test limits-5.12 {
+  .open :memory:
+  MATCH (n) RETURN reduce(s = 0, x IN [count(*), sum(1)] | s + x);
+  CREATE (:A), (:A);
+  MATCH (n) RETURN reduce(s = 0, x IN [count(*), sum(1)] | s + x);
+} {0 4}
+
 finish_test

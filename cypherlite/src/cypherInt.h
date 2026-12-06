@@ -472,6 +472,7 @@ typedef struct CypherConn CypherConn;
 struct CypherConn {
   int bSchemaReady;
   int bLabelTable;    /* cypher_node_labels exists (see cypher_storage.c) */
+  int bCountsTable;   /* cypher_counts exists and is populated */
   int iSchemaCookie;  /* schema version that zPropCols and aIdx were read at */
   char *zPropCols;    /* ",n:key,r:key," for each prop_<key> generated column */
   CypherIdx *aIdx;    /* cached indexes on cypher_nodes and cypher_edges */

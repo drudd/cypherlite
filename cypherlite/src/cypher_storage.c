@@ -73,6 +73,60 @@ static const char *const kLabels[] = {
   0
 };
 
+/*
+** cypher_counts maintains O(1) exact counts for:
+**   ('N', '')    -> total nodes
+**   ('L', label) -> nodes with label (via cypher_node_labels)
+**   ('E', '')    -> total directed edges
+**   ('T', type)  -> directed edges of type
+** Triggers keep it in sync across both Cypher and raw SQL writes.
+*/
+static const char *const kCounts[] = {
+  "CREATE TABLE IF NOT EXISTS cypher_counts("
+    "kind TEXT NOT NULL,"
+    "key TEXT NOT NULL,"
+    "cnt INTEGER NOT NULL,"
+    "PRIMARY KEY(kind, key)"
+  ") WITHOUT ROWID",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_node_ins AFTER INSERT ON cypher_nodes BEGIN"
+    " INSERT INTO cypher_counts(kind,key,cnt) VALUES('N','',1)"
+    " ON CONFLICT(kind,key) DO UPDATE SET cnt = cnt + 1;"
+  " END",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_node_del AFTER DELETE ON cypher_nodes BEGIN"
+    " UPDATE cypher_counts SET cnt = cnt - 1 WHERE kind='N' AND key='';"
+  " END",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_lbl_ins AFTER INSERT ON cypher_node_labels BEGIN"
+    " INSERT INTO cypher_counts(kind,key,cnt) VALUES('L',NEW.label,1)"
+    " ON CONFLICT(kind,key) DO UPDATE SET cnt = cnt + 1;"
+  " END",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_lbl_del AFTER DELETE ON cypher_node_labels BEGIN"
+    " UPDATE cypher_counts SET cnt = cnt - 1 WHERE kind='L' AND key=OLD.label;"
+  " END",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_edge_ins AFTER INSERT ON cypher_edges BEGIN"
+    " INSERT INTO cypher_counts(kind,key,cnt) VALUES('E','',1),('T',NEW.type,1)"
+    " ON CONFLICT(kind,key) DO UPDATE SET cnt = cnt + 1;"
+  " END",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_edge_del AFTER DELETE ON cypher_edges BEGIN"
+    " UPDATE cypher_counts SET cnt = cnt - 1"
+    " WHERE (kind='E' AND key='') OR (kind='T' AND key=OLD.type);"
+  " END",
+
+  "CREATE TRIGGER IF NOT EXISTS cypher_counts_edge_upd AFTER UPDATE OF type ON cypher_edges"
+  " WHEN OLD.type <> NEW.type BEGIN"
+    " UPDATE cypher_counts SET cnt = cnt - 1 WHERE kind='T' AND key=OLD.type;"
+    " INSERT INTO cypher_counts(kind,key,cnt) VALUES('T',NEW.type,1)"
+    " ON CONFLICT(kind,key) DO UPDATE SET cnt = cnt + 1;"
+  " END",
+
+  0
+};
+
 /* Read the integer returned by a single-row query. */
 static int queryInt(sqlite3 *db, const char *zSql, int *pValue){
   sqlite3_stmt *pStmt = 0;
@@ -112,9 +166,13 @@ int cypherEnsureSchema(sqlite3 *db){
         "  'cypher_edges_src','cypher_edges_dst','cypher_edges_type',"
         "  'cypher_node_labels','cypher_node_labels_node',"
         "  'cypher_nodes_labels_ins','cypher_nodes_labels_upd',"
-        "  'cypher_nodes_labels_del')", &n);
+        "  'cypher_nodes_labels_del',"
+        "  'cypher_counts','cypher_counts_node_ins','cypher_counts_node_del',"
+        "  'cypher_counts_lbl_ins','cypher_counts_lbl_del',"
+        "  'cypher_counts_edge_ins','cypher_counts_edge_del',"
+        "  'cypher_counts_edge_upd')", &n);
   if( rc!=SQLITE_OK ) return rc;
-  if( n==11 ){
+  if( n==19 ){
     rc = queryInt(db, "SELECT EXISTS(SELECT 1 FROM cypher_meta"
         " WHERE key='schema_version' AND CAST(value AS INTEGER)>=3)", &ready);
     if( rc!=SQLITE_OK ) return rc;
@@ -156,6 +214,9 @@ int cypherEnsureSchema(sqlite3 *db){
     for(i=0; rc==SQLITE_OK && kLabels[i]; i++){
       rc = sqlite3_exec(db, kLabels[i], 0, 0, 0);
     }
+    for(i=0; rc==SQLITE_OK && kCounts[i]; i++){
+      rc = sqlite3_exec(db, kCounts[i], 0, 0, 0);
+    }
     if( rc==SQLITE_OK && !bHaveLabels ){
       rc = sqlite3_exec(db,
         "DELETE FROM cypher_node_labels;"
@@ -164,6 +225,12 @@ int cypherEnsureSchema(sqlite3 *db){
     }
     if( rc==SQLITE_OK ){
       rc = sqlite3_exec(db,
+        "DELETE FROM cypher_counts;"
+        "INSERT INTO cypher_counts(kind,key,cnt)"
+        " SELECT 'N','',count(*) FROM cypher_nodes"
+        " UNION ALL SELECT 'L',label,count(*) FROM cypher_node_labels GROUP BY label"
+        " UNION ALL SELECT 'E','',count(*) FROM cypher_edges"
+        " UNION ALL SELECT 'T',type,count(*) FROM cypher_edges GROUP BY type;"
         "UPDATE cypher_meta SET value='3' WHERE key='schema_version'"
         " AND CAST(value AS INTEGER)<3", 0, 0, 0);
     }
@@ -181,6 +248,7 @@ int cypherEnsureSchema(sqlite3 *db){
       if( queryInt(db, "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
           " ('cypher_nodes','cypher_edges')", &n)!=SQLITE_OK || n!=2 ) return rc;
       pConn->bLabelTable = bHaveLabels;
+      pConn->bCountsTable = 0;
       pConn->bSchemaReady = sqlite3_get_autocommit(db) && !outerWrite
                          && sqlite3_db_readonly(db, "main")==1;
       return SQLITE_OK;
@@ -192,6 +260,7 @@ int cypherEnsureSchema(sqlite3 *db){
   pConn->bSchemaReady = sqlite3_get_autocommit(db) && !outerWrite
                      && (ready || sqlite3_db_readonly(db, "main")==1);
   pConn->bLabelTable = ready;
+  pConn->bCountsTable = ready;
   return SQLITE_OK;
 }
 
