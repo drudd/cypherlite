@@ -7,7 +7,9 @@
 # runs for every query, registers readfile(), writefile(), realpath(),
 # edit() (runs a program) and sha3_query() (runs an SQL string), and
 # load_extension() loads native code. cypher_exec() runs any SQL given the
-# connection's token, which EXPLAIN shows.
+# connection's token, which EXPLAIN shows. The shell_*() helpers reveal the
+# user, host and paths or write to the output. Functions registered
+# SQLITE_DIRECTONLY, such as cypher_sql(), are refused as well.
 
 set testdir [file dirname $argv0]
 source $testdir/tester.tcl
@@ -28,6 +30,11 @@ foreach {call name} {
   {sha1_query('SELECT 1')}                     sha1_query
   {sha3_query('SELECT 1')}                     sha3_query
   {cypher_exec('0123456789abcdef0123456789abcdef', 'SELECT 1')} cypher_exec
+  {shell_prompt_test('/u@/h /f')}              shell_prompt_test
+  {shell_temp_filename('x')}                   shell_temp_filename
+  {shell_putsnl('x')}                          shell_putsnl
+  {usleep(1000)}                               usleep
+  {cypher_sql('RETURN 1')}                     cypher_sql
 } {
   do_catchsql_test unsafe-1.$n "RETURN $call AS r;" \
     [list 1 "SyntaxError: Unknown function '$name'"]

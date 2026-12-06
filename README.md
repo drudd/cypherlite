@@ -477,7 +477,8 @@ with a dotted name can be called as a user-defined function (the
 reference's examples `org.opencypher.function.example.join()` and
 `longestString()` are built in). SQL functions that reach outside the
 database, such as `load_extension()` and the shell's `readfile()`,
-`writefile()` and `edit()`, cannot be called from Cypher. A query may start with `PROFILE`, which
+`writefile()` and `edit()`, cannot be called from Cypher. A query may
+start with `PROFILE`, which
 runs it and returns its rows. It adds schema commands: `CREATE INDEX ... FOR (n:Label) ON
 (n.prop)`, `CREATE CONSTRAINT ... REQUIRE n.prop IS UNIQUE`, and `CREATE
 PROPERTY COLUMN`. See

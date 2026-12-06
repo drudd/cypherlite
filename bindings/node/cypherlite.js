@@ -76,9 +76,18 @@ class Database {
   query(text, params = {}) {
     const args = [this.file, '-json', '-bail', '-cmd', '.parameter init'];
     for (const [name, value] of Object.entries(params)) {
+      /* The name goes into a dot-command as is (the value is encoded), so
+       * a quote in it could end the command early and run SQL. */
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new CypherliteError(`invalid parameter name: ${JSON.stringify(name)}`);
+      }
       args.push('-cmd', `.parameter set $${name} ${sqlLiteral(value)}`);
     }
-    args.push(text);
+    /* The shell reads an argument that starts with '.' as a dot-command
+     * (.shell runs a program), one that starts with '-' as an option, and
+     * one that names a .sql or .txt file as a script to run. A leading
+     * newline keeps the text a query; SQL and Cypher ignore it. */
+    args.push('\n' + text);
     const r = spawnSync(this.shell, args, { encoding: 'utf8', maxBuffer: 1 << 30 });
     if (r.error) throw r.error;
     if (r.status !== 0) {

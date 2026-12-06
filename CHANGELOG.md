@@ -19,6 +19,10 @@ Each release's binaries for Windows and Linux are on the
   write files (`readfile()`, `writefile()`), run a program (`edit()`) or load
   native code (`load_extension()`), and through any connection it could run
   arbitrary SQL with `cypher_exec()` and the token that `EXPLAIN` shows.
+  Functions registered `SQLITE_DIRECTONLY` are refused as well.
+- The Node.js binding rejects parameter names that are not identifiers (a
+  quote in a name could run SQL in the shell) and no longer lets query text
+  run as a shell dot-command or script.
 
 ## [0.2.0] - 2026-12-05
 
