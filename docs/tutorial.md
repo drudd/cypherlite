@@ -1223,12 +1223,14 @@ MATCH (g:Genre) RETURN count(*) AS genres;
 ╰────────╯
 ```
 
-`MERGE` works on relationships too. File each book under its genre, once:
+`MERGE` files each book under its genre once. The path `p` refers to the
+book and its genre whether the relationship already exists or the query
+creates it. Counting these paths gives the number of books in each genre.
 
 ```cypher
 MATCH (b:Book), (g:Genre) WHERE b.genre = g.name
-MERGE (b)-[:IN_GENRE]->(g)
-RETURN g.name AS genre, count(b) AS books ORDER BY genre;
+MERGE p = (b)-[:IN_GENRE]->(g)
+RETURN g.name AS genre, count(p) AS books ORDER BY genre;
 ```
 
 ```text

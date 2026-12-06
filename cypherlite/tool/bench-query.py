@@ -1,5 +1,5 @@
-"""Time list reads and comparisons, projections, paths, writes over collected lists
-and the first graph write.
+"""Time list reads and comparisons, projections, paths, collected deletes,
+batched relationship merges and the first graph write.
 
 Run with Python 3. Set CYPHERLITE_LIB to select a different shared library.
 """
@@ -88,6 +88,22 @@ def benchmark_collected_delete():
           f"{median(samples[1:]):.3f} ms", flush=True)
 
 
+def benchmark_relationship_merge():
+    for n in (500, 2000):
+        times = []
+        for _ in range(5):
+            with cypherlite.connect(":memory:") as db:
+                db.execute("CREATE (:A), (:B)")
+                times.append(sample(db, """
+                    MATCH (a:A), (b:B) UNWIND range(1, $n) AS i
+                    MERGE (a)-[r:R {k:i}]->(b) RETURN count(r)
+                """, {"n": n}, n))
+                rows = db.execute("MATCH ()-[r:R]->() RETURN count(r), sum(r.k)")
+                if tuple(rows[0]) != (n, n * (n + 1) // 2):
+                    raise RuntimeError(f"Unexpected stored relationships: {rows!r}")
+        print(f"MERGE {n:,} distinct relationships: {median(times[1:]):.3f} ms", flush=True)
+
+
 def main():
     # Encode once so changes in Python's JSON encoder do not affect the timing.
     params = {"items": json.dumps(list(range(10_000)), separators=(",", ":"))}
@@ -113,6 +129,7 @@ def main():
         benchmark_comparisons(db)
         benchmark_paths(db)
     benchmark_collected_delete()
+    benchmark_relationship_merge()
 
     samples = []
     for _ in range(55):

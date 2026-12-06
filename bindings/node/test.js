@@ -25,6 +25,12 @@ test('values are decoded', () => {
   assert.deepStrictEqual(row, { t: true, l: [1, 'a', null], m: { k: 1.5 }, f: false });
 });
 
+test('numbered Cypher parameters bind by name', () => {
+  const db = freshDb();
+  assert.deepStrictEqual(db.query('RETURN $12 - $1 AS n', {1: 4, 12: 9}), [{n: 5}]);
+  assert.throws(() => db.query('RETURN 1', {'1abc': 2}), /invalid parameter name/);
+});
+
 test('lists as parameters', () => {
   const db = freshDb();
   db.query('UNWIND $rows AS row CREATE (:Item {n: row.n})', { rows: [{ n: 1 }, { n: 2 }] });

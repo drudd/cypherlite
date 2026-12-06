@@ -46,7 +46,8 @@ collected list and the first graph write on an in-memory database. The list
 comparisons use 32 pairs of 2,048-element lists that differ at the first or
 last element. The path benchmarks use a grid with an express edge and three
 cycles sharing a hub. The delete collects 2,000 nodes, unwinds the list and
-deletes each node.
+deletes each node. The relationship benchmarks merge 500 and 2,000 distinct
+edges between two existing nodes and check their count and property checksum.
 To compare builds on the same machine, set `CYPHERLITE_LIB` to each shared
 library's absolute path in turn. The script checks results and reports median
 query times after warm-up.

@@ -590,16 +590,30 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
    && nArg(e)==1 ){
     char *zMap;
     int bGuard = 0;
+    int bKeys = sqlite3_stricmp(zFn,"keys")==0;
+    const char *zArg = 0;
     if( isEntity(v0) ){
       zMap = tPrintf(t, "%s.properties", v0->zAlias);
       bGuard = deletedGuardBegin(t, o, v0);
     }else{
       char *x = exprSql(t, a0);
+      if( bKeys ){
+        zArg = x;
+        x = "k.arg";
+      }
       zMap = tPrintf(t, "coalesce(json_extract(%s,'$._props'),%s)", x, x);
     }
-    if( sqlite3_stricmp(zFn,"keys")==0 ){
-      cypherStrAppendf(o,
-        "(SELECT json_group_array(key) FROM json_each(%s))", zMap);
+    if( bKeys ){
+      /* An empty map has no keys; a missing map has a null result. Bind a
+      ** computed argument once, including when it is non-deterministic. */
+      if( zArg ){
+        cypherStrAppendf(o, "(SELECT (SELECT json_group_array(key) FROM json_each(%s))"
+                            " FROM (SELECT %s AS arg LIMIT 1 OFFSET 0) k WHERE k.arg IS NOT NULL)",
+                         zMap, zArg);
+      }else{
+        cypherStrAppendf(o, "(CASE WHEN %s IS NOT NULL THEN"
+                            " (SELECT json_group_array(key) FROM json_each(%s)) END)", zMap, zMap);
+      }
     }else{
       cypherStrAppendf(o, "json(%s)", zMap);
     }
@@ -3017,9 +3031,29 @@ static void compileUnwind(Translator *t, CypherClause *c){
     v = scopeAdd(t, c->zUnwindAlias, tPrintf(t, "%s.value", zU), VK_VALUE);
     if( v ) v->bNotNode = 1;
   }else{
-    char *x = exprSql(t, e);
+    char *x, *elem = tPrintf(t, "cypher_elem(%s.type,%s.value)", zU, zU);
+    int i, n = e && e->eOp==CYPH_EXPR_LIST && e->pList ? e->pList->nExpr : 0;
+    /* JSON has no temporal type. Pack computed elements before encoding a
+    ** literal list, just as WITH packs values that cross a subquery. */
+    for(i=0; i<n; i++){
+      CypherExpr *item = e->pList->apExpr[i];
+      if( item->eOp!=CYPH_EXPR_NULL && !isLit(item, "ifsblm") ) break;
+    }
+    if( i<n ){
+      CypherStr list;
+      cypherStrInit(&list);
+      cypherStrAppend(&list, "json_array(", -1);
+      for(i=0; i<n; i++){
+        cypherStrAppendf(&list, "%scypher_pack(%s)", i ? "," : "", exprSql(t, e->pList->apExpr[i]));
+      }
+      cypherStrAppend(&list, ")", 1);
+      x = strTake(t, &list);
+      elem = tPrintf(t, "cypher_unpack(%s)", elem);
+    }else{
+      x = exprSql(t, e);
+    }
     blkJoin(t, tPrintf(t, "json_each(cypher_list(%s)) %s", x, zU));
-    scopeAdd(t, c->zUnwindAlias, tPrintf(t, "cypher_elem(%s.type,%s.value)", zU, zU), VK_VALUE);
+    scopeAdd(t, c->zUnwindAlias, elem, VK_VALUE);
   }
   if( t->bWrite ) t->bDirty = 1;
 }
@@ -3082,6 +3116,67 @@ static int inList(const char *z, char **az, int n){
   return 0;
 }
 
+static void setItems(Translator*, CypherSetItem**, int, const char*);
+
+/* A repeated name in one new MERGE pattern denotes the same node.
+** Apply any extra predicates to that node on the rows that create it. */
+static void mergeRepeatedNode(Translator *t, CypherNodePat *first, CypherNodePat *n,
+                              const char *zSlot, const char *zFilter){
+  CypherSetItem item = {0}, *one = &item;
+  CypherExpr *props = n->pProps;
+  int k;
+  item.zVar = n->zVar;
+  item.eKind = 2;
+  for(k=0; k<n->nLabel; k++){
+    item.zLabel = n->azLabels[k];
+    if( !inList(item.zLabel, first->azLabels, first->nLabel) ) setItems(t, &one, 1, zFilter);
+  }
+  if( props && props->pList->nExpr ){
+    CypherStr check;
+    cypherStrInit(&check);
+    for(k=0; k<props->pList->nExpr; k++){
+      const char *key = props->azKeys[k];
+      const char *old = tPrintf(t, "cypher_get(prev.properties,'%q')", key);
+      cypherStrAppendf(&check,
+        "SELECT cypher_raise('ConstraintVerificationFailed: conflicting MERGE property `%q`')", key);
+      emitBlockFiltered(t, &check, tPrintf(t,
+        "(%s) AND EXISTS (SELECT 1 FROM cypher_nodes prev WHERE prev.id=%s"
+        " AND %s IS NOT NULL AND NOT cypher_eq(%s,%s))",
+        zFilter, zSlot, old, old, exprSql(t, props->pList->apExpr[k])));
+      cypherStrAppend(&check, "; ", -1);
+    }
+    cypherStrAppend(&t->script, strZ(&check), check.n);
+    cypherStrFree(&check);
+    item.eKind = 3;
+    item.pValue = props;
+    setItems(t, &one, 1, zFilter);
+  }
+}
+
+/* Bind a fixed-length path from the stored node and relationship ids. */
+static void bindStoredPath(Translator *t, const char *name, int nNode,
+                           const char **azA, const char **azR){
+  int j;
+  CypherStr nodes, rels;
+  cypherStrInit(&nodes);
+  cypherStrInit(&rels);
+  cypherStrAppend(&nodes, "json_array(", -1);
+  cypherStrAppend(&rels, "json_array(", -1);
+  for(j=0; j<nNode; j++){
+    cypherStrAppendf(&nodes, "%s%s", j ? "," : "", azA[j]);
+    if( j<nNode-1 ) cypherStrAppendf(&rels, "%s%s", j ? "," : "", azR[j]);
+  }
+  cypherStrAppend(&nodes, ")", 1);
+  cypherStrAppend(&rels, ")", 1);
+  Var *pv = scopeAdd(t, name, pathValue(t, azA[0], strZ(&nodes), strZ(&rels)), VK_VALUE);
+  if( pv ){
+    pv->bNotNode = 1;
+    pv->zPathLength = tPrintf(t, "(CASE WHEN %s IS NOT NULL THEN %d END)", azA[0], nNode-1);
+  }
+  cypherStrFree(&nodes);
+  cypherStrFree(&rels);
+}
+
 /*
 ** CREATE the patterns for each stored row passing zFilter. Variables
 ** named in azForce are created even though they are in scope (MERGE binds
@@ -3106,6 +3201,16 @@ static void createPatterns(Translator *t, CypherPattern **ap, int nPat,
       int bForce = inList(n->zVar, azForce, nForce);
       CypherStr ins;
       int k, iSlot;
+      if( bForce ){
+        for(k=0; k<j; k++){
+          if( pat->apNode[k]->zVar && strcmp(pat->apNode[k]->zVar, n->zVar)==0 ){
+            azA[j] = azA[k];
+            mergeRepeatedNode(t, pat->apNode[k], n, azA[j], zFilter);
+            break;
+          }
+        }
+        if( k<j ) continue;
+      }
       if( v && !bForce ){
         if( v->eKind!=VK_NODE ){
           cypherParseError(t->p, "Variable `%s` already declared", n->zVar);
@@ -3203,25 +3308,7 @@ static void createPatterns(Translator *t, CypherPattern **ap, int nPat,
       }
     }
     if( pat->zPathVar && !tFailed(t) ){
-      /* the path just created, from the ids in the slots */
-      CypherStr nodes, rels;
-      cypherStrInit(&nodes);
-      cypherStrInit(&rels);
-      cypherStrAppend(&nodes, "json_array(", -1);
-      cypherStrAppend(&rels, "json_array(", -1);
-      for(j=0; j<pat->nNode; j++){
-        cypherStrAppendf(&nodes, "%s%s", j ? "," : "", azA[j]);
-        if( j<pat->nNode-1 ) cypherStrAppendf(&rels, "%s%s", j ? "," : "", azR[j]);
-      }
-      cypherStrAppend(&nodes, ")", 1);
-      cypherStrAppend(&rels, ")", 1);
-      Var *pv = scopeAdd(t, pat->zPathVar, pathValue(t, azA[0], strZ(&nodes), strZ(&rels)), VK_VALUE);
-      if( pv ){
-        pv->bNotNode = 1;
-        pv->zPathLength = tPrintf(t, "(CASE WHEN %s IS NOT NULL THEN %d END)", azA[0], pat->nNode-1);
-      }
-      cypherStrFree(&nodes);
-      cypherStrFree(&rels);
+      bindStoredPath(t, pat->zPathVar, pat->nNode, azA, azR);
     }
   }
 }
@@ -3289,6 +3376,18 @@ static void setItems(Translator *t, CypherSetItem **ap, int n, const char *zFilt
         tmp.zVar = vr->zName;
         setItems(t, &pTmp, 1, zFilter);
       }
+      /* A materialized entity value still holds its old properties. Read
+      ** the updated entity by id for every row carrying this variable. */
+      if( v->iSlot>=0 ){
+        cypherStrAppendf(&t->script,
+          "UPDATE temp.cypher_rows AS s SET c%d = coalesce("
+          "(SELECT cypher_node(id,labels,properties) FROM cypher_nodes WHERE id=s.c%d),"
+          "(SELECT cypher_rel(id,type,src,dst,properties) FROM cypher_edges WHERE id=s.c%d),"
+          "s.c%d) WHERE s.c%d IS NOT NULL OR s.c%d IS NOT NULL; ",
+          v->iSlot, vn->iSlot, vr->iSlot, v->iSlot, vn->iSlot, vr->iSlot);
+      }
+      scopeDrop(t, vr);
+      scopeDrop(t, vn);
       continue;
     }
     if( !isEntity(v) || v->iSlot<0 ){
@@ -3547,14 +3646,12 @@ static void mergeNullCheck(Translator *t, CypherPattern *pat, const char *zFilte
 ** A hidden flag records, per row, whether the pattern was created, for
 ** ON CREATE SET and ON MATCH SET.
 */
-static void compileMerge(Translator *t, CypherClause *c){
-  CypherPattern *pat = c->apPattern[0];
+static void mergePattern(Translator *t, CypherPattern *pat, int bActions){
   char **azNew = 0;
-  int nNew = 0, i, iFlag;
+  int nNew = 0, i;
   Var *pFlag;
   char *zFlag;
   ensureStored(t);
-  if( pat==0 || pat->nNode==0 ) return;
   for(i=0; i<pat->nNode; i++){
     CypherExpr *pm = pat->apNode[i]->pProps;
     CypherExpr *pr = i<pat->nNode-1 ? pat->apRel[i]->pProps : 0;
@@ -3562,10 +3659,6 @@ static void compileMerge(Translator *t, CypherClause *c){
       cypherParseError(t->p, "Parameter maps cannot be used in MERGE patterns (use a literal map, e.g. {id: $id})");
       return;
     }
-  }
-  if( pat->zPathVar ){
-    cypherParseError(t->p, "named paths (%s = ...) are not supported", pat->zPathVar);
-    return;
   }
   /* The variables this MERGE introduces. */
   azNew = (char**)cypherAlloc(t->p, sizeof(char*)*(pat->nNode*2+1));
@@ -3597,14 +3690,17 @@ static void compileMerge(Translator *t, CypherClause *c){
     CypherNodePat *n = pat->apNode[0];
     CypherStr ins, pred;
     int iMax, k;
-    Var *pMax;
+    Var *pMax = 0;
     const char *zM;
     mergeNullCheck(t, pat, 0);
-    pMax = hiddenSlot(t, " merge_max", &iMax);
+    if( bActions ){
+      pMax = hiddenSlot(t, " merge_max", &iMax);
+      if( pMax==0 ) return;
+      cypherStrAppendf(&t->script,
+        "UPDATE temp.cypher_rows SET c%d = (SELECT coalesce(max(id),0) FROM cypher_nodes); ",
+        iMax);
+    }
     zM = newAlias(t, "m");
-    cypherStrAppendf(&t->script,
-      "UPDATE temp.cypher_rows SET c%d = (SELECT coalesce(max(id),0) FROM cypher_nodes); ",
-      iMax);
     cypherStrInit(&pred);
     cypherStrAppend(&pred, "1", 1);
     for(k=0; k<n->nLabel; k++){
@@ -3630,21 +3726,24 @@ static void compileMerge(Translator *t, CypherClause *c){
     cypherStrFree(&ins);
     cypherStrFree(&pred);
     /* Now match it. */
-    matchPatterns(t, c->apPattern, 1, 0);
-    {
+    matchPatterns(t, &pat, 1, 0);
+    if( bActions && !tFailed(t) ){
       const char *zA = t->apVar[t->nVar-1]->zAlias;  /* the node just matched */
-      pFlag = scopeAdd(t, " merge_created", tPrintf(t, "(%s.id > %s)", zA, pMax->zAlias), VK_VALUE);
+      const char *created = tPrintf(t,
+          "(%s.id > %s AND row_number() OVER (PARTITION BY %s.id ORDER BY s.rid)=1)",
+          zA, pMax->zAlias, zA);
+      pFlag = scopeAdd(t, " merge_created", created, VK_VALUE);
       if( pFlag ) pFlag->bHidden = 1;
     }
     t->bDirty = 1;
     materialize(t);
-    scopeDrop(t, scopeFind(t, " merge_max"));
+    if( bActions ) scopeDrop(t, scopeFind(t, " merge_max"));
   }else{
     /* Any other pattern: match it where possible (flag 0), keep the other
     ** rows with NULLs (flag 1), then create the pattern for those. */
     pFlag = scopeAdd(t, " merge_created", "0", VK_VALUE);
     if( pFlag ) pFlag->bHidden = 1;
-    compileOptionalCore(t, c->apPattern, 1, 0, pFlag);
+    compileOptionalCore(t, &pat, 1, 0, pFlag);
     if( tFailed(t) ) return;
     pFlag = scopeFind(t, " merge_created");
     zFlag = tPrintf(t, "%s = 1", pFlag->zAlias);
@@ -3683,13 +3782,14 @@ static void compileMerge(Translator *t, CypherClause *c){
       emitBlockFiltered(t, &q, "s.rid = u.rid");
       cypherStrAppendf(&q, ") WHERE cypher_value(u.c%d) = 1; ", iF);
       cypherStrAppendf(&q,
-        "UPDATE temp.cypher_rows AS u SET c%d = (SELECT min(v.rid) FROM temp.cypher_rows v"
-        " WHERE v.c%d IS u.c%d AND cypher_value(v.c%d) = 1) WHERE cypher_value(u.c%d) = 1; ",
-        iLead, iKey, iKey, iF, iF);
+        "WITH leaders AS MATERIALIZED (SELECT rid, min(rid) OVER (PARTITION BY c%d) AS first_rid"
+        " FROM temp.cypher_rows WHERE cypher_value(c%d)=1)"
+        " UPDATE temp.cypher_rows AS u SET c%d = l.first_rid FROM leaders l WHERE u.rid=l.rid; ",
+        iKey, iF, iLead);
       cypherStrAppend(&t->script, strZ(&q), q.n);
       cypherStrFree(&q);
       cypherStrFree(&key);
-      createPatterns(t, c->apPattern, 1, tPrintf(t, "%s AND s.rid = s.c%d", zFlag, iLead),
+      createPatterns(t, &pat, 1, tPrintf(t, "%s AND s.rid = s.c%d", zFlag, iLead),
                      azNew, nNew);
       for(k=0; k<nNew; k++){
         Var *vn = scopeLookup(t, azNew[k]);
@@ -3699,18 +3799,87 @@ static void compileMerge(Translator *t, CypherClause *c){
           " WHERE v.rid = u.c%d) WHERE cypher_value(u.c%d) = 1 AND u.rid <> u.c%d; ",
           vn->iSlot, vn->iSlot, iLead, iF, iLead);
       }
+      if( bActions ){
+        cypherStrAppendf(&t->script,
+          "UPDATE temp.cypher_rows SET c%d=0 WHERE cypher_value(c%d)=1 AND rid<>c%d; ",
+          iF, iF, iLead);
+      }else{
+        scopeDrop(t, pFlag);
+      }
     }
   }
-  pFlag = scopeFind(t, " merge_created");
-  if( pFlag==0 || tFailed(t) ) return;
-  iFlag = pFlag->iSlot;
-  if( c->nOnCreate ){
-    setItems(t, c->apOnCreate, c->nOnCreate, tPrintf(t, "json_extract(s.c%d,'$') = 1", iFlag));
+}
+
+static char **mergeVarAt(CypherPattern *pat, int i){
+  return i%2 ? &pat->apRel[i/2]->zVar : &pat->apNode[i/2]->zVar;
+}
+
+static void compileMerge(Translator *t, CypherClause *c){
+  CypherPattern *original = c->apPattern[0], pat;
+  const char *zPath;
+  char **saved = 0;
+  const char **azSlot = 0;
+  Var *pFlag;
+  int i, iFlag, n;
+  if( original==0 || original->nNode==0 ) return;
+  pat = *original;
+  n = 2*pat.nNode-1;
+  zPath = pat.zPathVar;
+  if( zPath ){
+    if( scopeLookup(t, zPath) ){
+      cypherParseError(t->p, "Variable `%s` already declared", zPath);
+      return;
+    }
+    for(i=0; i<n; i++){
+      const char *z = *mergeVarAt(&pat, i);
+      if( z && strcmp(z, zPath)==0 ){
+        cypherParseError(t->p, "Variable `%s` already declared", zPath);
+        return;
+      }
+    }
+    saved = (char**)cypherAlloc(t->p, sizeof(*saved)*(size_t)n);
+    azSlot = (const char**)cypherAlloc(t->p, sizeof(*azSlot)*(size_t)n);
+    if( !saved || !azSlot ) return;
+    /* The match and create branches must carry the same ids, including
+    ** anonymous components. Keep their temporary names out of user scope. */
+    for(i=0; i<n; i++){
+      char **name = mergeVarAt(&pat, i);
+      saved[i] = *name;
+      if( *name==0 ){
+        do { *name = newAlias(t, " merge_path"); }
+        while( *name && strstr(t->p->zSrc, *name) );
+      }
+    }
+    pat.zPathVar = 0;
   }
-  if( c->nOnMatch ){
-    setItems(t, c->apOnMatch, c->nOnMatch, tPrintf(t, "json_extract(s.c%d,'$') = 0", iFlag));
+  if( !tFailed(t) ) mergePattern(t, &pat, c->nOnCreate || c->nOnMatch);
+  if( zPath ){
+    for(i=0; i<n; i++){
+      char **name = mergeVarAt(&pat, i);
+      Var *v = scopeLookup(t, *name);
+      if( !tFailed(t) && (v==0 || v->zSlot==0) ){
+        cypherParseError(t->p, "missing MERGE path component");
+      }
+      if( v ) azSlot[i%2 ? pat.nNode+i/2 : i/2] = v->zSlot;
+      if( saved[i]==0 && v ) scopeDrop(t, v);
+      *name = saved[i];
+    }
+    if( !tFailed(t) ) bindStoredPath(t, zPath, pat.nNode, azSlot, azSlot+pat.nNode);
   }
-  scopeDrop(t, pFlag);
+  if( tFailed(t) ) return;
+  if( c->nOnCreate || c->nOnMatch ){
+    pFlag = scopeFind(t, " merge_created");
+    if( pFlag==0 ) return;
+    iFlag = pFlag->iSlot;
+    if( c->nOnCreate ){
+      setItems(t, c->apOnCreate, c->nOnCreate, tPrintf(t, "json_extract(s.c%d,'$') = 1", iFlag));
+    }
+    if( c->nOnMatch ){
+      setItems(t, c->apOnMatch, c->nOnMatch, tPrintf(t, "json_extract(s.c%d,'$') = 0", iFlag));
+    }
+    scopeDrop(t, pFlag);
+  }
+  if( zPath ) t->bDirty = 1;
 }
 
 /* --------------------------------------------------------------- */

@@ -1839,12 +1839,26 @@ static void setItemAppend(CypherParse *p, CypherSetItem ***pa, int *pn, CypherSe
 static void parseSetItems(CypherParse *p, int bRemove, CypherSetItem ***pa, int *pn){
   const char *zWhat = bRemove ? "REMOVE" : "SET";
   for(;;){
+    int nParen = 0, i;
+    while( accept(p, CYPH_TK_LP) ){
+      if( ++nParen > CYPHER_MAX_DEPTH-p->nDepth ){
+        cypherParseError(p, "expression nested too deeply");
+        return;
+      }
+    }
     Tok v = next(p);
     if( v.e != CYPH_TK_ID || !nameOk(v) ){
       cypherParseError(p, "expected variable in %s", zWhat);
       return;
     }
     char *zVar = cypherStrDup(p, v.t.z, v.t.n);
+    for(i=0; i<nParen; i++){
+      if( !expect(p, CYPH_TK_RP, "')'") ) return;
+    }
+    if( nParen && peek(p).e!=CYPH_TK_DOT ){
+      cypherParseError(p, "expected property after parenthesized variable in %s", zWhat);
+      return;
+    }
     Tok op = peek(p);
     if( op.e == CYPH_TK_DOT ){
       next(p);

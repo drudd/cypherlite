@@ -81,7 +81,7 @@ class Database {
     for (const [name, value] of Object.entries(params)) {
       /* The name goes into a dot-command as is (the value is encoded), so
        * a quote in it could end the command early and run SQL. */
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      if (!/^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)$/.test(name)) {
         throw new CypherliteError(`invalid parameter name: ${JSON.stringify(name)}`);
       }
       args.push('-cmd', `.parameter set $${name} ${sqlLiteral(value)}`);
