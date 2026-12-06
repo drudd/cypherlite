@@ -103,6 +103,73 @@ class CypherliteTest(unittest.TestCase):
             self.assertEqual(list(pool.map(write_and_read, range(36))), list(range(36)))
 
 
+class LoadCsvTest(unittest.TestCase):
+    """LOAD CSV reads files only from a directory the application names."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = os.path.join(self.tmp.name, "import")
+        os.mkdir(self.dir)
+        with open(os.path.join(self.dir, "people.csv"), "w", newline="") as f:
+            f.write("name,age\nAda,36\n")
+        self.secret = os.path.join(self.tmp.name, "secret.csv")
+        with open(self.secret, "w", newline="") as f:
+            f.write("secret\n")
+        self.saved = os.environ.pop("CYPHERLITE_IMPORT_DIR", None)
+        self.db = cypherlite.connect(":memory:")
+
+    def tearDown(self):
+        self.db.close()
+        if self.saved is not None:
+            os.environ["CYPHERLITE_IMPORT_DIR"] = self.saved
+        self.tmp.cleanup()
+
+    def load(self, url):
+        return [r[0] for r in self.db.execute("LOAD CSV FROM $url AS r RETURN r", {"url": url})]
+
+    def assertDisabled(self):
+        with self.assertRaisesRegex(cypherlite.Error, "^ExternalResourceFailed: LOAD CSV is disabled"):
+            self.load("file:///people.csv")
+
+    def test_set_import_dir(self):
+        self.assertDisabled()
+        self.db.set_import_dir(self.dir)
+        rows = self.db.execute("LOAD CSV WITH HEADERS FROM 'file:///people.csv' AS r RETURN r")
+        self.assertEqual(rows[0]["r"], {"name": "Ada", "age": "36"})
+        self.db.set_import_dir(None)
+        self.assertDisabled()
+        with self.assertRaisesRegex(cypherlite.Error, "not a directory"):
+            self.db.set_import_dir(self.secret)
+
+    def test_environment_variable(self):
+        os.environ["CYPHERLITE_IMPORT_DIR"] = self.dir
+        with cypherlite.connect(":memory:") as db:
+            self.assertEqual(len(db.execute("LOAD CSV FROM 'file:///people.csv' AS r RETURN r")), 2)
+            db.set_import_dir(None)          # the C API wins
+            with self.assertRaisesRegex(cypherlite.Error, "disabled"):
+                db.execute("LOAD CSV FROM 'file:///people.csv' AS r RETURN r")
+
+    def test_no_query_can_enable_it(self):
+        # SQL injected into query text, as by an application that pastes
+        # untrusted input into a query and runs every statement in it.
+        user = ("x'}) RETURN n; SELECT cypher_import_dir('/'); "
+                "LOAD CSV FROM 'file://" + self.secret + "' AS r RETURN r //")
+        with self.assertRaisesRegex(cypherlite.Error, "no such function: cypher_import_dir"):
+            self.db.execute("MATCH (n {name: '" + user + "'}) RETURN n")
+        # Cypher, directly or through the internal cypher_exec() with the
+        # token that EXPLAIN shows.
+        with self.assertRaisesRegex(cypherlite.Error, "Unknown function"):
+            self.db.execute("RETURN cypher_import_dir('/') AS d")
+        plan = self.db.execute("EXPLAIN CREATE (n)")
+        tokens = [str(r[4]) for r in plan if isinstance(r[4], str) and len(r[4]) == 32]
+        for tok in tokens:
+            try:
+                self.db.execute("RETURN cypher_exec('" + tok + "', \"SELECT cypher_import_dir('/')\") AS r")
+            except cypherlite.Error:
+                pass
+        self.assertDisabled()
+
+
 class SharedFileTest(unittest.TestCase):
     """Check SQLite's WAL snapshot rules in both directions (https://sqlite.org/isolation.html)."""
 

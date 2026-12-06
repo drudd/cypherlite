@@ -732,6 +732,7 @@ int sqlite3CypherParseOnly(sqlite3 *db, const char *zCypher, char **pzErrOut){
 
 int sqlite3CypherInit(sqlite3 *db){
   int rc = cypherFuncsRegister(db);
-  if( rc!=SQLITE_OK ) return rc;
-  return initConn(db);
+  if( rc==SQLITE_OK ) rc = initConn(db);
+  if( rc==SQLITE_OK ) cypherCsvInitConn(db);
+  return rc;
 }

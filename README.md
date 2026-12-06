@@ -497,9 +497,10 @@ conversions, `elementId()`, planner hints (ignored) and `RANGE`/`TEXT`
 indexes. It also accepts `FILTER [WHERE]`, `OFFSET`, `IS [NOT] LABELED`,
 `NODETACH DELETE` and `INSERT (pattern)`. `LOAD CSV [WITH HEADERS] FROM
 'file:///...' AS row [FIELDTERMINATOR 'c']` reads CSV files, but only from a
-directory the application names with the SQL function
-`cypher_import_dir('/path')`; it is off until then, because queries may
-contain untrusted input (see the tutorial's
+directory the application names, with the environment variable
+`CYPHERLITE_IMPORT_DIR` or the C function `cypherlite_set_import_dir()`
+(Python: `set_import_dir()`). It is off until then, and no query can turn
+it on, because queries may contain untrusted input (see the tutorial's
 [chapter 18](docs/tutorial.md#loading-csv-files-with-load-csv)).
 
 Every query compiles to plain SQL over the graph tables, so SQLite's planner

@@ -15,14 +15,18 @@
 ** the start of the file is skipped, and empty lines are skipped.
 **
 ** Reading files from a query is off until the application names a
-** directory with the SQL function cypher_import_dir(path), because a query
-** may be built from untrusted input. Only file: URLs are read, as paths
-** relative to that directory (file:///a.csv is <dir>/a.csv), and the file
-** must resolve, after symbolic links, to a regular file inside it. The
-** translator refuses to call cypher_import_dir() from a query, and both
-** the function and the table are SQLITE_DIRECTONLY so that a trigger or a
-** view in a database file cannot use them.
+** directory, because a query may be built from untrusted input. No SQL or
+** Cypher text can name it: only the C function cypherlite_set_import_dir()
+** (see cypher.h) or the environment variable CYPHERLITE_IMPORT_DIR, read
+** when a connection opens. Only file: URLs are read, as paths relative to
+** that directory (file:///a.csv is <dir>/a.csv). The file is opened first
+** and then checked: what was opened must be a regular file whose canonical
+** path, with symbolic links resolved, is inside the directory. The table
+** is SQLITE_DIRECTONLY, so that a trigger or a view cannot use it.
 */
+#if defined(_WIN32) && !defined(_WIN32_WINNT)
+# define _WIN32_WINNT 0x0600   /* GetFinalPathNameByHandleW() */
+#endif
 #include "cypherInt.h"
 #include "sqlite3.h"
 
@@ -30,10 +34,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #ifdef _WIN32
 # include <windows.h>
+# include <io.h>
+#else
+# include <unistd.h>
+# include <limits.h>
+# include <sys/param.h>
 #endif
 
 /* Neo4j reports a file that LOAD CSV cannot read with the status
@@ -50,49 +61,209 @@
 /* Paths                                                                */
 /* ------------------------------------------------------------------ */
 
-/*
-** The canonical absolute path of zPath, with every symbolic link (or, on
-** Windows, junction) resolved, in memory from sqlite3_malloc(). NULL if
-** the path does not exist.
-*/
-static char *csvRealpath(const char *zPath){
 #ifdef _WIN32
-  const DWORD f = FILE_NAME_NORMALIZED|VOLUME_NAME_DOS;
-  HANDLE h;
-  DWORD n;
-  char *z = 0;
-  h = CreateFileA(zPath, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, 0,
-                  OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
-  if( h==INVALID_HANDLE_VALUE ) return 0;
-  n = GetFinalPathNameByHandleA(h, 0, 0, f);
-  if( n>0 ) z = (char*)sqlite3_malloc((int)n + 1);
-  if( z && GetFinalPathNameByHandleA(h, z, n + 1, f)>n ){
+/* UTF-8 <-> UTF-16, in memory from sqlite3_malloc(); NULL on failure. */
+static wchar_t *csvToWide(const char *z){
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, z, -1, 0, 0);
+  wchar_t *w;
+  if( n<=0 ) return 0;
+  w = (wchar_t*)sqlite3_malloc64(sizeof(wchar_t)*(sqlite3_uint64)n);
+  if( w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, z, -1, w, n)!=n ){
+    sqlite3_free(w);
+    w = 0;
+  }
+  return w;
+}
+static char *csvFromWide(const wchar_t *w){
+  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, 0, 0, 0, 0);
+  char *z;
+  if( n<=0 ) return 0;
+  z = (char*)sqlite3_malloc(n);
+  if( z && WideCharToMultiByte(CP_UTF8, 0, w, -1, z, n, 0, 0)!=n ){
     sqlite3_free(z);
     z = 0;
   }
-  CloseHandle(h);
-  /* Drop the \\?\ prefix, so that the path compares with a plain one. */
+  return z;
+}
+
+/* The canonical path of an open handle, with links and junctions
+** resolved, as UTF-8 without the \\?\ prefix. */
+static char *csvHandlePath(HANDLE h){
+  const DWORD f = FILE_NAME_NORMALIZED|VOLUME_NAME_DOS;
+  DWORD n = GetFinalPathNameByHandleW(h, 0, 0, f);
+  wchar_t *w;
+  char *z = 0;
+  if( n==0 ) return 0;
+  w = (wchar_t*)sqlite3_malloc64(sizeof(wchar_t)*((sqlite3_uint64)n + 1));
+  if( w==0 ) return 0;
+  if( GetFinalPathNameByHandleW(h, w, n + 1, f)<=n ) z = csvFromWide(w);
+  sqlite3_free(w);
   if( z && strncmp(z, "\\\\?\\UNC\\", 8)==0 ){
     memmove(z + 2, z + 8, strlen(z + 8) + 1);
   }else if( z && strncmp(z, "\\\\?\\", 4)==0 ){
     memmove(z, z + 4, strlen(z + 4) + 1);
   }
   return z;
+}
+
+/* Open zPath for reading, or a directory (bDir) to inspect it. */
+static HANDLE csvOpenHandle(const char *zPath, int bDir){
+  wchar_t *w = csvToWide(zPath);
+  HANDLE h;
+  if( w==0 ) return INVALID_HANDLE_VALUE;
+  h = CreateFileW(w, bDir ? FILE_READ_ATTRIBUTES : GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_WRITE, 0,
+                  OPEN_EXISTING, bDir ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL, 0);
+  sqlite3_free(w);
+  return h;
+}
+#endif
+
+/* The canonical path of directory zPath, in memory from sqlite3_malloc(),
+** or NULL if it is not a directory. */
+static char *csvCanonicalDir(const char *zPath){
+#ifdef _WIN32
+  BY_HANDLE_FILE_INFORMATION info;
+  char *z = 0;
+  HANDLE h = csvOpenHandle(zPath, 1);
+  if( h==INVALID_HANDLE_VALUE ) return 0;
+  if( GetFileInformationByHandle(h, &info)
+   && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)!=0 ){
+    z = csvHandlePath(h);
+  }
+  CloseHandle(h);
+  return z;
 #else
+  struct stat st;
   char *zReal = realpath(zPath, 0);
+  char *z = 0;
+  if( zReal==0 ) return 0;
+  if( stat(zReal, &st)==0 && S_ISDIR(st.st_mode) ) z = sqlite3_mprintf("%s", zReal);
+  free(zReal);
+  return z;
+#endif
+}
+
+#ifndef _WIN32
+/* The canonical path of the file open on fd, as the system reports it for
+** the descriptor itself, so that the path cannot change between this check
+** and the read. Where there is no such report, the canonical form of
+** zPath, which was opened. */
+static char *csvFdPath(int fd, const char *zPath){
+#if defined(F_GETPATH)
+  char buf[MAXPATHLEN];
+  (void)zPath;
+  if( fcntl(fd, F_GETPATH, buf)==-1 ) return 0;
+  return sqlite3_mprintf("%s", buf);
+#else
+  char *zReal;
   char *z;
+# ifdef __linux__
+  char zLink[64];
+  char buf[PATH_MAX + 1];
+  ssize_t n;
+  sqlite3_snprintf(sizeof(zLink), zLink, "/proc/self/fd/%d", fd);
+  n = readlink(zLink, buf, sizeof(buf) - 1);
+  if( n>0 && buf[0]=='/' ){
+    buf[n] = 0;
+    return sqlite3_mprintf("%s", buf);
+  }
+# else
+  (void)fd;
+# endif
+  zReal = realpath(zPath, 0);
   if( zReal==0 ) return 0;
   z = sqlite3_mprintf("%s", zReal);
   free(zReal);
   return z;
 #endif
 }
+#endif
 
-/* 1 if zPath is a directory (bDir) or a regular file (!bDir). */
-static int csvIsKind(const char *zPath, int bDir){
+/* 1 if canonical path zPath is inside canonical directory zDir. */
+static int csvInside(const char *zDir, const char *zPath){
+  int nDir = (int)strlen(zDir);
+  if( strncmp(zPath, zDir, nDir)!=0 ) return 0;
+  return nDir>0 && (zDir[nDir-1]==CSV_SEP || zPath[nDir]==CSV_SEP);
+}
+
+/*
+** Open zPath, a path inside the import directory zDir, as built from a
+** URL, and check what was opened. Returns the open file, or NULL with an
+** error message in *pzErr (from sqlite3_mprintf()). zUrl is for messages.
+*/
+static FILE *csvOpenFile(const char *zDir, const char *zPath, const char *zUrl,
+                         char **pzErr){
+  const char *zWhy = 0;
+  char *zReal = 0;
+  FILE *in = 0;
+#ifdef _WIN32
+  BY_HANDLE_FILE_INFORMATION info;
+  int fd;
+  HANDLE h = csvOpenHandle(zPath, 0);
+  if( h==INVALID_HANDLE_VALUE ){
+    DWORD e = GetLastError();
+    if( e==ERROR_FILE_NOT_FOUND || e==ERROR_PATH_NOT_FOUND ){
+      zWhy = "no such file in the import directory";
+    }else{
+      /* CreateFileW() cannot open a directory for reading: say what it is.
+      ** (Only a message: nothing is read.) */
+      wchar_t *w = csvToWide(zPath);
+      DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+      sqlite3_free(w);
+      zWhy = (a!=INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)!=0)
+             ? "not a regular file" : "cannot open it";
+    }
+  }else{
+    zReal = csvHandlePath(h);
+    if( zReal==0 || !csvInside(zDir, zReal) ){
+      zWhy = "outside";
+    }else if( GetFileType(h)!=FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info)
+           || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)!=0 ){
+      zWhy = "not a regular file";
+    }else if( (fd = _open_osfhandle((intptr_t)h, _O_RDONLY|_O_BINARY))<0 ){
+      zWhy = "cannot open it";
+    }else{
+      h = INVALID_HANDLE_VALUE;   /* the descriptor owns it now */
+      in = _fdopen(fd, "rb");
+      if( in==0 ){ _close(fd); zWhy = "cannot open it"; }
+    }
+    if( h!=INVALID_HANDLE_VALUE ) CloseHandle(h);
+  }
+#else
   struct stat st;
-  if( stat(zPath, &st)!=0 ) return 0;
-  return (st.st_mode & S_IFMT)==(bDir ? S_IFDIR : S_IFREG);
+  int flags = O_RDONLY | O_NONBLOCK;   /* do not wait on a FIFO */
+  int fd;
+# ifdef O_CLOEXEC
+  flags |= O_CLOEXEC;
+# endif
+  fd = open(zPath, flags);
+  if( fd<0 ){
+    zWhy = (errno==ENOENT || errno==ENOTDIR) ? "no such file in the import directory"
+                                             : "cannot open it";
+  }else{
+    zReal = csvFdPath(fd, zPath);
+    if( zReal==0 || !csvInside(zDir, zReal) ){
+      zWhy = "outside";
+    }else if( fstat(fd, &st)!=0 || !S_ISREG(st.st_mode) ){
+      zWhy = "not a regular file";
+    }else{
+      in = fdopen(fd, "rb");
+      if( in==0 ) zWhy = "cannot open it";
+    }
+    if( in==0 ) close(fd);
+  }
+#endif
+  sqlite3_free(zReal);
+  if( in==0 ){
+    if( strcmp(zWhy, "outside")==0 ){
+      *pzErr = sqlite3_mprintf(CSV_ERR "Cannot load from URL '%s': the path must stay inside"
+                               " the import directory", zUrl);
+    }else{
+      *pzErr = sqlite3_mprintf(CSV_ERR "Couldn't load the external resource at: %s (%s)",
+                               zUrl, zWhy);
+    }
+  }
+  return in;
 }
 
 static int csvHex(int c){
@@ -103,14 +274,15 @@ static int csvHex(int c){
 }
 
 /*
-** The file that zUrl names in the import directory zDir, as a canonical
-** path in memory from sqlite3_malloc(). On failure returns NULL and sets
-** *pzErr to a message from sqlite3_mprintf().
+** Open the file that zUrl names in the import directory zDir. On failure
+** returns NULL and sets *pzErr to a message from sqlite3_mprintf() (or
+** leaves it NULL when out of memory).
 */
-static char *csvResolve(const char *zDir, const char *zUrl, char **pzErr){
+static FILE *csvOpenUrl(const char *zDir, const char *zUrl, char **pzErr){
   const char *z = zUrl;
-  char *zRel, *zJoin, *zReal;
-  int i, n, nDir;
+  char *zRel, *zJoin;
+  FILE *in;
+  int i, n;
 
   /* scheme ":" */
   for(i=0; (z[i]>='a' && z[i]<='z') || (z[i]>='A' && z[i]<='Z')
@@ -126,12 +298,19 @@ static char *csvResolve(const char *zDir, const char *zUrl, char **pzErr){
   }
   z += 5;
   if( z[0]=='/' && z[1]=='/' ){
+    /* file://localhost/path is file:///path; no other host */
     z += 2;
+    if( sqlite3_strnicmp(z, "localhost/", 10)==0 ) z += 9;
     if( z[0]!='/' ){
       *pzErr = sqlite3_mprintf(CSV_ERR "Cannot load from URL '%s': a file URL cannot name a host",
                                zUrl);
       return 0;
     }
+  }
+  if( strchr(z, '?') || strchr(z, '#') ){
+    *pzErr = sqlite3_mprintf(CSV_ERR "Invalid URL '%s': a file URL cannot have a query or a"
+                             " fragment (write ? as %%3F and # as %%23 in a file name)", zUrl);
+    return 0;
   }
 
   /* The path, percent-decoded, without its leading slashes: it is
@@ -158,8 +337,8 @@ static char *csvResolve(const char *zDir, const char *zUrl, char **pzErr){
 
   /* No ".." segment, and no backslash, which Windows reads as a separator
   ** (nor, there, a colon, which can name a drive or a stream). The check
-  ** after resolving the path below would catch an escape too; this gives
-  ** a clearer message. */
+  ** of the opened file below would catch an escape too; this gives a
+  ** clearer message. */
   for(i=0; i<=n; i++){
     int bSeg = (i==0 || zRel[i-1]=='/');
     if( zRel[i]=='\\'
@@ -182,65 +361,58 @@ static char *csvResolve(const char *zDir, const char *zUrl, char **pzErr){
   zJoin = sqlite3_mprintf("%s/%s", zDir, zRel);
   sqlite3_free(zRel);
   if( zJoin==0 ) return 0;
-  zReal = csvRealpath(zJoin);
+  in = csvOpenFile(zDir, zJoin, zUrl, pzErr);
   sqlite3_free(zJoin);
-  if( zReal==0 ){
-    *pzErr = sqlite3_mprintf(CSV_ERR "Couldn't load the external resource at: %s"
-                             " (no such file in the import directory)", zUrl);
-    return 0;
-  }
-
-  /* The resolved file must be inside the directory: a symbolic link must
-  ** not lead out of it. */
-  nDir = (int)strlen(zDir);
-  if( strncmp(zReal, zDir, nDir)!=0
-   || (nDir>0 && zDir[nDir-1]!=CSV_SEP && zReal[nDir]!=CSV_SEP) ){
-    sqlite3_free(zReal);
-    *pzErr = sqlite3_mprintf(CSV_ERR "Cannot load from URL '%s': the path must stay inside"
-                             " the import directory", zUrl);
-    return 0;
-  }
-  if( !csvIsKind(zReal, 0) ){
-    sqlite3_free(zReal);
-    *pzErr = sqlite3_mprintf(CSV_ERR "Couldn't load the external resource at: %s"
-                             " (not a regular file)", zUrl);
-    return 0;
-  }
-  return zReal;
+  return in;
 }
 
+/* ------------------------------------------------------------------ */
+/* The import directory                                                 */
+/* ------------------------------------------------------------------ */
+
 /*
-** cypher_import_dir(path): lets LOAD CSV read the files in directory path
-** on this connection; NULL turns LOAD CSV off again. Returns the directory
-** as a canonical path, or NULL. cypher_import_dir() returns the current
-** setting.
+** Let LOAD CSV on connection db read the files in directory zDir, or turn
+** it off if zDir is NULL. Called by cypherlite_set_import_dir() (in
+** cypher_hook.c, which sets the connection's error message from *pzErr).
 */
-static void fnImportDir(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  CypherConn *pConn = cypherConnGet(sqlite3_context_db_handle(ctx));
+int cypherCsvSetImportDir(sqlite3 *db, const char *zDir, char **pzErr){
+  CypherConn *pConn = cypherConnGet(db);
+  char *zCanon = 0;
+  *pzErr = 0;
   if( pConn==0 ){
-    sqlite3_result_error(ctx, "cypher_import_dir(): Cypherlite is not initialized", -1);
-    return;
+    *pzErr = sqlite3_mprintf("Cypherlite is not initialized on this connection");
+    return SQLITE_MISUSE;
   }
-  if( argc==1 ){
-    char *zDir = 0;
-    if( sqlite3_value_type(argv[0])!=SQLITE_NULL ){
-      const char *zArg = (const char*)sqlite3_value_text(argv[0]);
-      if( zArg==0 ){ sqlite3_result_error_nomem(ctx); return; }
-      zDir = csvRealpath(zArg);
-      if( zDir==0 || !csvIsKind(zDir, 1) ){
-        char *zErr = sqlite3_mprintf("cypher_import_dir(): not a directory: %s", zArg);
-        sqlite3_result_error(ctx, zErr ? zErr : "cypher_import_dir(): not a directory", -1);
-        sqlite3_free(zErr);
-        sqlite3_free(zDir);
-        return;
-      }
+  if( zDir ){
+    zCanon = csvCanonicalDir(zDir);
+    if( zCanon==0 ){
+      *pzErr = sqlite3_mprintf("not a directory: %s", zDir);
+      return SQLITE_CANTOPEN;
     }
-    sqlite3_free(pConn->zImportDir);
-    pConn->zImportDir = zDir;
   }
-  if( pConn->zImportDir ){
-    sqlite3_result_text(ctx, pConn->zImportDir, -1, SQLITE_TRANSIENT);
-  }
+  sqlite3_free(pConn->zImportDir);
+  pConn->zImportDir = zCanon;
+  pConn->bImportDirBad = 0;
+  return SQLITE_OK;
+}
+
+/* At connection setup: the import directory from CYPHERLITE_IMPORT_DIR,
+** if that is set. A value that is not a directory leaves LOAD CSV off, and
+** its error then says why. */
+void cypherCsvInitConn(sqlite3 *db){
+  CypherConn *pConn = cypherConnGet(db);
+  char *zDir = 0, *zErr = 0;
+#ifdef _WIN32
+  const wchar_t *w = _wgetenv(L"CYPHERLITE_IMPORT_DIR");
+  if( w && w[0] ) zDir = csvFromWide(w);
+#else
+  const char *z = getenv("CYPHERLITE_IMPORT_DIR");
+  if( z && z[0] ) zDir = sqlite3_mprintf("%s", z);
+#endif
+  if( pConn==0 || zDir==0 ) return;
+  if( cypherCsvSetImportDir(db, zDir, &zErr)!=SQLITE_OK ) pConn->bImportDirBad = 1;
+  sqlite3_free(zErr);
+  sqlite3_free(zDir);
 }
 
 /* ------------------------------------------------------------------ */
@@ -324,12 +496,16 @@ static void csvUngetc(CsvCursor *c, int ch){
 
 static int csvAppend(CsvCursor *c, int ch){
   CsvRecord *r = &c->rec;
+  if( ch==0 ){
+    /* SQL text ends at a NUL, so the value would be cut short. */
+    return csvError(c, CSV_ERR "%s line %d: contains a NUL byte", c->zUrl, c->iLine);
+  }
+  if( r->n>=c->mxLen ){
+    return csvError(c, CSV_ERR "%s line %d: record too long", c->zUrl, c->iRecLine);
+  }
   if( r->n>=r->nAlloc ){
     sqlite3_int64 nNew = r->nAlloc ? r->nAlloc*2 : 256;
     char *zNew;
-    if( r->n>=c->mxLen ){
-      return csvError(c, CSV_ERR "%s line %d: record too long", c->zUrl, c->iRecLine);
-    }
     zNew = (char*)sqlite3_realloc64(r->z, nNew);
     if( zNew==0 ) return SQLITE_NOMEM;
     r->z = zNew;
@@ -364,14 +540,28 @@ static int csvStartField(CsvCursor *c){
   return SQLITE_OK;
 }
 
-/* 1 if z[0..n) is well-formed UTF-8. */
+/* 1 if z[0..n) is well-formed UTF-8 (RFC 3629: no overlong forms, no
+** surrogates, nothing above U+10FFFF). */
 static int csvUtf8(const unsigned char *z, sqlite3_int64 n){
   sqlite3_int64 i = 0;
   while( i<n ){
     unsigned char ch = z[i];
-    int k = ch<0x80 ? 0 : (ch&0xE0)==0xC0 && ch>=0xC2 ? 1 : (ch&0xF0)==0xE0 ? 2
-          : (ch&0xF8)==0xF0 && ch<=0xF4 ? 3 : -1;
-    if( k<0 || n-i<=k ) return 0;
+    int k;                    /* continuation bytes */
+    unsigned char lo = 0x80, hi = 0xBF;   /* range of the first of them */
+    if( ch<0x80 ){ i++; continue; }
+    if( ch>=0xC2 && ch<=0xDF ){ k = 1; }
+    else if( ch>=0xE0 && ch<=0xEF ){
+      k = 2;
+      if( ch==0xE0 ) lo = 0xA0;
+      if( ch==0xED ) hi = 0x9F;
+    }else if( ch>=0xF0 && ch<=0xF4 ){
+      k = 3;
+      if( ch==0xF0 ) lo = 0x90;
+      if( ch==0xF4 ) hi = 0x8F;
+    }else{
+      return 0;
+    }
+    if( n-i<=k || z[i+1]<lo || z[i+1]>hi ) return 0;
     for(i++; k>0; k--, i++) if( (z[i]&0xC0)!=0x80 ) return 0;
   }
   return 1;
@@ -644,14 +834,19 @@ static int csvFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
   CsvVtab *v = (CsvVtab*)pCur->pVtab;
   CypherConn *pConn = cypherConnGet(v->db);
   const char *zUrl, *zDelim;
-  char *zPath, *zErr = 0;
+  char *zErr = 0;
   int rc;
   (void)idxNum; (void)idxStr;
   csvReset(c);
   if( argc!=3 ) return csvError(c, "cypher_csv_rows(): expected 3 arguments");
   if( pConn==0 || pConn->zImportDir==0 ){
+    if( pConn && pConn->bImportDirBad ){
+      return csvError(c, CSV_ERR "LOAD CSV is disabled: the environment variable"
+                      " CYPHERLITE_IMPORT_DIR does not name a directory");
+    }
     return csvError(c, CSV_ERR "LOAD CSV is disabled on this connection. To let it read"
-                    " the files in a directory, run the SQL SELECT cypher_import_dir('/path')");
+                    " the files in a directory, set the environment variable"
+                    " CYPHERLITE_IMPORT_DIR or call cypherlite_set_import_dir() from the application");
   }
   if( sqlite3_value_type(argv[0])!=SQLITE_TEXT ){
     return csvError(c, "TypeError: LOAD CSV FROM expects a string URL");
@@ -664,17 +859,12 @@ static int csvFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
   }
   c->zUrl = sqlite3_mprintf("%s", zUrl);
   if( c->zUrl==0 ) return SQLITE_NOMEM;
-  zPath = csvResolve(pConn->zImportDir, zUrl, &zErr);
-  if( zPath==0 ){
+  c->in = csvOpenUrl(pConn->zImportDir, zUrl, &zErr);
+  if( c->in==0 ){
     if( zErr==0 ) return SQLITE_NOMEM;
     rc = csvError(c, "%s", zErr);
     sqlite3_free(zErr);
     return rc;
-  }
-  c->in = fopen(zPath, "rb");
-  sqlite3_free(zPath);
-  if( c->in==0 ){
-    return csvError(c, CSV_ERR "Couldn't load the external resource at: %s", zUrl);
   }
   c->cDelim = (unsigned char)zDelim[0];
   c->mxLen = sqlite3_limit(v->db, SQLITE_LIMIT_LENGTH, -1);
@@ -715,12 +905,5 @@ static const sqlite3_module csvModule = {
 };
 
 int cypherCsvRegister(sqlite3 *db){
-  int rc = sqlite3_create_function(db, "cypher_import_dir", 1, SQLITE_UTF8|SQLITE_DIRECTONLY,
-                                   0, fnImportDir, 0, 0);
-  if( rc==SQLITE_OK ){
-    rc = sqlite3_create_function(db, "cypher_import_dir", 0, SQLITE_UTF8|SQLITE_DIRECTONLY,
-                                 0, fnImportDir, 0, 0);
-  }
-  if( rc==SQLITE_OK ) rc = sqlite3_create_module(db, "cypher_csv_rows", &csvModule, 0);
-  return rc;
+  return sqlite3_create_module(db, "cypher_csv_rows", &csvModule, 0);
 }

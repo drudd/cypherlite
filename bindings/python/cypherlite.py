@@ -87,6 +87,7 @@ def _library():
         "sqlite3_bind_text": (ci, [vp, ci, cp, ci, vp]),
         "sqlite3_bind_blob": (ci, [vp, ci, cp, ci, vp]),
         "sqlite3_libversion": (cp, []),
+        "cypherlite_set_import_dir": (ci, [vp, cp]),
     }
     for name, (res, args) in sigs.items():
         fn = getattr(lib, name)
@@ -220,6 +221,15 @@ class Connection:
         ptr = lib.sqlite3_column_text(stmt, i)
         text = ctypes.string_at(ptr, lib.sqlite3_column_bytes(stmt, i)).decode("utf-8")
         return _decode(text)
+
+    def set_import_dir(self, path):
+        """Let LOAD CSV read the files in directory `path` on this connection
+        (as file:///name URLs), or turn LOAD CSV off with None. It is off
+        unless CYPHERLITE_IMPORT_DIR names a directory when the connection
+        opens; no query can turn it on."""
+        arg = None if path is None else os.fsencode(path)
+        if _library().cypherlite_set_import_dir(self._db, arg) != SQLITE_OK:
+            raise self._error()
 
     def close(self):
         if self._db:

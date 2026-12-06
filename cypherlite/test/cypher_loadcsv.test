@@ -1,8 +1,10 @@
 # 2026 December 5
 #
 # Tests for LOAD CSV: reading CSV files into rows, and the import
-# directory that must be set (with the SQL function cypher_import_dir())
-# before a query may read any file.
+# directory that the application must name (with the environment variable
+# CYPHERLITE_IMPORT_DIR, or the C function cypherlite_set_import_dir())
+# before a query may read any file. The Python binding's tests cover the C
+# function.
 
 set testdir [file dirname $argv0]
 source $testdir/tester.tcl
@@ -28,77 +30,75 @@ csv_write import/empty.csv ""
 csv_write import/unclosed.csv "a,\"b\n"
 csv_write import/garbage.csv "a,\"b\"c\n"
 csv_write import/latin1.csv "Z\xFCrich\n"
+csv_write import/overlong.csv "\xE0\x80\xAF\n"
+csv_write import/surrogate.csv "\xED\xA0\x80\n"
+csv_write import/toobig.csv "\xF4\x90\x80\x80\n"
+csv_write import/emoji.csv "\xF0\x9F\x98\x80,\xF4\x8F\xBF\xBF\n"
+csv_write import/nul.csv "a\x00b\n"
 csv_write import/wide.csv "[string repeat , 1000000]\n"
 csv_write outside.csv "secret\n"
 
-# SQL that enables LOAD CSV with ./import as the import directory. It
-# returns no rows, so that the results and errors are the query's own.
 set importDir [file normalize import]
-set enable "SELECT 1 WHERE cypher_import_dir('[string map {' ''} $importDir]') IS NULL;"
+unset -nocomplain ::env(CYPHERLITE_IMPORT_DIR)
 
 # --- Off by default ----------------------------------------------------------------------
 do_catchsql_test loadcsv-1.0 {
   LOAD CSV FROM 'file:///people.csv' AS r RETURN r;
-} {1 {ExternalResourceFailed: LOAD CSV is disabled on this connection. To let it read the files in a directory, run the SQL SELECT cypher_import_dir('/path')}}
+} {1 {ExternalResourceFailed: LOAD CSV is disabled on this connection. To let it read the files in a directory, set the environment variable CYPHERLITE_IMPORT_DIR or call cypherlite_set_import_dir() from the application}}
 
-do_execsql_test loadcsv-1.1 {
-  SELECT cypher_import_dir() IS NULL;
-} {1}
+# No SQL or Cypher text can turn it on: an application may paste untrusted
+# input into a query, and one string may hold several statements.
+do_catchsql_test loadcsv-1.1 {
+  SELECT cypher_import_dir('/');
+} {1 {no such function: cypher_import_dir}}
 
-do_execsql_test loadcsv-1.2 "
-  $enable
-  SELECT cypher_import_dir() IS NOT NULL;
-  SELECT cypher_import_dir(NULL) IS NULL, cypher_import_dir() IS NULL;
-" {1 1 1}
+do_catchsql_test loadcsv-1.2 {
+  SELECT cypherlite_set_import_dir('/');
+} {1 {no such function: cypherlite_set_import_dir}}
 
 do_catchsql_test loadcsv-1.3 {
-  SELECT cypher_import_dir('no-such-directory');
-} {1 {cypher_import_dir(): not a directory: no-such-directory}}
-
-do_catchsql_test loadcsv-1.4 {
-  SELECT cypher_import_dir('outside.csv');
-} {1 {cypher_import_dir(): not a directory: outside.csv}}
-
-# A query cannot set the import directory: it may come from untrusted input.
-do_catchsql_test loadcsv-1.5 {
   RETURN cypher_import_dir('/') AS d;
 } {1 {SyntaxError: Unknown function 'cypher_import_dir'}}
 
+do_catchsql_test loadcsv-1.4 {
+  RETURN cypherlite_set_import_dir('/') AS d;
+} {1 {SyntaxError: Unknown function 'cypherlite_set_import_dir'}}
+
+do_catchsql_test loadcsv-1.5 {
+  PRAGMA cypher_import_dir = '/';
+  LOAD CSV FROM 'file:///people.csv' AS r RETURN r;
+} {/^1 {ExternalResourceFailed: LOAD CSV is disabled on this connection\..*}$/}
+
+# CYPHERLITE_IMPORT_DIR must name a directory.
+set ::env(CYPHERLITE_IMPORT_DIR) [file normalize outside.csv]
 do_catchsql_test loadcsv-1.6 {
-  RETURN `CYPHER_IMPORT_DIR`() AS d;
-} {1 {SyntaxError: Unknown function 'CYPHER_IMPORT_DIR'}}
+  LOAD CSV FROM 'file:///people.csv' AS r RETURN r;
+} {1 {ExternalResourceFailed: LOAD CSV is disabled: the environment variable CYPHERLITE_IMPORT_DIR does not name a directory}}
 
-# Nor can a view or a trigger stored in a database file.
+# From here on, ./import is the import directory.
+set ::env(CYPHERLITE_IMPORT_DIR) $importDir
+
+# A view or a trigger in a database file cannot read files.
 do_catchsql_test loadcsv-1.7 {
-  CREATE VIEW v_dir AS SELECT cypher_import_dir('/');
-  SELECT * FROM v_dir;
-} {1 {unsafe use of cypher_import_dir()}}
-
-do_catchsql_test loadcsv-1.8 "
-  $enable
-  DROP VIEW v_dir;
   CREATE VIEW v_csv AS SELECT value FROM cypher_csv_rows('file:///people.csv', 0, ',');
   SELECT * FROM v_csv;
-" {1 {unsafe use of virtual table "cypher_csv_rows"}}
+} {1 {unsafe use of virtual table "cypher_csv_rows"}}
 
 execsql {DROP VIEW v_csv;}
 
 # --- Rows ---------------------------------------------------------------------------------
 do_execsql_test loadcsv-2.0 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///people.csv' AS row
   RETURN row, row.name, row.age IS NULL;
 " {{{"name":"Alice","age":"30","city":"Paris"}} Alice false {{"name":"Bob","age":null,"city":"Rome, Italy"}} Bob true}
 
 do_execsql_test loadcsv-2.1 "
-  $enable
   LOAD CSV FROM 'file:///people.csv' AS line
   RETURN line, size(line);
 " {{["name","age","city"]} 3 {["Alice","30","Paris"]} 3 {["Bob",null,"Rome, Italy"]} 3}
 
 # Values are strings: convert them as needed.
 do_execsql_test loadcsv-2.2 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///people.csv' AS row
   RETURN row.age = '30', toInteger(row.age) + 1, valueType(row.age);
 " {true 31 {STRING NOT NULL} {} {} NULL}
@@ -106,52 +106,44 @@ do_execsql_test loadcsv-2.2 "
 # Quoted fields hold line breaks and doubled quotes; "" is the empty string
 # and an empty field is null; CRLF line ends; empty lines are skipped.
 do_execsql_test loadcsv-2.3 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///quoted.csv' AS r
   RETURN r.a, r.b, r.c = '', r.c IS NULL;
 " [list "line one\nline two" {say "hi"} true false x {} {} true]
 
 do_execsql_test loadcsv-2.4 "
-  $enable
   LOAD CSV FROM 'file:///sub/pipes.csv' AS r FIELDTERMINATOR '|'
   RETURN r\[0\], r\[2\];
 " {1 uno 2 dos}
 
 do_execsql_test loadcsv-2.5 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///tabs.csv' AS r FIELDTERMINATOR '\\t' RETURN r.v;
   LOAD CSV WITH HEADERS FROM 'file:///semi.csv' AS r FIELDTERMINATOR ';' RETURN r.v;
 " {y y}
 
 # The byte order mark is skipped; UTF-8 text is kept.
 do_execsql_test loadcsv-2.6 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///bom.csv' AS r RETURN keys(r), r.name;
 " [list {["id","name"]} "Z\u00fcrich" {["id","name"]} "\u6771\u4eac"]
 
 # Missing fields are null, extra fields are dropped, and a repeated header
 # takes the later field.
 do_execsql_test loadcsv-2.7 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///ragged.csv' AS r RETURN r;
 " {{{"b":null,"a":null}} {{"b":"2","a":"3"}}}
 
 do_execsql_test loadcsv-2.8 "
-  $enable
   LOAD CSV FROM 'file:///empty.csv' AS r RETURN count(*);
   LOAD CSV WITH HEADERS FROM 'file:///empty.csv' AS r RETURN count(*);
 " {0 0}
 
 # --- With other clauses -------------------------------------------------------------------
 do_execsql_test loadcsv-3.0 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///people.csv' AS row
   CREATE (:Person {name: row.name, age: toInteger(row.age)});
   MATCH (p:Person) RETURN p.name, p.age ORDER BY p.name;
 " {Alice 30 Bob {}}
 
 do_execsql_test loadcsv-3.1 "
-  $enable
   LOAD CSV FROM 'file:///sub/pipes.csv' AS r FIELDTERMINATOR '|'
   MERGE (n:Num {id: toInteger(r\[0\])}) SET n.name = r\[1\]
   RETURN n.id, n.name;
@@ -163,7 +155,6 @@ do_execsql_test loadcsv-3.1 "
 
 # The URL may be any string expression, such as a parameter.
 do_execsql_test loadcsv-3.2 "
-  $enable
   .parameter init
   .parameter set \$dir 'sub'
   .parameter set \$url 'file:///people.csv'
@@ -173,7 +164,6 @@ do_execsql_test loadcsv-3.2 "
 
 # LOAD CSV after other clauses reads the file for each row.
 do_execsql_test loadcsv-3.3 "
-  $enable
   MATCH (p:Person)
   LOAD CSV FROM 'file:///sub/pipes.csv' AS r FIELDTERMINATOR '|'
   WITH p, r WHERE r\[0\] = '1'
@@ -181,7 +171,6 @@ do_execsql_test loadcsv-3.3 "
 " {Alice one Bob one}
 
 do_execsql_test loadcsv-3.4 "
-  $enable
   LOAD CSV WITH HEADERS FROM 'file:///people.csv' AS row
   MATCH (p:Person {name: row.name})
   WITH row, p
@@ -197,74 +186,72 @@ do_execsql_test loadcsv-3.5 {
 
 # --- Which files may be read --------------------------------------------------------------
 do_catchsql_test loadcsv-4.0 "
-  $enable
   LOAD CSV FROM 'file:///../outside.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'file:///../outside.csv': the path must stay inside the import directory}}
 
 do_catchsql_test loadcsv-4.1 "
-  $enable
   LOAD CSV FROM 'file:///sub/../../outside.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'file:///sub/../../outside.csv': the path must stay inside the import directory}}
 
 do_catchsql_test loadcsv-4.2 "
-  $enable
   LOAD CSV FROM 'file:///%2e%2e/outside.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'file:///%2e%2e/outside.csv': the path must stay inside the import directory}}
 
 do_catchsql_test loadcsv-4.3 "
-  $enable
   LOAD CSV FROM 'file:///..\\\\outside.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'file:///..\outside.csv': the path must stay inside the import directory}}
 
 # An absolute path is relative to the import directory too.
 do_catchsql_test loadcsv-4.4 "
-  $enable
   LOAD CSV FROM 'file:///[string map {' ''} [string trimleft [file normalize outside.csv] /]]' AS r RETURN r;
 " {/^1 {ExternalResourceFailed: (Couldn't load the external resource at: file://.* \(no such file in the import directory\)|Cannot load from URL .*: the path must stay inside the import directory)}$/}
 
 do_catchsql_test loadcsv-4.5 "
-  $enable
   LOAD CSV FROM 'file:///missing.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Couldn't load the external resource at: file:///missing.csv (no such file in the import directory)}}
 
 do_catchsql_test loadcsv-4.6 "
-  $enable
   LOAD CSV FROM 'file:///sub' AS r RETURN r;
 " {1 {ExternalResourceFailed: Couldn't load the external resource at: file:///sub (not a regular file)}}
 
 do_catchsql_test loadcsv-4.7 "
-  $enable
   LOAD CSV FROM 'https://example.com/people.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'https://example.com/people.csv': LOAD CSV reads only file: URLs}}
 
 do_catchsql_test loadcsv-4.8 "
-  $enable
   LOAD CSV FROM 'ftp://example.com/people.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'ftp://example.com/people.csv': LOAD CSV reads only file: URLs}}
 
 do_catchsql_test loadcsv-4.9 "
-  $enable
   LOAD CSV FROM 'people.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Invalid URL 'people.csv': LOAD CSV reads file:/// URLs}}
 
 do_catchsql_test loadcsv-4.10 "
-  $enable
   LOAD CSV FROM 'file://example.com/people.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: Cannot load from URL 'file://example.com/people.csv': a file URL cannot name a host}}
 
+do_execsql_test loadcsv-4.17 "
+  LOAD CSV FROM 'file://localhost/people.csv' AS r RETURN count(*);
+" {3}
+
+do_catchsql_test loadcsv-4.18 "
+  LOAD CSV FROM 'file:///people.csv?x=1' AS r RETURN r;
+" {1 {ExternalResourceFailed: Invalid URL 'file:///people.csv?x=1': a file URL cannot have a query or a fragment (write ? as %3F and # as %23 in a file name)}}
+
+do_catchsql_test loadcsv-4.19 "
+  LOAD CSV FROM 'file:///people.csv#top' AS r RETURN r;
+" {1 {ExternalResourceFailed: Invalid URL 'file:///people.csv#top': a file URL cannot have a query or a fragment (write ? as %3F and # as %23 in a file name)}}
+
 do_catchsql_test loadcsv-4.11 "
-  $enable
   LOAD CSV FROM null AS r RETURN r;
 " {1 {TypeError: LOAD CSV FROM expects a string URL}}
 
 do_execsql_test loadcsv-4.12 "
-  $enable
   LOAD CSV FROM 'file:/sub/pipes.csv' AS r FIELDTERMINATOR '|' RETURN count(*);
   LOAD CSV FROM 'FILE:///sub%2Fpipes.csv' AS r FIELDTERMINATOR '|' RETURN count(*);
 " {2 2}
 
 do_catchsql_test loadcsv-4.13 "
-  $enable
   LOAD CSV FROM 'file:///people.csv%00.txt' AS r RETURN r;
 " {1 {ExternalResourceFailed: Invalid URL 'file:///people.csv%00.txt': bad percent-encoding}}
 
@@ -276,40 +263,57 @@ if {$tcl_platform(platform) ne "windows"} {
   file link -symbolic import/inside.csv [file normalize import/people.csv]
 
   do_catchsql_test loadcsv-4.14 "
-    $enable
     LOAD CSV FROM 'file:///escape.csv' AS r RETURN r;
   " {1 {ExternalResourceFailed: Cannot load from URL 'file:///escape.csv': the path must stay inside the import directory}}
 
   do_catchsql_test loadcsv-4.15 "
-    $enable
     LOAD CSV FROM 'file:///escape-dir/outside.csv' AS r RETURN r;
   " {1 {ExternalResourceFailed: Cannot load from URL 'file:///escape-dir/outside.csv': the path must stay inside the import directory}}
 
   do_execsql_test loadcsv-4.16 "
-    $enable
     LOAD CSV FROM 'file:///inside.csv' AS r RETURN count(*);
   " {3}
 }
 
+# Windows device names are not files.
+if {$tcl_platform(platform) eq "windows"} {
+  do_catchsql_test loadcsv-4.20 "
+    LOAD CSV FROM 'file:///CON' AS r RETURN r;
+  " {/^1 {ExternalResourceFailed: .*}$/}
+}
+
 # --- Malformed files ----------------------------------------------------------------------
 do_catchsql_test loadcsv-5.0 "
-  $enable
   LOAD CSV FROM 'file:///unclosed.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: file:///unclosed.csv line 1: quoted field is not closed}}
 
 do_catchsql_test loadcsv-5.1 "
-  $enable
   LOAD CSV FROM 'file:///garbage.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: file:///garbage.csv line 1: unexpected character after a quoted field}}
 
 do_catchsql_test loadcsv-5.2 "
-  $enable
   LOAD CSV FROM 'file:///latin1.csv' AS r RETURN r;
 " {1 {ExternalResourceFailed: file:///latin1.csv line 1: not valid UTF-8}}
 
+# UTF-8 as RFC 3629 defines it: no overlong forms, no surrogates, nothing
+# above U+10FFFF.
+foreach {n f} {5.6 overlong 5.7 surrogate 5.8 toobig} {
+  do_catchsql_test loadcsv-$n "
+    LOAD CSV FROM 'file:///$f.csv' AS r RETURN r;
+  " [list 1 "ExternalResourceFailed: file:///$f.csv line 1: not valid UTF-8"]
+}
+
+do_execsql_test loadcsv-5.9 "
+  LOAD CSV FROM 'file:///emoji.csv' AS r RETURN size(r\[0\]), size(r\[1\]);
+" {1 1}
+
+# A NUL byte would cut the value short.
+do_catchsql_test loadcsv-5.10 "
+  LOAD CSV FROM 'file:///nul.csv' AS r RETURN r;
+" {1 {ExternalResourceFailed: file:///nul.csv line 1: contains a NUL byte}}
+
 # An error in a query that writes undoes its writes.
 do_catchsql_test loadcsv-5.3 "
-  $enable
   CREATE (:Before)
   WITH 1 AS one
   LOAD CSV FROM 'file:///garbage.csv' AS r
@@ -323,7 +327,6 @@ do_execsql_test loadcsv-5.4 {
 # A record of a million empty fields would need far more memory than its
 # text: the number of fields is limited.
 do_catchsql_test loadcsv-5.5 "
-  $enable
   LOAD CSV FROM 'file:///wide.csv' AS r RETURN size(r);
 " {1 {ExternalResourceFailed: file:///wide.csv line 1: more than 1000000 fields}}
 
@@ -353,4 +356,5 @@ do_execsql_test loadcsv-6.5 {
   SELECT cypher_sql('LOAD CSV WITH HEADERS FROM $url AS row RETURN row.name');
 } {{SELECT cypher_getv((cypher_elem('object',csv1.value)),'name') AS "row.name" FROM cypher_csv_rows($url,1,',') csv1}}
 
+unset -nocomplain ::env(CYPHERLITE_IMPORT_DIR)
 finish_test

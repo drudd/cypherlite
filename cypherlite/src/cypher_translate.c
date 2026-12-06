@@ -737,14 +737,6 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     }
   }
 
-  /* cypher_import_dir() enables LOAD CSV, so only the application may call
-  ** it, in SQL: a query, which may come from an untrusted source, must
-  ** not choose which files it can read. */
-  if( sqlite3_stricmp(zFn, "cypher_import_dir")==0 ){
-    cypherParseError(t->p, "Unknown function '%s'", zFn);
-    return;
-  }
-
   /* Anything else is passed to SQL under its own name, so avg, min, max,
   ** and SQL functions such as printf() work. A name SQLite does not know
   ** is reported here rather than as an SQL error. */
