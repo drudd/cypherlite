@@ -74,11 +74,23 @@ class Database {
   /* Run one or more statements; return the rows of the last one that
    * returns rows, as objects keyed by column name. */
   query(text, params = {}) {
-    const args = [this.file, '-json', '-bail', '-cmd', '.parameter init'];
+    /* -safe: the shell refuses the SQL functions and dot-commands that
+     * reach outside the database (writefile(), .shell, ATTACH, ...), so
+     * query text, which may be plain SQL, cannot use them either. */
+    const args = [this.file, '-safe', '-json', '-bail', '-cmd', '.parameter init'];
     for (const [name, value] of Object.entries(params)) {
+      /* The name goes into a dot-command as is (the value is encoded), so
+       * a quote in it could end the command early and run SQL. */
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new CypherliteError(`invalid parameter name: ${JSON.stringify(name)}`);
+      }
       args.push('-cmd', `.parameter set $${name} ${sqlLiteral(value)}`);
     }
-    args.push(text);
+    /* The shell reads an argument that starts with '.' as a dot-command
+     * (.shell runs a program), one that starts with '-' as an option, and
+     * one that names a .sql or .txt file as a script to run. A leading
+     * newline keeps the text a query; SQL and Cypher ignore it. */
+    args.push('\n' + text);
     const r = spawnSync(this.shell, args, { encoding: 'utf8', maxBuffer: 1 << 30 });
     if (r.error) throw r.error;
     if (r.status !== 0) {

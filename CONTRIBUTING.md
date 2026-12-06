@@ -41,10 +41,12 @@ Pull requests report results without writing to the branch. If GitHub Pages
 publishes that branch's root README, CI requests a rebuild after updating it.
 
 Run `python cypherlite/tool/bench-query.py` to measure list reads and comparisons,
-`WITH DISTINCT`, path lengths, shortest paths and the first graph write on an
-in-memory database. The list comparisons use 32 pairs of 2,048-element lists
-that differ at the first or last element. The path benchmarks use a grid with
-an express edge and three cycles sharing a hub.
+`WITH DISTINCT`, path lengths, shortest paths, deleting nodes through a
+collected list and the first graph write on an in-memory database. The list
+comparisons use 32 pairs of 2,048-element lists that differ at the first or
+last element. The path benchmarks use a grid with an express edge and three
+cycles sharing a hub. The delete collects 2,000 nodes, unwinds the list and
+deletes each node.
 To compare builds on the same machine, set `CYPHERLITE_LIB` to each shared
 library's absolute path in turn. The script checks results and reports median
 query times after warm-up.

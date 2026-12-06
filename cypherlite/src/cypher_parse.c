@@ -258,6 +258,60 @@ static int isPatternVarKw(CypherParse *p, Tok r){
   return 1;
 }
 
+/* Read the \uXXXX or \UXXXXXXXX escape at z[0..n). Return its length
+** and set *pV, or return 0 if the hex digits are missing. */
+static int hexEscape(const char *z, int n, unsigned *pV){
+  int nLen = z[1]=='u' ? 6 : 10, i;
+  unsigned v = 0;
+  if( n<nLen ) return 0;
+  for(i=2; i<nLen; i++){
+    char c = z[i];
+    if( c>='0' && c<='9' ) v = v*16 + (unsigned)(c-'0');
+    else if( c>='a' && c<='f' ) v = v*16 + (unsigned)(c-'a'+10);
+    else if( c>='A' && c<='F' ) v = v*16 + (unsigned)(c-'A'+10);
+    else return 0;
+  }
+  *pV = v;
+  return nLen;
+}
+
+/* Decode a Unicode escape at z[0..n) as UTF-8 into zOut, joining a UTF-16
+** surrogate pair written as two escapes. Set *pnOut to the bytes written
+** and return the bytes read, or 0 if the escape is not a code point. NUL
+** is refused because string values are NUL-terminated here. */
+static int unicodeEscape(const char *z, int n, char *zOut, int *pnOut){
+  unsigned v, lo;
+  int nIn = hexEscape(z, n, &v), n2;
+  if( nIn==0 ) return 0;
+  if( v>=0xd800 && v<0xdc00 && nIn+1<n && z[nIn]=='\\'
+   && (z[nIn+1]=='u' || z[nIn+1]=='U')
+   && (n2 = hexEscape(z+nIn, n-nIn, &lo))>0 && lo>=0xdc00 && lo<0xe000 ){
+    v = 0x10000 + ((v-0xd800)<<10) + (lo-0xdc00);
+    nIn += n2;
+  }
+  if( v==0 || (v>=0xd800 && v<0xe000) || v>0x10ffff ) return 0;
+  if( v<0x80 ){
+    zOut[0] = (char)v;
+    *pnOut = 1;
+  }else if( v<0x800 ){
+    zOut[0] = (char)(0xc0|(v>>6));
+    zOut[1] = (char)(0x80|(v&0x3f));
+    *pnOut = 2;
+  }else if( v<0x10000 ){
+    zOut[0] = (char)(0xe0|(v>>12));
+    zOut[1] = (char)(0x80|((v>>6)&0x3f));
+    zOut[2] = (char)(0x80|(v&0x3f));
+    *pnOut = 3;
+  }else{
+    zOut[0] = (char)(0xf0|(v>>18));
+    zOut[1] = (char)(0x80|((v>>12)&0x3f));
+    zOut[2] = (char)(0x80|((v>>6)&0x3f));
+    zOut[3] = (char)(0x80|(v&0x3f));
+    *pnOut = 4;
+  }
+  return nIn;
+}
+
 static CypherExpr *parseAtom(CypherParse *p){
   Tok r = peek(p);
   if( r.e==CYPH_TK_INT ) return integerLiteral(p, next(p), 0);
@@ -274,17 +328,43 @@ static CypherExpr *parseAtom(CypherParse *p){
   }
   if( r.e==CYPH_TK_STRING ){
     next(p);
-    /* Strip surrounding quotes; do not decode escapes (kept literal). */
+    /* Strip surrounding quotes and decode escapes below. */
     CypherExpr *e = newExpr(p, CYPH_EXPR_STRING);
     if( e && r.t.n>=2 ){
       const char *zRaw = r.t.z + 1;
       int nRaw = r.t.n - 2;
-      /* Process \" \\ \n \t \r common escapes. */
+      /* Process \" \\ \n \t \r common escapes and \u \U code points. An
+      ** escape never decodes to more bytes than it takes, so zOut fits. */
       char *zOut = (char*)cypherAlloc(p, (size_t)nRaw + 1);
       int iIn=0, iOut=0;
+      if( zOut==0 ) return e;
       while( iIn < nRaw ){
         if( zRaw[iIn]=='\\' && iIn+1<nRaw ){
           char c = zRaw[iIn+1];
+          if( c=='u' || c=='U' ){
+            int nOut = 0;
+            int nIn = unicodeEscape(zRaw+iIn, nRaw-iIn, zOut+iOut, &nOut);
+            if( nIn==0 ){
+              /* Show the backslash, the letter and the hex digits that
+              ** follow, so a multi-byte character is never cut in half. */
+              int nShow = 2, nMax = c=='u' ? 6 : 10;
+              if( nMax>nRaw-iIn ) nMax = nRaw-iIn;
+              while( nShow<nMax ){
+                char h = zRaw[iIn+nShow];
+                if( !((h>='0' && h<='9') || (h>='a' && h<='f') || (h>='A' && h<='F')) ) break;
+                nShow++;
+              }
+              /* and the offending character, if it is a single byte */
+              if( nShow<nMax && (unsigned char)zRaw[iIn+nShow]<0x80 ) nShow++;
+              cypherParseError(p, "InvalidUnicodeLiteral: Invalid Unicode escape `%.*s`"
+                  " in string literal at line %d col %d",
+                  nShow, zRaw+iIn, r.t.iLine, r.t.iCol);
+              return e;
+            }
+            iIn += nIn;
+            iOut += nOut;
+            continue;
+          }
           switch(c){
             case 'n': zOut[iOut++]='\n'; break;
             case 't': zOut[iOut++]='\t'; break;
@@ -1659,6 +1739,57 @@ static CypherClause *parseUnwind(CypherParse *p){
   c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
   return c;
 }
+/*
+** LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c'], after
+** LOAD. LOAD, CSV, HEADERS and FIELDTERMINATOR are not reserved words, so
+** variables with these names keep working.
+*/
+static CypherClause *parseLoadCsv(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_LOAD_CSV);
+  Tok a;
+  if( c==0 ) return 0;
+  c->cCsvDelim = ',';
+  if( !acceptWord(p, "CSV") ){
+    cypherParseError(p, "expected CSV after LOAD");
+    return c;
+  }
+  if( accept(p, CYPH_KW_WITH) ){
+    if( !acceptWord(p, "HEADERS") ){
+      cypherParseError(p, "expected HEADERS after LOAD CSV WITH");
+      return c;
+    }
+    c->bCsvHeaders = 1;
+  }
+  if( !acceptWord(p, "FROM") ){
+    cypherParseError(p, "expected FROM after LOAD CSV");
+    return c;
+  }
+  c->pUnwindExpr = parseExpr(p);
+  if( !expect(p, CYPH_KW_AS, "AS") ) return c;
+  a = next(p);
+  if( !isName(a) ){
+    cypherParseError(p, "expected a variable after LOAD CSV ... AS");
+    return c;
+  }
+  c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
+  if( acceptWord(p, "FIELDTERMINATOR") ){
+    CypherExpr *e = peek(p).e==CYPH_TK_STRING ? parseExpr(p) : 0;
+    /* One byte: the reader splits bytes, and a quote or line break cannot
+    ** separate fields. */
+    if( e==0 || e->eOp!=CYPH_EXPR_STRING || e->zStr==0 || strlen(e->zStr)!=1
+     || e->zStr[0]=='"' || e->zStr[0]=='\n' || e->zStr[0]=='\r'
+     || (e->zStr[0] & 0x80)!=0 ){
+      if( p->rc==0 ){
+        cypherParseError(p, "FIELDTERMINATOR must be a single ASCII character other"
+                            " than a quote or a line break");
+      }
+      return c;
+    }
+    c->cCsvDelim = e->zStr[0];
+  }
+  return c;
+}
+
 static CypherClause *parseCreate(CypherParse *p){
   CypherClause *c = newClause(p, CYPH_CLAUSE_CREATE);
   int i;
@@ -1815,7 +1946,17 @@ static CypherClause *parseClauseList(CypherParse *p, int eEnd){
   return pFirst;
 }
 
+static CypherClause *parseClauseBody(CypherParse *p);
+
+/* One clause, remembering where it starts in the query text. */
 static CypherClause *parseClause(CypherParse *p){
+  const char *z = peek(p).t.z;
+  CypherClause *c = parseClauseBody(p);
+  if( c && c->zSrc==0 ) c->zSrc = z;
+  return c;
+}
+
+static CypherClause *parseClauseBody(CypherParse *p){
   Tok r = peek(p);
   switch( r.e ){
     case CYPH_KW_MATCH:    next(p); return parseMatch(p, 0);
@@ -1841,6 +1982,7 @@ static CypherClause *parseClause(CypherParse *p){
         return c;
       }
       if( isWord(r, "INSERT") ){ next(p); return parseCreate(p); }
+      if( isWord(r, "LOAD") ){ next(p); return parseLoadCsv(p); }
       if( isWord(r, "MANDATORY") ){
         CypherClause *c;
         next(p);

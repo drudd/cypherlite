@@ -33,6 +33,7 @@
 **   cypher_in(x, list)        Cypher x IN list
 **   cypher_typerank(x)        rank of x's type in Cypher's ORDER BY order
 **   cypher_sub/mul/div/mod(a, b), cypher_neg(a)   arithmetic with errors
+**   cypher_propvalue(x)       x, or a TypeError for a list that holds maps
 */
 #include "cypherInt.h"
 #include "sqlite3.h"
@@ -1554,6 +1555,30 @@ static void fnIsType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   resultBool(ctx, typeMatch(&v, z, (int)strlen(z)));
 }
 
+/* jArrayEach() callback: stop at, and count, an element that is a JSON
+** object (a map, node, relationship or path). */
+static int isJsonObject(void *pArg, const char *z, int n){
+  const char *zEnd = z+n;
+  z = jWs(z, zEnd);
+  if( z<zEnd && *z=='{' ){ (*(int*)pArg)++; return 1; }
+  return 0;
+}
+
+/* x as the value of SET n.key = x. A list of maps (or of nodes,
+** relationships or paths) can never be a property value. */
+static void fnPropValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal v;
+  int nObj = 0;
+  (void)argc;
+  cvFromValue(&v, argv[0]);
+  if( v.k==K_LIST ) jArrayEach(v.z, v.z+v.n, isJsonObject, &nObj);
+  if( nObj ){
+    typeError(ctx, "a property value cannot be a list of maps, nodes, relationships or paths");
+    return;
+  }
+  sqlite3_result_value(ctx, argv[0]);
+}
+
 /* isEmpty(list | map | string) */
 static void fnIsEmpty(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   CVal v;
@@ -1634,6 +1659,7 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_valuetype", 1, DET|SQLITE_SUBTYPE, fnValueType },
     { "cypher_istype",   2, DET|SUB, fnIsType },
     { "cypher_isempty",  1, DET|SUB, fnIsEmpty },
+    { "cypher_propvalue", 1, DET|SUB, fnPropValue },
     { "cypher_cot",      1, DET, fnCot },
     { "cypher_isnan",    1, DET|SQLITE_RESULT_SUBTYPE, fnIsNaN },
 #undef DET
