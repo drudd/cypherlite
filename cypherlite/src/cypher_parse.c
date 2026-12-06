@@ -47,15 +47,14 @@ static Tok next(CypherParse *p){
 
 /* Labels, relationship types, property keys and map keys may be any
 ** identifier, including one that is spelled like a keyword (n.end). */
-/* A `quoted` name may hold any character but a double quote or a control
-** character; the translator quotes every name it puts in SQL. */
+/* A `quoted` name may hold any character but a control character; the
+** translator quotes and escapes every name it puts in SQL. */
 static int nameOk(Tok r){
   int i;
   if( !r.t.bQuoted ) return cypherIdentSafe(r.t.z, r.t.n);
   if( r.t.n<=0 ) return 0;
   for(i=0; i<r.t.n; i++){
-    unsigned char c = (unsigned char)r.t.z[i];
-    if( c<0x20 || c=='"' ) return 0;
+    if( (unsigned char)r.t.z[i]<0x20 ) return 0;
   }
   return 1;
 }

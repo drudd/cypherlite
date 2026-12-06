@@ -175,6 +175,40 @@ do_catchsql_test oc9-7.3 {
   CREATE INDEX FOR (n:`My Label`) ON (n.name);
 } {1 {SyntaxError: an index or constraint needs a label or type without special characters}}
 
+do_execsql_test oc9-7.4 {
+  CREATE (:`L"x` {`p"q`: 1})-[:`T"y` {`w"t`: 2}]->(:`L"x`);
+  MATCH (`a"1`:`L"x` {`p"q`: 1})-[`r"1`:`T"y`]->(b)
+  RETURN `a"1`.`p"q` AS `o"k`, type(`r"1`), `r"1`.`w"t`, labels(b), {`m"k`: 3};
+} {1 {T"y} 2 {["L\"x"]} {{"m\"k":3}}}
+
+do_execsql_test oc9-7.5 {
+  MATCH (n:`L"x` {`p"q`: 1}) SET n.`a\b` = 2, n.`c'"d` = 3
+  RETURN n {.`p"q`, .`a\b`, `e"f`: 4} AS `s"1`, n {.*} AS `s"2`;
+} {{{"p\"q":1,"a\\b":2,"e\"f":4}} {{"p\"q":1,"a\\b":2,"c'\"d":3}}}
+
+do_execsql_test oc9-7.6 {
+  MATCH (n:`L"x` {`p"q`: 1}) REMOVE n.`p"q`, n.`a\b`, n.`c'"d`
+  RETURN keys(n);
+} {{[]}}
+
+do_execsql_test oc9-7.7 {
+  MATCH (n:`L"x`) SET n:`M"y` REMOVE n:`L"x`
+  RETURN labels(n);
+} {{["M\"y"]} {["M\"y"]}}
+
+do_execsql_test oc9-7.8 {
+  CREATE INDEX `by name` FOR (n:Person) ON (n.name);
+  CREATE INDEX `i"x` FOR (n:Person) ON (n.age);
+  SELECT name FROM sqlite_master WHERE name IN ('by name', 'i"x') ORDER BY name;
+} {{by name} {i"x}}
+
+do_execsql_test oc9-7.9 {
+  DROP INDEX `by name`;
+  DROP INDEX `i"x` IF EXISTS;
+  DROP INDEX `i"x` IF EXISTS;
+  SELECT count(*) FROM sqlite_master WHERE name IN ('by name', 'i"x');
+} {0}
+
 # --- Parameter maps in CREATE -------------------------------------------------------------------
 do_execsql_test oc9-8.0 {
   .parameter init
