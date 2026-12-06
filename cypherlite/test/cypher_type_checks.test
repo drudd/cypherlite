@@ -103,4 +103,22 @@ do_execsql_test typecheck-4.1 {
   WITH ['Apa'] AS list RETURN list[$idx];
 } {Apa}
 
+# The property check also applies under MERGE ON MATCH, in FOREACH and to
+# a node held as a value; a boolean alias named like a node stays usable.
+do_catchsql_test typecheck-5.0 {
+  MERGE (t:T {name: 'a'}) ON MATCH SET t.l = [{x: 1}];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-5.1 {
+  MATCH (t:T) FOREACH (i IN [1] | SET t.l = [{x: i}]);
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_catchsql_test typecheck-5.2 {
+  MATCH (t:T) WITH collect(t) AS ts UNWIND ts AS x SET x.l = [x];
+} {1 {TypeError: a property value cannot be a list of maps, nodes, relationships or paths}}
+
+do_execsql_test typecheck-5.3 {
+  MATCH (n:T) WITH n.name = 'a' AS n WHERE n RETURN count(*);
+} {1}
+
 finish_test

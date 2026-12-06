@@ -13,8 +13,10 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
-- Type errors for a list of maps as a property value (`SET n.key = [{...}]`),
-  a node or relationship as a predicate (`WHERE n`), and a path property.
+- Type errors for a list of maps, nodes or relationships set as a property
+  (`SET n.key = [{...}]`; `CREATE` and `SET n = {...}` / `SET n += {...}`
+  still accept one), a node or relationship as a predicate (`WHERE n`), and
+  a property of a path.
 
 ## [0.2.0] - 2026-12-05
 
