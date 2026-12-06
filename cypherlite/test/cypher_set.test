@@ -98,4 +98,13 @@ do_execsql_test set-3.1 {
   SELECT instr(cypher_sql('MATCH (n) SET n.k = 1'), 's.c0 = tgt.id');
 } {0}
 
+# A map shaped like a node or relationship, with an id that is not an
+# integer, sets nothing, and the rest of the query still runs.
+do_execsql_test set-3.2 {
+  .open :memory:
+  CREATE (q:Q) WITH q, {_labels:['N'], _id:'x'} AS m SET q.a = 1, m.p = 1;
+  UNWIND [{_type:'R', _id:1.5}] AS r SET r += {b: 2};
+  MATCH (n) RETURN labels(n), properties(n);
+} {{["Q"]} {{"a":1}}}
+
 finish_test
