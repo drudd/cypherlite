@@ -1602,6 +1602,57 @@ static CypherClause *parseUnwind(CypherParse *p){
   c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
   return c;
 }
+/*
+** LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c'], after
+** LOAD. LOAD, CSV, HEADERS and FIELDTERMINATOR are not reserved words, so
+** variables with these names keep working.
+*/
+static CypherClause *parseLoadCsv(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_LOAD_CSV);
+  Tok a;
+  if( c==0 ) return 0;
+  c->cCsvDelim = ',';
+  if( !acceptWord(p, "CSV") ){
+    cypherParseError(p, "expected CSV after LOAD");
+    return c;
+  }
+  if( accept(p, CYPH_KW_WITH) ){
+    if( !acceptWord(p, "HEADERS") ){
+      cypherParseError(p, "expected HEADERS after LOAD CSV WITH");
+      return c;
+    }
+    c->bCsvHeaders = 1;
+  }
+  if( !acceptWord(p, "FROM") ){
+    cypherParseError(p, "expected FROM after LOAD CSV");
+    return c;
+  }
+  c->pUnwindExpr = parseExpr(p);
+  if( !expect(p, CYPH_KW_AS, "AS") ) return c;
+  a = next(p);
+  if( !isName(a) ){
+    cypherParseError(p, "expected a variable after LOAD CSV ... AS");
+    return c;
+  }
+  c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
+  if( acceptWord(p, "FIELDTERMINATOR") ){
+    CypherExpr *e = peek(p).e==CYPH_TK_STRING ? parseExpr(p) : 0;
+    /* One byte: the reader splits bytes, and a quote or line break cannot
+    ** separate fields. */
+    if( e==0 || e->eOp!=CYPH_EXPR_STRING || e->zStr==0 || strlen(e->zStr)!=1
+     || e->zStr[0]=='"' || e->zStr[0]=='\n' || e->zStr[0]=='\r'
+     || (e->zStr[0] & 0x80)!=0 ){
+      if( p->rc==0 ){
+        cypherParseError(p, "FIELDTERMINATOR must be a single ASCII character other"
+                            " than a quote or a line break");
+      }
+      return c;
+    }
+    c->cCsvDelim = e->zStr[0];
+  }
+  return c;
+}
+
 static CypherClause *parseCreate(CypherParse *p){
   CypherClause *c = newClause(p, CYPH_CLAUSE_CREATE);
   int i;
@@ -1779,6 +1830,7 @@ static CypherClause *parseClause(CypherParse *p){
         return c;
       }
       if( isWord(r, "INSERT") ){ next(p); return parseCreate(p); }
+      if( isWord(r, "LOAD") ){ next(p); return parseLoadCsv(p); }
       if( isWord(r, "MANDATORY") ){
         CypherClause *c;
         next(p);

@@ -347,6 +347,14 @@ int sqlite3CypherSniffDialect(const char *zSql){
     return 1;
   }
 
+  /* LOAD CSV. SQL has no LOAD statement. */
+  if( icmp(id,n,"LOAD") ){
+    const char *z2 = skipTriviaForward(z + n);
+    int n2;
+    const char *id2 = readIdent(z2, &n2);
+    return n2>0 && icmp(id2,n2,"CSV");
+  }
+
   /* SQL INSERT INTO and INSERT OR stay with SQLite. */
   if( icmp(id,n,"INSERT") ) return skipTriviaForward(z+n)[0]=='(';
 
@@ -512,6 +520,7 @@ static const char zConnKey[] = "org.cypherlite.connection";
 static void freeConn(void *p){
   CypherConn *pConn = (CypherConn*)p;
   sqlite3_free(pConn->zPropCols);
+  sqlite3_free(pConn->zImportDir);
   sqlite3_free(pConn);
 }
 

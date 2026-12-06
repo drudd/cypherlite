@@ -11,6 +11,13 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Added
+
+- `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
+  files (RFC 4180 quoting) as lists or maps of strings. It is off by
+  default: SQL `SELECT cypher_import_dir('/path')` lets a connection's
+  queries read `file:` URLs inside that directory only.
+
 ## [0.2.0] - 2026-12-05
 
 All 245 openCypher 9 reference examples pass. Official M23 compatibility

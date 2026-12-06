@@ -737,6 +737,14 @@ static void emitFunc(Translator *t, CypherStr *o, CypherExpr *e){
     }
   }
 
+  /* cypher_import_dir() enables LOAD CSV, so only the application may call
+  ** it, in SQL: a query, which may come from an untrusted source, must
+  ** not choose which files it can read. */
+  if( sqlite3_stricmp(zFn, "cypher_import_dir")==0 ){
+    cypherParseError(t->p, "Unknown function '%s'", zFn);
+    return;
+  }
+
   /* Anything else is passed to SQL under its own name, so avg, min, max,
   ** and SQL functions such as printf() work. A name SQLite does not know
   ** is reported here rather than as an SQL error. */
@@ -2563,6 +2571,28 @@ static void compileUnwind(Translator *t, CypherClause *c){
   if( t->bWrite ) t->bDirty = 1;
 }
 
+/* LOAD CSV ... AS row: one row per CSV record, read by the table-valued
+** function cypher_csv_rows() (see cypher_csv.c), which yields each record
+** as a JSON array of strings or, WITH HEADERS, a JSON object. */
+static void compileLoadCsv(Translator *t, CypherClause *c){
+  const char *zU = newAlias(t, "csv");
+  char zDelim[2];
+  char *x;
+  Var *v;
+  if( scopeLookup(t, c->zUnwindAlias) ){
+    cypherParseError(t->p, "Variable `%s` already declared", c->zUnwindAlias);
+    return;
+  }
+  x = exprSql(t, c->pUnwindExpr);
+  zDelim[0] = c->cCsvDelim;
+  zDelim[1] = 0;
+  blkJoin(t, tPrintf(t, "cypher_csv_rows(%s,%d,'%q') %s", x, c->bCsvHeaders, zDelim, zU));
+  v = scopeAdd(t, c->zUnwindAlias, tPrintf(t, "cypher_elem('%s',%s.value)",
+               c->bCsvHeaders ? "object" : "array", zU), VK_VALUE);
+  if( v ) v->bNotNode = 1;
+  if( t->bWrite ) t->bDirty = 1;
+}
+
 /* --------------------------------------------------------------- */
 /* Writing clauses (write mode only)                                */
 /* --------------------------------------------------------------- */
@@ -3875,6 +3905,7 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
       case CYPH_CLAUSE_OPTIONAL_MATCH: compileOptional(t, c); break;
       case CYPH_CLAUSE_MANDATORY_MATCH: compileMandatory(t, c); break;
       case CYPH_CLAUSE_UNWIND:         compileUnwind(t, c); break;
+      case CYPH_CLAUSE_LOAD_CSV:       compileLoadCsv(t, c); break;
       case CYPH_CLAUSE_WITH:           compileWith(t, c->pProj); break;
       case CYPH_CLAUSE_FILTER:
         if( c->pWhere ){
@@ -3957,7 +3988,8 @@ static char *compilePart(Translator *t, CypherClause *pFirst, CypherClause *pEnd
       cypherParseError(t->p,
         "Query cannot conclude with %s (must be RETURN or an update clause)",
         pLast->eClause==CYPH_CLAUSE_WITH ? "WITH" :
-        pLast->eClause==CYPH_CLAUSE_UNWIND ? "UNWIND" : "MATCH");
+        pLast->eClause==CYPH_CLAUSE_UNWIND ? "UNWIND" :
+        pLast->eClause==CYPH_CLAUSE_LOAD_CSV ? "LOAD CSV" : "MATCH");
       return 0;
     }
   }

@@ -1744,6 +1744,64 @@ python3 cypherlite/tool/cypher-import.py bookclub.db relationships knows.csv \
 The same pattern works from any program: pass a list of maps as one
 parameter and `UNWIND` it.
 
+### Loading CSV files with LOAD CSV
+
+Cypher's `LOAD CSV` reads a CSV file into rows, one per line. Reading files
+from a query is off by default, because an application may run queries that
+contain untrusted input. To turn it on for a connection, name the directory
+that queries may read from, in SQL (a Cypher query cannot call this
+function):
+
+<!-- not-tested -->
+```sql
+SELECT cypher_import_dir('/home/me/bookclub-import');
+```
+
+It returns the directory's full path; `cypher_import_dir(NULL)` turns
+`LOAD CSV` off again. A URL `file:///members.csv` then means
+`/home/me/bookclub-import/members.csv`. Only `file:` URLs are read, and a
+path that leads out of the directory (through `..` or a symbolic link) is
+refused. Given this `members.csv`:
+
+```csv
+name,born,city
+Eva,1993,Lisbon
+Finn,,Oslo
+```
+
+`WITH HEADERS` makes each row a map keyed by the first line:
+
+<!-- not-tested -->
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///members.csv' AS row
+RETURN row.name AS name, row.born AS born, row.city AS city;
+```
+
+```text
+╭──────┬──────┬────────╮
+│ name │ born │  city  │
+╞══════╪══════╪════════╡
+│ Eva  │ 1993 │ Lisbon │
+│ Finn │      │ Oslo   │
+╰──────┴──────┴────────╯
+```
+
+Every value is a string, and an empty field is `null` (a quoted empty field,
+`""`, is the empty string). Convert values as you store them:
+
+<!-- not-tested -->
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///members.csv' AS row
+MERGE (p:Person {name: row.name})
+SET p.born = toInteger(row.born);
+```
+
+Without `WITH HEADERS`, each row is a list of strings, and
+`FIELDTERMINATOR` sets another delimiter, such as `FIELDTERMINATOR '|'` or
+`FIELDTERMINATOR '\t'`. Quoted fields may contain the delimiter, line breaks
+and doubled quotes (`""`), and a UTF-8 byte order mark is skipped.
+`linenumber()`, `file()` and `USING PERIODIC COMMIT` are not supported.
+
 ## 19. What Cypherlite does not support yet
 
 Cypherlite runs every example in the openCypher 9 reference: every clause
