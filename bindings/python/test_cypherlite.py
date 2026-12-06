@@ -49,6 +49,16 @@ class CypherliteTest(unittest.TestCase):
         self.assertTrue(math.isnan(saved["v"]))
         self.assertIs(saved["ok"], True)
 
+    def test_string_parameter_equality(self):
+        # A string parameter equals only a string, not a boolean or NaN.
+        self.db.execute("CREATE (:V {v: 'true'}), (:V {v: true}), (:V {v: 'NaN'}),"
+                        " (:V {v: 0.0/0.0}), (:V {v: 2}), (:V {v: 2.0})")
+        for p, eq, ne in (("true", 1, 5), ("NaN", 1, 5), (2, 2, 4)):
+            got = self.db.execute("MATCH (n:V) WHERE n.v = $p RETURN count(*)", {"p": p})[0][0]
+            self.assertEqual(got, eq, p)
+            got = self.db.execute("MATCH (n:V) WHERE n.v <> $p RETURN count(*)", {"p": p})[0][0]
+            self.assertEqual(got, ne, p)
+
     def test_nodes(self):
         rows = self.db.execute("CREATE (n:City {name: 'Rome'}) RETURN n")
         node = rows[0][0]

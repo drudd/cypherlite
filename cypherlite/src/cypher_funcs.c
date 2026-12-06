@@ -46,6 +46,7 @@ int cypherValuesRegister(sqlite3 *db);
 /* JSON text helpers                                                    */
 /* ------------------------------------------------------------------ */
 
+/* A JSON string, escaped as SQLite's JSON functions escape it. */
 static void jsonString(sqlite3_str *s, const char *z, int n){
   int i;
   sqlite3_str_appendchar(s, 1, '"');
@@ -56,6 +57,8 @@ static void jsonString(sqlite3_str *s, const char *z, int n){
       sqlite3_str_appendchar(s, 1, (char)c);
     }else if( c<0x20 ){
       switch( c ){
+        case '\b': sqlite3_str_appendall(s, "\\b"); break;
+        case '\f': sqlite3_str_appendall(s, "\\f"); break;
         case '\n': sqlite3_str_appendall(s, "\\n"); break;
         case '\r': sqlite3_str_appendall(s, "\\r"); break;
         case '\t': sqlite3_str_appendall(s, "\\t"); break;
@@ -68,15 +71,26 @@ static void jsonString(sqlite3_str *s, const char *z, int n){
   sqlite3_str_appendchar(s, 1, '"');
 }
 
+/* A JSON number, formatted as SQLite's JSON functions format it: the 0
+** flag writes an infinity as 9.0e+999, which JSON can hold. */
 static void appendReal(sqlite3_str *s, double r){
-  char *z = sqlite3_mprintf("%!.15g", r);
-  if( z ){
-    sqlite3_str_appendall(s, z);
-    if( strchr(z,'.')==0 && strchr(z,'e')==0 && strchr(z,'n')==0 && strchr(z,'I')==0 ){
-      sqlite3_str_appendall(s, ".0");
-    }
-    sqlite3_free(z);
+  int n0 = sqlite3_str_length(s), n;
+  const char *z;
+  sqlite3_str_appendf(s, "%!0.15g", r);
+  z = sqlite3_str_value(s);
+  n = sqlite3_str_length(s);
+  if( z && n>n0 && memchr(z+n0, '.', n-n0)==0 && memchr(z+n0, 'e', n-n0)==0 ){
+    sqlite3_str_append(s, ".0", 2);
   }
+}
+
+static void appendInt(sqlite3_str *s, sqlite3_int64 i){
+  char buf[24];
+  int k = (int)sizeof(buf);
+  sqlite3_uint64 u = i<0 ? (sqlite3_uint64)0 - (sqlite3_uint64)i : (sqlite3_uint64)i;
+  do{ buf[--k] = (char)('0' + (int)(u%10)); u /= 10; }while( u );
+  if( i<0 ) buf[--k] = '-';
+  sqlite3_str_append(s, buf+k, (int)sizeof(buf)-k);
 }
 
 static int isJson(sqlite3_value *v){
@@ -114,11 +128,11 @@ static void jsonValue(sqlite3_str *s, sqlite3_value *v){
   }
   switch( sqlite3_value_type(v) ){
     case SQLITE_NULL:    sqlite3_str_appendall(s, "null"); break;
-    case SQLITE_INTEGER: sqlite3_str_appendf(s, "%lld", sqlite3_value_int64(v)); break;
+    case SQLITE_INTEGER: appendInt(s, sqlite3_value_int64(v)); break;
     case SQLITE_FLOAT:   appendReal(s, sqlite3_value_double(v)); break;
     case SQLITE_TEXT:
       if( isJson(v) ){
-        sqlite3_str_appendall(s, (const char*)sqlite3_value_text(v));
+        sqlite3_str_append(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
       }else{
         jsonString(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
       }
@@ -126,6 +140,150 @@ static void jsonValue(sqlite3_str *s, sqlite3_value *v){
     default:
       jsonString(s, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
   }
+}
+
+/*
+** cypher_jarray(v, ...) and cypher_jobject(key, v, ...): list and map
+** literals. They write what json_array() and json_object() write, and also
+** keep a NaN as {"_nan":1}. Literals are short and built on every row, so
+** they are written into a buffer on the stack, as json_array() does, and
+** copied once into the result.
+*/
+typedef struct JOut JOut;
+struct JOut {
+  char *z;                /* aSpace, or memory from sqlite3_malloc64() */
+  sqlite3_int64 n, nAlloc;
+  int bOom;
+  char aSpace[256];
+};
+static void joInit(JOut *p){
+  p->z = p->aSpace; p->n = 0; p->nAlloc = (sqlite3_int64)sizeof(p->aSpace); p->bOom = 0;
+}
+static int joGrow(JOut *p, sqlite3_int64 need){
+  sqlite3_int64 nNew;
+  char *zNew;
+  if( p->bOom ) return 1;
+  if( p->n+need<=p->nAlloc ) return 0;
+  nNew = (p->nAlloc + need)*2;
+  if( p->z==p->aSpace ){
+    zNew = (char*)sqlite3_malloc64(nNew);
+    if( zNew ) memcpy(zNew, p->z, (size_t)p->n);
+  }else{
+    zNew = (char*)sqlite3_realloc64(p->z, nNew);
+  }
+  if( zNew==0 ){ p->bOom = 1; return 1; }
+  p->z = zNew; p->nAlloc = nNew;
+  return 0;
+}
+static void joAppend(JOut *p, const char *z, sqlite3_int64 n){
+  if( n>0 && z && joGrow(p, n)==0 ){ memcpy(p->z+p->n, z, (size_t)n); p->n += n; }
+}
+static void joChar(JOut *p, char c){
+  if( joGrow(p, 1)==0 ) p->z[p->n++] = c;
+}
+/* Escaped as jsonString() escapes it. */
+static void joString(JOut *p, const unsigned char *z, int n){
+  int i, k = 0;
+  joChar(p, '"');
+  for(i=0; i<n; i++){
+    unsigned char c = z[i];
+    if( c>=0x20 && c!='"' && c!='\\' ) continue;
+    joAppend(p, (const char*)z+k, i-k);
+    k = i+1;
+    switch( c ){
+      case '"':  joAppend(p, "\\\"", 2); break;
+      case '\\': joAppend(p, "\\\\", 2); break;
+      case '\b': joAppend(p, "\\b", 2); break;
+      case '\f': joAppend(p, "\\f", 2); break;
+      case '\n': joAppend(p, "\\n", 2); break;
+      case '\r': joAppend(p, "\\r", 2); break;
+      case '\t': joAppend(p, "\\t", 2); break;
+      default: {
+        char buf[8];
+        sqlite3_snprintf(sizeof(buf), buf, "\\u%04x", c);
+        joAppend(p, buf, 6);
+      }
+    }
+  }
+  joAppend(p, (const char*)z+k, n-k);
+  joChar(p, '"');
+}
+/* As jsonValue() writes v. */
+static void joValue(JOut *p, sqlite3_value *v){
+  char buf[48];
+  switch( sqlite3_value_type(v) ){
+    case SQLITE_NULL:
+      joAppend(p, "null", 4);
+      break;
+    case SQLITE_INTEGER: {
+      sqlite3_int64 i = sqlite3_value_int64(v);
+      sqlite3_uint64 u = i<0 ? (sqlite3_uint64)0 - (sqlite3_uint64)i : (sqlite3_uint64)i;
+      int k = 24;
+      do{ buf[--k] = (char)('0' + (int)(u%10)); u /= 10; }while( u );
+      if( i<0 ) buf[--k] = '-';
+      joAppend(p, buf+k, 24-k);
+      break;
+    }
+    case SQLITE_FLOAT: {
+      int n;
+      sqlite3_snprintf(sizeof(buf), buf, "%!0.15g", sqlite3_value_double(v));
+      n = (int)strlen(buf);
+      joAppend(p, buf, n);
+      if( memchr(buf, '.', n)==0 && memchr(buf, 'e', n)==0 ) joAppend(p, ".0", 2);
+      break;
+    }
+    case SQLITE_TEXT:
+      if( cypherIsNaN(v) ){
+        joAppend(p, "{\"_nan\":1}", 10);
+      }else if( isJson(v) ){
+        joAppend(p, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v));
+      }else{
+        joString(p, sqlite3_value_text(v), sqlite3_value_bytes(v));
+      }
+      break;
+    default:
+      joString(p, sqlite3_value_text(v), sqlite3_value_bytes(v));
+  }
+}
+static void joResult(sqlite3_context *ctx, JOut *p){
+  if( p->bOom ){
+    sqlite3_result_error_nomem(ctx);
+  }else if( p->z==p->aSpace ){
+    sqlite3_result_text64(ctx, p->z, (sqlite3_uint64)p->n, SQLITE_TRANSIENT, SQLITE_UTF8);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }else{
+    sqlite3_result_text64(ctx, p->z, (sqlite3_uint64)p->n, sqlite3_free, SQLITE_UTF8);
+    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+    return;
+  }
+  if( p->z!=p->aSpace ) sqlite3_free(p->z);
+}
+static void fnJArray(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  JOut o;
+  int i;
+  joInit(&o);
+  joChar(&o, '[');
+  for(i=0; i<argc; i++){
+    if( i ) joChar(&o, ',');
+    joValue(&o, argv[i]);
+  }
+  joChar(&o, ']');
+  joResult(ctx, &o);
+}
+static void fnJObject(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  JOut o;
+  int i;
+  joInit(&o);
+  joChar(&o, '{');
+  for(i=0; i+1<argc; i+=2){
+    if( i ) joChar(&o, ',');
+    joString(&o, sqlite3_value_text(argv[i]), sqlite3_value_bytes(argv[i]));
+    joChar(&o, ':');
+    joValue(&o, argv[i+1]);
+  }
+  joChar(&o, '}');
+  joResult(ctx, &o);
 }
 
 /* Call x(z, n) for each top-level element of the JSON array z. */
@@ -1598,6 +1756,8 @@ int cypherFuncsRegister(sqlite3 *db){
     { "cypher_ends_with",     2, DET|SQLITE_SUBTYPE, fnEndsWith },
     { "cypher_contains",      2, DET|SQLITE_SUBTYPE, fnContains },
     { "cypher_list",          1, DET|SUB, fnList },
+    { "cypher_jarray",       -1, DET|SUB, fnJArray },
+    { "cypher_jobject",      -1, DET|SUB, fnJObject },
     { "cypher_size",          1, DET|SQLITE_SUBTYPE, fnSize },
     { "cypher_right",         2, DET, fnRight },
     { "cypher_split",         2, DET|SQLITE_RESULT_SUBTYPE, fnSplit },

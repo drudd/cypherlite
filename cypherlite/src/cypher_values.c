@@ -851,12 +851,14 @@ static void fnJval(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( sub ) sqlite3_result_subtype(ctx, sub);
 }
 
-static void fnElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+/* cypher_elem(type, value): a json_each() element as a Cypher value.
+** cypher_jelem() is the same but leaves a NaN as {"_nan":1}, for an element
+** that goes straight into another JSON list. */
+static void elemResult(sqlite3_context *ctx, sqlite3_value **argv, int bJson){
   const char *zType = (const char*)sqlite3_value_text(argv[0]);
-  (void)argc;
   if( zType && strcmp(zType,"true")==0 ){ resultBool(ctx, 1); return; }
   if( zType && strcmp(zType,"false")==0 ){ resultBool(ctx, 0); return; }
-  if( zType && strcmp(zType,"object")==0 && sqlite3_value_type(argv[1])==SQLITE_TEXT ){
+  if( !bJson && zType && strcmp(zType,"object")==0 && sqlite3_value_type(argv[1])==SQLITE_TEXT ){
     const char *z = (const char*)sqlite3_value_text(argv[1]);
     int n = sqlite3_value_bytes(argv[1]);
     if( z && jsonIsNaN(z, n) ){
@@ -868,6 +870,14 @@ static void fnElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( zType && (strcmp(zType,"array")==0 || strcmp(zType,"object")==0) ){
     sqlite3_result_subtype(ctx, JSON_SUBTYPE);
   }
+}
+static void fnElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  elemResult(ctx, argv, 0);
+}
+static void fnJElem(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc;
+  elemResult(ctx, argv, 1);
 }
 
 static void fnGetv(sqlite3_context *ctx, int argc, sqlite3_value **argv){
@@ -1823,13 +1833,97 @@ static void stdevStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static void stdevFinal(sqlite3_context *ctx){
   StdevCtx *p = (StdevCtx*)sqlite3_aggregate_context(ctx, 0);
   int bPop = sqlite3_user_data(ctx)!=0;
-  if( p==0 || p->n==0 || (!bPop && p->n<2) ){
-    if( p && p->bNaN && (bPop || p->n>=2) ) cypherResultNaN(ctx);
-    else sqlite3_result_double(ctx, 0.0);
-    return;
-  }
+  if( p==0 || p->n==0 || (!bPop && p->n<2) ){ sqlite3_result_double(ctx, 0.0); return; }
   if( p->bNaN ){ cypherResultNaN(ctx); return; }
   cypherResultDouble(ctx, sqrt(p->m2 / (double)(bPop ? p->n : p->n-1)));
+}
+
+/* sum() and avg() compute exactly what SQLite's sum() and avg() do, with
+** integer sums that report overflow and Kahan-Babuska-Neumaier float sums,
+** except that a NaN input makes the result NaN (SQLite reads the tagged
+** NaN as the string 'NaN', which it would add as 0.0). sum() of no rows
+** is 0, as Cypher requires. */
+typedef struct CySum CySum;
+struct CySum {
+  double rSum, rErr;
+  sqlite3_int64 iSum, cnt;
+  unsigned char approx, ovrfl, bNaN;
+};
+static void cySumAdd(volatile CySum *p, volatile double r){
+  volatile double s = p->rSum;
+  volatile double t = s + r;
+  if( fabs(s)>fabs(r) ) p->rErr += (s - t) + r;
+  else p->rErr += (r - t) + s;
+  p->rSum = t;
+}
+static void cySumAddInt(volatile CySum *p, sqlite3_int64 i){
+  if( i<=-4503599627370496LL || i>=4503599627370496LL ){
+    sqlite3_int64 iSm = i % 16384;
+    cySumAdd(p, (double)(i - iSm));
+    cySumAdd(p, (double)iSm);
+  }else{
+    cySumAdd(p, (double)i);
+  }
+}
+static void cySumInit(volatile CySum *p, sqlite3_int64 i){
+  if( i<=-4503599627370496LL || i>=4503599627370496LL ){
+    sqlite3_int64 iSm = i % 16384;
+    p->rSum = (double)(i - iSm);
+    p->rErr = (double)iSm;
+  }else{
+    p->rSum = (double)i;
+    p->rErr = 0.0;
+  }
+}
+static void cySumStep(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CySum *p = (CySum*)sqlite3_aggregate_context(ctx, sizeof(CySum));
+  int t;
+  (void)argc;
+  if( p==0 ) return;
+  if( cypherIsNaN(argv[0]) ){ p->cnt++; p->bNaN = 1; return; }
+  t = sqlite3_value_numeric_type(argv[0]);
+  if( t==SQLITE_NULL ) return;
+  p->cnt++;
+  if( !p->approx ){
+    if( t!=SQLITE_INTEGER ){
+      cySumInit(p, p->iSum);
+      p->approx = 1;
+      cySumAdd(p, sqlite3_value_double(argv[0]));
+    }else{
+      sqlite3_int64 a = p->iSum, b = sqlite3_value_int64(argv[0]);
+      if( (b>0 && a>LLONG_MAX-b) || (b<0 && a<LLONG_MIN-b) ){
+        p->ovrfl = 1;
+        cySumInit(p, p->iSum);
+        p->approx = 1;
+        cySumAddInt(p, b);
+      }else{
+        p->iSum = a + b;
+      }
+    }
+  }else if( t==SQLITE_INTEGER ){
+    cySumAddInt(p, sqlite3_value_int64(argv[0]));
+  }else{
+    p->ovrfl = 0;
+    cySumAdd(p, sqlite3_value_double(argv[0]));
+  }
+}
+/* The approximate sum, leaving out an error term that overflowed. */
+static double cySumValue(CySum *p){
+  return p->rErr - p->rErr==0.0 ? p->rSum + p->rErr : p->rSum;
+}
+static void cySumFinal(sqlite3_context *ctx){
+  CySum *p = (CySum*)sqlite3_aggregate_context(ctx, 0);
+  if( p==0 || p->cnt==0 ){ sqlite3_result_int(ctx, 0); return; }
+  if( p->bNaN ){ cypherResultNaN(ctx); return; }
+  if( !p->approx ){ sqlite3_result_int64(ctx, p->iSum); return; }
+  if( p->ovrfl ){ sqlite3_result_error(ctx, "integer overflow", -1); return; }
+  sqlite3_result_double(ctx, cySumValue(p));
+}
+static void cyAvgFinal(sqlite3_context *ctx){
+  CySum *p = (CySum*)sqlite3_aggregate_context(ctx, 0);
+  if( p==0 || p->cnt==0 ) return;
+  if( p->bNaN ){ cypherResultNaN(ctx); return; }
+  sqlite3_result_double(ctx, (p->approx ? cySumValue(p) : (double)p->iSum) / (double)p->cnt);
 }
 
 /* percentileDisc(x, p): the input value at rank ceil(p*n) (nearest rank),
@@ -1881,6 +1975,36 @@ static void pctFinal(sqlite3_context *ctx){
     }else{
       qsort(c->a, c->n, sizeof(void*), pctCmp);
       sqlite3_result_value(ctx, c->a[k]);
+    }
+  }
+  for(i=0; i<c->n; i++) sqlite3_value_free(c->a[i]);
+  sqlite3_free(c->a);
+}
+
+/* percentileCont(x, p): linear interpolation between the two nearest ranks,
+** as SQLite's percentile_cont() computes it, with NaN sorted after every
+** number (an interpolation that reaches a NaN gives NaN). */
+static void pctContFinal(sqlite3_context *ctx){
+  PctCtx *c = (PctCtx*)sqlite3_aggregate_context(ctx, 0);
+  int i, nTot;
+  if( c==0 ) return;
+  nTot = c->n + c->nNaN;
+  if( c->bBad==1 ){
+    sqlite3_result_error(ctx, "ArgumentError: the percentile must be a number from 0.0 to 1.0", -1);
+  }else if( c->bBad==2 ){
+    typeError(ctx, "percentileCont() expects numbers");
+  }else if( nTot>0 ){
+    double ix = c->p * (nTot-1);
+    int i1 = (int)ix;
+    int i2 = ix==(double)i1 || i1==nTot-1 ? i1 : i1+1;
+    if( i2>=c->n ){
+      cypherResultNaN(ctx);
+    }else{
+      double v1, v2;
+      qsort(c->a, c->n, sizeof(void*), pctCmp);
+      v1 = sqlite3_value_double(c->a[i1]);
+      v2 = sqlite3_value_double(c->a[i2]);
+      sqlite3_result_double(ctx, v1 + (v2-v1)*(ix-i1));
     }
   }
   for(i=0; i<c->n; i++) sqlite3_value_free(c->a[i]);
@@ -2569,6 +2693,7 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_unpack",   1, DET|SQLITE_RESULT_SUBTYPE, fnUnpack },
     { "cypher_jval",     1, DET|SUB, fnJval },
     { "cypher_elem",     2, DET|SUB, fnElem },
+    { "cypher_jelem",    2, DET|SUB, fnJElem },
     { "cypher_getv",     2, DET|SUB, fnGetv },
     { "cypher_labels_of", 1, DET|SUB, fnNodeLabels },
     { "cypher_type_of",   1, DET|SUB, fnRelType },
@@ -2653,6 +2778,18 @@ int cypherValuesRegister(sqlite3 *db){
   if( rc==SQLITE_OK ){
     rc = sqlite3_create_function(db, "cypher_percentile_disc", 2,
           SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, pctStep, pctFinal);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "cypher_percentile_cont", 2,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, pctStep, pctContFinal);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "cypher_sum", 1,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, cySumStep, cySumFinal);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "cypher_avg", 1,
+          SQLITE_UTF8|SQLITE_INNOCUOUS|SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE, 0, 0, cySumStep, cyAvgFinal);
   }
   if( rc==SQLITE_OK ){
     static const char *const azQuant[] = {

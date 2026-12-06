@@ -683,4 +683,49 @@ do_execsql_test types-15.17 {
   MATCH (n:NaNBox) DELETE n;
 } {}
 
+# sum(), avg() and percentileCont() give NaN for a NaN input, and otherwise
+# what SQLite's sum(), avg() and percentile_cont() give.
+do_execsql_test types-16.0 {
+  UNWIND [1.0, 0.0 / 0.0, 3.0] AS x
+  RETURN isNaN(sum(x)), isNaN(avg(x)), percentileCont(x, 0.5),
+         isNaN(percentileCont(x, 1.0)), percentileCont(x, 0.0);
+} {true true 3.0 true 1.0}
+
+do_execsql_test types-16.1 {
+  UNWIND [1, 2, 3, null] AS x
+  RETURN sum(x), avg(x), sum(DISTINCT x % 2), percentileCont(x, 0.25);
+} {6 2.0 1 1.5}
+
+do_execsql_test types-16.2 {
+  MATCH (n:Nothing) RETURN sum(n.v), avg(n.v);
+} {0 {}}
+
+do_catchsql_test types-16.3 {
+  UNWIND [9223372036854775807, 1] AS x RETURN sum(x);
+} {1 {integer overflow}}
+
+# MERGE refuses NaN as it refuses null: the pattern could never match.
+do_catchsql_test types-16.4 {
+  UNWIND [0.0 / 0.0] AS x MERGE (:M {v: x});
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge node using NaN property value for 'v'}}
+
+do_catchsql_test types-16.5 {
+  MERGE (a:A) WITH a, 0.0 / 0.0 AS x MERGE (a)-[:R {w: x}]->(:B);
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge relationship using NaN property value for 'w'}}
+
+# Lists keep infinities as JSON numbers, as SQLite writes them.
+do_execsql_test types-16.6 {
+  UNWIND [1e308 * 10, -1e308 * 10] AS x
+  WITH collect(x) AS c
+  RETURN c, c[0] > 0, [1e308 * 10, 'a\tb'];
+} {{[9.0e+999,-9.0e+999]} true {[9.0e+999,"a\tb"]}}
+
+# An aggregate in a simple CASE, and reduce() over an aggregate.
+do_execsql_test types-16.7 {
+  UNWIND [1, 2, 3] AS x
+  RETURN CASE count(*) WHEN 3 THEN 'three' WHEN 2 THEN 'two' END,
+         CASE 1 WHEN 1 THEN count(*) WHEN 2 THEN 0 END,
+         reduce(a = 0, y IN collect(x) | a + y);
+} {three 3 6}
+
 finish_test
