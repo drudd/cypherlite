@@ -13,6 +13,13 @@ Each release's binaries for Windows and Linux are on the
 
 ### Added
 
+- `MERGE p = (a)-[:R]->(b)` binds a path on both a match and a creation.
+  Its nodes and relationships follow the order in the pattern. Repeating
+  a node variable in a new pattern creates one node with all its labels
+  and properties.
+- Queries can bind numbered parameters such as `$1` and `$12`, including
+  through the Node.js binding. Property updates accept grouped variables
+  such as `SET (n).name = 'Ada'` and `REMOVE (r).weight`.
 - `LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c']` reads CSV
   files (RFC 4180 quoting) as lists or maps of strings. It is off by
   default, and no query can turn it on: the application names a directory
@@ -26,6 +33,15 @@ Each release's binaries for Windows and Linux are on the
 
 ### Fixed
 
+- When several input rows merge the same new pattern, only its first row
+  runs `ON CREATE`. The other rows run `ON MATCH`. Relationship merges
+  find the first row for every distinct pattern in one pass over sorted
+  keys, eliminating a separate scan for each input row.
+- `SET` refreshes the properties and labels of a node or relationship held
+  in a value variable. `keys(null)` returns null, and `keys({})` returns
+  an empty list.
+- `UNWIND` preserves the types of computed elements in a literal list,
+  including times and durations alongside strings with the same spelling.
 - Type errors for a list of maps, nodes or relationships set as a property
   (`SET n.key = [{...}]`; `CREATE` and `SET n = {...}` / `SET n += {...}`
   still accept one), a node or relationship as a predicate (`WHERE n`), and

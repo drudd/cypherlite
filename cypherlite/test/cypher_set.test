@@ -107,4 +107,31 @@ do_execsql_test set-3.2 {
   MATCH (n) RETURN labels(n), properties(n);
 } {{["Q"]} {{"a":1}}}
 
+# Parentheses group the entity whose property is being set or removed.
+do_execsql_test set-4.0 {
+  .open :memory:
+  CREATE (a:A)-[r:R]->(:B);
+  MATCH (a:A)-[r:R]->() SET ((a)).k = 3, (r).k = 7;
+  MATCH (a:A)-[r:R]->() REMOVE (r).k RETURN a.k, r.k;
+} {3 {}}
+
+do_catchsql_test set-4.1 {
+  MATCH (n) SET (n) = {};
+} {1 {SyntaxError: expected property after parenthesized variable in SET}}
+
+# Stored node and relationship values must expose new properties on return.
+do_execsql_test set-4.2 {
+  .open :memory:
+  CREATE (a:N {k:1})-[r:R {k:2}]->(:B)
+  WITH [a, r, null] AS xs UNWIND xs AS x
+  SET x.k = x.k + 10 RETURN x.k ORDER BY x.k;
+} {11 12 {}}
+
+do_execsql_test set-4.3 {
+  .open :memory:
+  CREATE (a:N {k:1})
+  WITH collect(a) AS xs UNWIND xs AS x WITH x, x.k AS before
+  SET x:Marked, x.k = x.k+1 RETURN labels(x), x.k, before;
+} {{["N","Marked"]} 2 1}
+
 finish_test

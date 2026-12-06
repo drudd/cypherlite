@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
 [![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-[![openCypher 9 compatibility passing (98.2%)](https://img.shields.io/badge/openCypher%209%20compatibility-98.2%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
+[![openCypher 9 compatibility passing (98.5%)](https://img.shields.io/badge/openCypher%209%20compatibility-98.5%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> **Cypherlite passes 100% of openCypher 9 reference-example tests and 98.2% of the official openCypher 9 compatibility scenarios.**
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 98.5% of the official openCypher 9 compatibility scenarios.**
 >
-> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,825/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,840/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 <!-- END CI conformance -->
 
@@ -209,6 +209,18 @@ package instead, as the Python binding does.
 
 ## Query performance
 
+Batched `MERGE` finds the first input row for each distinct relationship in
+one pass over the sorted keys. These timings come from inserting relationships
+between two existing nodes on Windows x64 with MSVC `/O2`. Each entry is the
+median of six process runs. Every sample starts with a fresh in-memory graph.
+After each merge, the benchmark checks the stored relationship count and the
+sum of its keys.
+
+| Distinct relationships | Before (`39a4a87`) | Grouped `MERGE` | Speedup |
+|---:|---:|---:|---:|
+| 500 | 34.0 ms | 12.1 ms | 2.8× |
+| 2,000 | 445.1 ms | 46.7 ms | 9.5× |
+
 `UNWIND range(...)` emits integers as the query consumes them. A `LIMIT`
 can stop the cursor after the first row. List comparisons skip matching integer
 prefixes and stop at the first decisive element.
@@ -246,9 +258,10 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **749/749 tests**. Its multigraph cases cross-check Cypher
-against SQL joins over parallel tracks, self-loops and an isolated stop. They
-also check path identity, traversal depth and nullable label predicates.
+The core suite passes **769/769 tests on Linux** and **767/767 on Windows**.
+Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
+self-loops and an isolated stop. They also check path identity, traversal depth
+and nullable label predicates.
 [Multigraph tests](cypherlite/test/cypher_multigraph.test)
 
 A separate time-zone test passes 43,018 checks across all 598 IANA zone
@@ -316,8 +329,8 @@ results the manual shows. Results as of this commit:
 | [pycypher](https://github.com/Mizzlr/pycypher) tests | 109 | 100% | 91.7% |
 | [Shopify cypher-parser](https://github.com/Shopify/cypher-parser) tests | 96 | 91.7% | 90.6% |
 | [Microsoft openCypherTranspiler](https://github.com/microsoft/openCypherTranspiler) tests | 79 | 98.7% | 89.9% |
-| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.1% | 83.4% |
-| [Neo4j Cypher-DSL](https://github.com/neo4j/cypher-dsl) parser tests | 297 | 91.6% | 80.5% |
+| [Apache AGE](https://github.com/apache/age) regression tests | 2,560 | 88.1% | 83.6% |
+| [Neo4j Cypher-DSL](https://github.com/neo4j/cypher-dsl) parser tests | 297 | 91.9% | 80.8% |
 | [Kuzu](https://github.com/kuzudb/kuzu) tests | 6,182 | 85.4% | 57.2% |
 | [ANTLR grammars-v4](https://github.com/antlr/grammars-v4/tree/master/cypher) examples | 63 | 81.0% | 66.7% |
 | [libcypher-parser](https://github.com/cleishm/libcypher-parser) tests | 101 | 89.1% | 52.5% |
@@ -360,15 +373,15 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Procedure calls | 188 | 68.1% | 1.1% | 1 | 0% |
 | Subqueries (`CALL { }`, `EXISTS { }`, `COUNT { }`) | 292 | 87.7% | 76.4% | 97 | 39.2% |
 | `UNION` | 187 | 70.1% | 59.9% | 8 | 50.0% |
-| `MERGE` | 184 | 96.7% | 92.9% | 35 | 88.6% |
+| `MERGE` | 184 | 96.7% | 96.2% | 35 | 88.6% |
 | `DELETE` and `REMOVE` | 223 | 95.5% | 91.9% | 16 | 75.0% |
 | `SET` and `FOREACH` | 317 | 91.2% | 84.9% | 58 | 74.1% |
-| `CREATE` | 1,870 | 97.9% | 94.5% | 45 | 82.2% |
+| `CREATE` | 1,870 | 97.9% | 94.6% | 45 | 82.2% |
 | Paths and variable-length patterns | 983 | 83.1% | 78.8% | 78 | 41.0% |
 | List and pattern comprehensions | 373 | 95.4% | 91.4% | 35 | 62.9% |
 | `UNWIND` | 130 | 90.8% | 68.5% | 51 | 72.5% |
 | Aggregation | 2,099 | 99.1% | 95.8% | 86 | 62.8% |
-| `WITH` (multi-part queries) | 517 | 90.1% | 83.0% | 154 | 59.7% |
+| `WITH` (multi-part queries) | 517 | 90.3% | 83.2% | 154 | 59.7% |
 | `OPTIONAL MATCH` | 63 | 96.8% | 88.9% | 17 | 64.7% |
 | Temporal and spatial values | 209 | 96.2% | 42.1% | 98 | 16.3% |
 | `CASE` expressions | 68 | 97.1% | 85.3% | 9 | 55.6% |
@@ -394,25 +407,25 @@ queries in that category.
 | Procedure calls | | 0% (157) | 10% (10) | 0% (4) | 100% (1) | | | | | 0% (5) | 0% (3) | | 0% (1) | 0% (7) | 0% (1) |
 | Subqueries | 97% (78) | 85% (39) | 94% (46) | 74% (61) | 37% (27) | 100% (3) | 100% (8) | | | 14% (28) | | | | 50% (2) | 39% (97) |
 | `UNION` | 100% (95) | 2% (65) | 41% (17) | | 100% (1) | 100% (2) | | | 50% (2) | 100% (2) | 100% (3) | | | | 50% (8) |
-| `MERGE` | | 94% (63) | 92% (103) | 100% (1) | 88% (8) | 100% (4) | | | 100% (4) | 100% (1) | | | | | 89% (35) |
+| `MERGE` | | 94% (63) | 98.1% (103) | 100% (1) | 88% (8) | 100% (4) | | | 100% (4) | 100% (1) | | | | | 89% (35) |
 | `DELETE` and `REMOVE` | | 94% (107) | 100% (86) | 75% (4) | | 100% (4) | | 100% (1) | 0% (4) | 20% (5) | 50% (4) | | 100% (8) | | 75.0% (16) |
 | `SET` and `FOREACH` | | 84% (179) | 95% (106) | 67% (3) | 67% (3) | 100% (4) | | | 0% (6) | 46% (11) | 80% (5) | | | | 74.1% (58) |
-| `CREATE` | | 94% (1419) | 97% (410) | 80% (5) | 86% (7) | 100% (5) | | | 100% (1) | 100% (2) | 80% (5) | 100% (8) | 100% (8) | | 82% (45) |
+| `CREATE` | | 94% (1419) | 97% (410) | 100% (5) | 86% (7) | 100% (5) | | | 100% (1) | 100% (2) | 80% (5) | 100% (8) | 100% (8) | | 82% (45) |
 | Paths and variable length | 100% (342) | 49% (362) | 99% (200) | 40% (15) | 36% (14) | 100% (7) | 100% (4) | | 86% (7) | 0% (2) | 100% (3) | 100% (12) | 100% (11) | 100% (4) | 41.0% (78) |
 | List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 63% (35) |
 | `UNWIND` | 92.9% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 72.5% (51) |
 | Aggregation | 99.9% (1370) | 89% (574) | 96% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
-| `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 59.7% (154) |
+| `WITH` | 99.6% (250) | 84.9% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 59.7% (154) |
 | `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 65% (17) |
 | Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 16.3% (98) |
 | `CASE` | | 89% (26) | 100% (23) | 100% (3) | 57% (7) | 100% (2) | 100% (3) | | 0% (4) | | | | | | 56% (9) |
 | `ORDER BY`, `SKIP`, `LIMIT` | 100% (844) | 91% (124) | 79% (85) | | 50% (10) | 100% (5) | 100% (2) | 100% (7) | 67% (3) | | 100% (2) | 100% (3) | 100% (3) | | 48% (50) |
-| Filtering (`WHERE`) | 100% (1004) | 69% (434) | 85% (121) | 98% (58) | 48.5% (33) | 100% (15) | 95% (20) | 100% (7) | 50% (2) | 0% (12) | 75% (4) | | | | 88% (109) |
+| Filtering (`WHERE`) | 100% (1004) | 69.4% (434) | 85% (121) | 98% (58) | 48.5% (33) | 100% (15) | 95% (20) | 100% (7) | 50% (2) | 0% (12) | 75% (4) | | | | 88% (109) |
 | Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 70.0% (50) | 86% (22) | 89% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 70.6% (143) |
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 100.0% (1) |
 | Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 62% (58) |
-| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **57.2%** |
+| **All** | **99.9%** | **57.2%** | **83.6%** | **80.8%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **57.2%** |
 
 What the categories show:
 

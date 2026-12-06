@@ -54,4 +54,26 @@ do_catchsql_test misc-1.10 {
   RETURN '\U00110000' AS a;
 } {1 {SyntaxError: InvalidUnicodeLiteral: Invalid Unicode escape `\U00110000` in string literal at line 1 col 8}}
 
+# Decimal parameter names bind independently of their position in the query.
+do_execsql_test misc-2.0 {
+  .open :memory:
+  .parameter set $12 9
+  .parameter set $1 4
+  CREATE (:N {x: $12 - $1});
+  MATCH (n:N) RETURN $1, n.x, $12;
+} {4 5 9}
+
+do_catchsql_test misc-2.1 {
+  RETURN $1abc;
+} {1 {SyntaxError: invalid numeric parameter name at line 1 col 8}}
+
+do_execsql_test misc-2.2 {
+  WITH null AS m RETURN keys(m) IS NULL, keys(null) IS NULL, keys({}), keys({a:1,b:null});
+} {true true {[]} {["a","b"]}}
+
+do_execsql_test misc-2.3 {
+  .open :memory:
+  OPTIONAL MATCH (n:Absent) RETURN keys(n) IS NULL;
+} {true}
+
 finish_test
