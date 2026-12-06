@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
 [![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-[![openCypher 9 compatibility passing (97.1%)](https://img.shields.io/badge/openCypher%209%20compatibility-97.1%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
+[![openCypher 9 compatibility passing (97.9%)](https://img.shields.io/badge/openCypher%209%20compatibility-97.9%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> **Cypherlite passes 100% of openCypher 9 reference-example tests and 97.1% of the official openCypher 9 compatibility scenarios.**
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 97.9% of the official openCypher 9 compatibility scenarios.**
 >
-> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,784/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,816/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 <!-- END CI conformance -->
 
@@ -246,7 +246,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **463/463 tests**. Its multigraph cases cross-check Cypher
+The core suite passes **635/635 tests**. Its multigraph cases cross-check Cypher
 against SQL joins over parallel tracks, self-loops and an isolated stop. They
 also check path identity, traversal depth and nullable label predicates.
 [Multigraph tests](cypherlite/test/cypher_multigraph.test)
@@ -255,7 +255,7 @@ A separate time-zone test passes 43,018 checks across all 598 IANA zone
 names, using Python's `zoneinfo` as an independent implementation.
 [Time-zone checks](cypherlite/test/check_timezones.py)
 
-The Python binding passes **11/11 tests (100%)**, including 100 slice-bound
+The Python binding passes **16/16 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
 Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
@@ -312,7 +312,7 @@ results the manual shows. Results as of this commit:
 | [Neo4j Text2Cypher 2024v1](https://huggingface.co/datasets/neo4j/text2cypher-2024v1), test split | 4,675 | 99.98% | 99.9% |
 | [LDBC SNB Interactive v1](https://github.com/ldbc/ldbc_snb_interactive_v1_impls) | 29 | 100% | 100% |
 | [LDBC SNB Interactive v2](https://github.com/ldbc/ldbc_snb_interactive_v2_impls) | 37 | 100% | 97.3% |
-| [LDBC SNB BI](https://github.com/ldbc/ldbc_snb_bi) | 54 | 42.6% | 27.8% |
+| [LDBC SNB BI](https://github.com/ldbc/ldbc_snb_bi) | 54 | 100% | 85.2% |
 | [pycypher](https://github.com/Mizzlr/pycypher) tests | 109 | 100% | 91.7% |
 | [Shopify cypher-parser](https://github.com/Shopify/cypher-parser) tests | 96 | 91.7% | 90.6% |
 | [Microsoft openCypherTranspiler](https://github.com/microsoft/openCypherTranspiler) tests | 79 | 98.7% | 89.9% |
@@ -320,14 +320,14 @@ results the manual shows. Results as of this commit:
 | [Neo4j Cypher-DSL](https://github.com/neo4j/cypher-dsl) parser tests | 297 | 91.6% | 80.5% |
 | [Kuzu](https://github.com/kuzudb/kuzu) tests | 6,182 | 85.4% | 57.2% |
 | [ANTLR grammars-v4](https://github.com/antlr/grammars-v4/tree/master/cypher) examples | 63 | 81.0% | 66.7% |
-| [libcypher-parser](https://github.com/cleishm/libcypher-parser) tests | 101 | 88.1% | 51.5% |
+| [libcypher-parser](https://github.com/cleishm/libcypher-parser) tests | 101 | 89.1% | 52.5% |
 | [Neo4j Cypher language support](https://github.com/neo4j/cypher-language-support) formatter tests | 246 | 71.5% | 45.9% |
-| [openCypher front-end](https://github.com/opencypher/front-end) parser tests | 108 | 56.5% | 22.2% |
-| **All of the above** | **14,636** | **90.3%** | **76.2%** |
+| [openCypher front-end](https://github.com/opencypher/front-end) parser tests | 108 | 57.4% | 22.2% |
+| **All of the above** | **14,636** | **90.6%** | **76.4%** |
 
 | Project | Examples | Give the manual's result |
 |---|---:|---:|
-| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 56.8% |
+| [Neo4j Cypher Manual](https://github.com/neo4j/docs-cypher) | 1,369 | 57.0% |
 
 Cypherlite compiles 3,536 of the 6,182 Kuzu queries. One dialect difference
 is `labels(r)` for a relationship. Cypher uses `type(r)` to return its type
@@ -335,11 +335,12 @@ and `r:TRACK` to test a particular type.
 
 Most failures are features of one product rather than of Cypher itself:
 Kuzu's and AGE's own functions, types and operators (`CAST`, `list_sort`,
-`::agtype`, `LOAD FROM`), procedures and APOC, `LOAD CSV` (most of the LDBC
-BI updates), and Neo4j's newest syntax (quantified path patterns
+`::agtype`, `LOAD FROM`), procedures such as APOC and graph algorithms
+(most of the remaining LDBC BI queries), and Neo4j's newest syntax (quantified path patterns
 `((a)-->(b)){1,3}`, `CALL { } IN TRANSACTIONS`, `LET`, `SEARCH`).
 In the manual, most failures are vectors and points (`vector()`,
-`point()`), `LOAD CSV` and Neo4j 5's newest clauses
+`point()`), `LOAD CSV` (the suite provides no CSV files to read) and Neo4j
+5's newest clauses
 (`CALL { } IN TRANSACTIONS`, `LET`, `SEARCH`, `WHEN`, `NEXT`). The TCK measures
 conformance; the corpus measures how much real-world Cypher runs.
 
@@ -355,7 +356,7 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Category | Queries | Parses | Compiles | Manual examples | Give the manual's result |
 |---|---:|---:|---:|---:|---:|
 | Schema and administration | 56 | 1.8% | 0% | 3 | 0% |
-| Data import (`LOAD CSV`, `LOAD FROM`) | 224 | 0% | 0% | 40 | 0% |
+| Data import (`LOAD CSV`, `LOAD FROM`) | 224 | 14.7% | 14.3% | 40 | 0% |
 | Procedure calls | 188 | 68.1% | 1.1% | 1 | 0% |
 | Subqueries (`CALL { }`, `EXISTS { }`, `COUNT { }`) | 292 | 87.7% | 76.4% | 97 | 39.2% |
 | `UNION` | 187 | 70.1% | 59.9% | 8 | 50.0% |
@@ -376,8 +377,8 @@ the Neo4j Cypher Manual's examples, run for their results.
 | Basic `MATCH ... RETURN` | 1,966 | 88.5% | 66.9% | 143 | 70.6% |
 | Expressions (`RETURN` only) | 1,871 | 84.7% | 34.5% | 177 | 51.4% |
 | Other | 3 | 33.3% | 0% | 1 | 100% |
-| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 53.4% |
-| **All** | **14,636** | **90.3%** | **76.2%** | **1,369** | **56.8%** |
+| Invalid queries (must be rejected) | 15 | 86.7% | 93.3% | 58 | 58.6% |
+| **All** | **14,636** | **90.6%** | **76.4%** | **1,369** | **57.0%** |
 
 #### By query category and source
 
@@ -389,7 +390,7 @@ queries in that category.
 | Category | Text2Cypher | Kuzu | Apache AGE | Cypher-DSL | Language support | pycypher | Shopify | Transpiler | libcypher-parser | front-end | ANTLR | LDBC Int. v1 | LDBC Int. v2 | LDBC BI | Neo4j manual |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Schema and administration | | 0% (42) | | | 0% (1) | | | | 0% (1) | 0% (12) | | | | | 0% (3) |
-| Data import | | 0% (189) | | | | | | | 0% (3) | 0% (1) | | | | 0% (31) | 0% (40) |
+| Data import | | 0% (189) | | | | | | | 33% (3) | 0% (1) | | | | 100% (31) | 0% (40) |
 | Procedure calls | | 0% (157) | 10% (10) | 0% (4) | 100% (1) | | | | | 0% (5) | 0% (3) | | 0% (1) | 0% (7) | 0% (1) |
 | Subqueries | 97% (78) | 85% (39) | 94% (46) | 74% (61) | 37% (27) | 100% (3) | 100% (8) | | | 14% (28) | | | | 50% (2) | 39% (97) |
 | `UNION` | 100% (95) | 2% (65) | 41% (17) | | 100% (1) | 100% (2) | | | 50% (2) | 100% (2) | 100% (3) | | | | 50% (8) |
@@ -400,7 +401,7 @@ queries in that category.
 | Paths and variable length | 100% (342) | 49% (362) | 99% (200) | 40% (15) | 36% (14) | 100% (7) | 100% (4) | | 86% (7) | 0% (2) | 100% (3) | 100% (12) | 100% (11) | 100% (4) | 41.0% (78) |
 | List and pattern comprehensions | 100% (94) | 88% (16) | 96% (218) | 86% (7) | 17% (12) | 100% (8) | | | 13% (8) | 50% (2) | 71% (7) | | | 100% (1) | 63% (35) |
 | `UNWIND` | 92.9% (14) | 57% (82) | 100% (12) | 33% (3) | 100% (1) | 100% (1) | 85% (13) | | 100% (1) | 0% (1) | 100% (1) | | | 100% (1) | 72.5% (51) |
-| Aggregation | 99.9% (1370) | 89% (574) | 97% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
+| Aggregation | 99.9% (1370) | 89% (574) | 96% (70) | 89% (37) | 11% (9) | 63% (8) | 86% (7) | 73% (11) | 0% (1) | | | 100% (2) | 100% (2) | 100% (8) | 63% (86) |
 | `WITH` | 99.6% (250) | 84% (86) | 58% (103) | 88% (8) | 30% (23) | 67% (3) | 100% (4) | 88% (25) | 38% (8) | 20% (5) | 100% (2) | | | | 59.7% (154) |
 | `OPTIONAL MATCH` | 100% (2) | 87% (38) | 100% (6) | | 100% (1) | 100% (1) | 67% (3) | 89% (9) | 100% (1) | | | 100% (1) | 100% (1) | | 65% (17) |
 | Temporal and spatial | 100% (75) | 8% (127) | | 50% (4) | 33% (3) | | | | | | | | | | 16.3% (98) |
@@ -410,15 +411,16 @@ queries in that category.
 | Basic `MATCH ... RETURN` | 100% (507) | 46% (874) | 65% (352) | 86% (73) | 70.0% (50) | 86% (22) | 89% (26) | 95% (19) | 82% (11) | 23% (13) | 23% (13) | 100% (3) | 100% (3) | | 70.6% (143) |
 | Expressions (`RETURN` only) | | 14% (1177) | 72% (592) | 55% (11) | 23% (35) | 85% (13) | | | 58% (26) | 67% (6) | 91% (11) | | | | 51% (177) |
 | Other | | 0% (2) | | | | | | | 0% (1) | | | | | | 100.0% (1) |
-| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 53% (58) |
-| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **51.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **27.8%** | **56.8%** |
+| Invalid queries | | | | | | 100% (2) | 83% (6) | | 100% (7) | | | | | | 59% (58) |
+| **All** | **99.9%** | **57.2%** | **83.4%** | **80.5%** | **45.9%** | **91.7%** | **90.6%** | **89.9%** | **52.5%** | **22.2%** | **66.7%** | **100%** | **97.3%** | **85.2%** | **57.0%** |
 
 What the categories show:
 
-- Procedure calls and data import fail almost everywhere: Cypherlite has
-  only a few built-in procedures (`db.labels()` and the like), while the
-  corpus calls APOC, graph algorithms and Kuzu's own procedures, and it has
-  no `LOAD CSV`.
+- Procedure calls fail almost everywhere: Cypherlite has only a few
+  built-in procedures (`db.labels()` and the like), while the corpus calls
+  APOC, graph algorithms and Kuzu's own procedures. Data import is mostly
+  Kuzu's `LOAD FROM`, which Cypherlite does not read; `LOAD CSV` compiles,
+  but the manual's examples of it fail because the suite has no CSV files.
 - Kuzu's low numbers are its own dialect: most of its "RETURN only" queries
   test its functions (`CAST(x AS type)`, `list_sort`, `array_slice`), its
   temporal queries use `timestamp` and `interval`, and its `UNION` queries
@@ -475,7 +477,10 @@ cypher_procedure(signature, select)` (see the tutorial's
 [chapter 16](docs/tutorial.md#your-own-procedures)). Any SQL function
 with a dotted name can be called as a user-defined function (the
 reference's examples `org.opencypher.function.example.join()` and
-`longestString()` are built in). A query may start with `PROFILE`, which
+`longestString()` are built in). SQL functions that reach outside the
+database, such as `load_extension()` and the shell's `readfile()`,
+`writefile()` and `edit()`, cannot be called from Cypher. A query may
+start with `PROFILE`, which
 runs it and returns its rows. It adds schema commands: `CREATE INDEX ... FOR (n:Label) ON
 (n.prop)`, `CREATE CONSTRAINT ... REQUIRE n.prop IS UNIQUE`, and `CREATE
 PROPERTY COLUMN`. See
@@ -493,7 +498,14 @@ reference says, where the TCK expects an error (scenarios Pattern1 [22] and
 predicates (`IS :: INTEGER`), `valueType()`, `isEmpty()`, the list
 conversions, `elementId()`, planner hints (ignored) and `RANGE`/`TEXT`
 indexes. It also accepts `FILTER [WHERE]`, `OFFSET`, `IS [NOT] LABELED`,
-`NODETACH DELETE` and `INSERT (pattern)`.
+`NODETACH DELETE` and `INSERT (pattern)`. `LOAD CSV [WITH HEADERS] FROM
+'file:///...' AS row [FIELDTERMINATOR 'c']` reads CSV files, but only from a
+directory the application names with the C function
+`cypherlite_set_import_dir()` (Python: `set_import_dir()`; in the
+`cypherlite` shell, and so the Node.js binding, the environment variable
+`CYPHERLITE_IMPORT_DIR`). It is off until then, and no query can turn
+it on, because queries may contain untrusted input (see the tutorial's
+[chapter 18](docs/tutorial.md#loading-csv-files-with-load-csv)).
 
 Every query compiles to plain SQL over the graph tables, so SQLite's planner
 does the work: a property read is `cypher_get(properties, 'key')` on the

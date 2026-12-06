@@ -1744,6 +1744,68 @@ python3 cypherlite/tool/cypher-import.py bookclub.db relationships knows.csv \
 The same pattern works from any program: pass a list of maps as one
 parameter and `UNWIND` it.
 
+### Loading CSV files with LOAD CSV
+
+Cypher's `LOAD CSV` reads a CSV file into rows, one per line. Reading files
+from a query is off by default, because an application may run queries that
+contain untrusted input. For the same reason no SQL or Cypher statement can
+turn it on: the program that opens the database names the directory that
+queries may read from. In the `cypherlite` shell, set the environment
+variable `CYPHERLITE_IMPORT_DIR` when you start it (this also works for the
+Node.js binding, which runs the shell):
+
+```sh
+CYPHERLITE_IMPORT_DIR=/home/me/bookclub-import ./build/cypherlite/cypherlite bookclub.db
+```
+
+Only the shell reads that variable; the library ignores its environment.
+From Python, call `db.set_import_dir("/home/me/bookclub-import")`
+(`set_import_dir(None)` turns it off), and from C,
+`cypherlite_set_import_dir(db, "/home/me/bookclub-import")`, declared in
+`cypherlite/src/cypher.h`. A URL `file:///members.csv` then means
+`/home/me/bookclub-import/members.csv`. Only `file:` URLs are read, and a
+path that leads out of the directory (through `..` or a symbolic link) is
+refused. Given this `members.csv`:
+
+```csv
+name,born,city
+Eva,1993,Lisbon
+Finn,,Oslo
+```
+
+`WITH HEADERS` makes each row a map keyed by the first line:
+
+<!-- not-tested -->
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///members.csv' AS row
+RETURN row.name AS name, row.born AS born, row.city AS city;
+```
+
+```text
+╭──────┬──────┬────────╮
+│ name │ born │  city  │
+╞══════╪══════╪════════╡
+│ Eva  │ 1993 │ Lisbon │
+│ Finn │      │ Oslo   │
+╰──────┴──────┴────────╯
+```
+
+Every value is a string, and an empty field is `null` (a quoted empty field,
+`""`, is the empty string). Convert values as you store them:
+
+<!-- not-tested -->
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///members.csv' AS row
+MERGE (p:Person {name: row.name})
+SET p.born = toInteger(row.born);
+```
+
+Without `WITH HEADERS`, each row is a list of strings, and
+`FIELDTERMINATOR` sets another delimiter, such as `FIELDTERMINATOR '|'` or
+`FIELDTERMINATOR '\t'`. Quoted fields may contain the delimiter, line breaks
+and doubled quotes (`""`), and a UTF-8 byte order mark is skipped.
+`linenumber()`, `file()` and `USING PERIODIC COMMIT` are not supported.
+
 ## 19. What Cypherlite does not support yet
 
 Cypherlite runs every example in the openCypher 9 reference: every clause
@@ -1763,7 +1825,6 @@ Notable gaps today:
 | Procedures that change the graph | a procedure you define is a `SELECT` (see [Your own procedures](#your-own-procedures)), so it can read but not write; the only built-in one that writes is the reference's example `addNodeToIndex()` |
 | `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
-| `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables (`FOREACH (n IN nodes(p) \| DELETE n)` works) |
 | Variable-length relationships (`*`) | correct, but they enumerate every path; give an upper bound such as `*1..5` on large, densely connected graphs |
 
 ## 20. Where to go next
