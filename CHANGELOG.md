@@ -11,6 +11,8 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-06
+
 ### Fixed
 
 - A name in backticks may contain a double quote, as in `` n.`a"b` ``; it
@@ -313,7 +315,8 @@ The first release: SQLite 3.54.0 with openCypher queries.
   README, the openCypher 9 examples, the openCypher TCK, and a corpus of
   about 16,000 queries from 15 other projects, reported by query category.
 
-[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/faridani/cypherlite/releases/tag/v0.3.1
 [0.3.0]: https://github.com/faridani/cypherlite/releases/tag/v0.3.0
 [0.2.0]: https://github.com/faridani/cypherlite/releases/tag/v0.2.0
 [0.1.0]: https://github.com/faridani/cypherlite/releases/tag/v0.1.0
