@@ -210,6 +210,15 @@ int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave){
   if( rc==SQLITE_OK ){
     rc = ensureTable(db, "cypher_out", "rid INTEGER PRIMARY KEY", nOutCols<16 ? 16 : nOutCols);
   }
+  /* temp.cypher_keys: the stored row that sets each target of a SET item,
+  ** looked up by the target's id (see setItems in cypher_translate.c).
+  ** WITHOUT ROWID, so that the key is not the rowid: a slot can hold an id
+  ** that is not an integer (a map shaped like a node, {_labels: [], _id:
+  ** 'x'}), which must match no target rather than fail the query. */
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_exec(db, "CREATE TEMP TABLE IF NOT EXISTS cypher_keys("
+                          "id INTEGER PRIMARY KEY, rid INTEGER) WITHOUT ROWID", 0, 0, 0);
+  }
   /* temp.cypher_save1, 2, ...: rows set aside by FOREACH and CALL { } */
   for(i=1; i<=nSave && rc==SQLITE_OK; i++){
     char zName[32];

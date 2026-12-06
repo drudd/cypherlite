@@ -1,0 +1,80 @@
+# 2026 December 5
+#
+# Tests that a Cypher query cannot call SQL functions that reach outside
+# the database. Cypher passes unknown function names to SQL so that SQL
+# functions such as printf() work, but these must not be reachable: the
+# cypherlite shell, which runs these tests and which the Node.js binding
+# runs for every query, registers readfile(), writefile(), realpath(),
+# edit() (runs a program) and sha3_query() (runs an SQL string), and
+# load_extension() loads native code. cypher_exec() runs any SQL given the
+# connection's token, which EXPLAIN shows. The shell_*() helpers reveal the
+# user, host and paths or write to the output. Functions registered
+# SQLITE_DIRECTONLY, such as cypher_sql(), are refused as well.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+set fd [open unsafe-input.txt w]
+puts -nonewline $fd secret
+close $fd
+file delete -force unsafe-output.txt
+
+set n 0
+foreach {call name} {
+  {readfile('unsafe-input.txt')}               readfile
+  {writefile('unsafe-output.txt', 'x')}        writefile
+  {realpath('.')}                              realpath
+  {edit('x', 'true')}                          edit
+  {load_extension('./no-such-library')}        load_extension
+  {fts3_tokenizer('simple')}                   fts3_tokenizer
+  {sha1_query('SELECT 1')}                     sha1_query
+  {sha3_query('SELECT 1')}                     sha3_query
+  {cypher_exec('0123456789abcdef0123456789abcdef', 'SELECT 1')} cypher_exec
+  {shell_prompt_test('/u@/h /f')}              shell_prompt_test
+  {shell_temp_filename('x')}                   shell_temp_filename
+  {shell_putsnl('x')}                          shell_putsnl
+  {usleep(1000)}                               usleep
+  {cypher_sql('RETURN 1')}                     cypher_sql
+  {sqlite_expert_rem(1, 2)}                    sqlite_expert_rem
+} {
+  do_catchsql_test unsafe-1.$n "RETURN $call AS r;" \
+    [list 1 "SyntaxError: Unknown function '$name'"]
+  incr n
+}
+
+# Any spelling of the name, and any place an expression can appear.
+do_catchsql_test unsafe-2.0 {
+  RETURN WriteFile('unsafe-output.txt', 'x') AS r;
+} {1 {SyntaxError: Unknown function 'WriteFile'}}
+
+do_catchsql_test unsafe-2.1 {
+  RETURN `readfile`('unsafe-input.txt') AS r;
+} {1 {SyntaxError: Unknown function 'readfile'}}
+
+do_catchsql_test unsafe-2.2 {
+  CREATE (n:N) SET n.p = readfile('unsafe-input.txt');
+} {1 {SyntaxError: Unknown function 'readfile'}}
+
+do_catchsql_test unsafe-2.3 {
+  MATCH (n) WHERE writefile('unsafe-output.txt', 'x') > 0 RETURN n;
+} {1 {SyntaxError: Unknown function 'writefile'}}
+
+do_catchsql_test unsafe-2.4 {
+  RETURN [x IN [1] | sha3_query("SELECT writefile('unsafe-output.txt', 'x')")] AS r;
+} {1 {SyntaxError: Unknown function 'sha3_query'}}
+
+do_test unsafe-2.5 {
+  file exists unsafe-output.txt
+} {0}
+
+# The functions stay available to SQL, and other SQL functions to Cypher.
+do_execsql_test unsafe-3.0 {
+  SELECT readfile('unsafe-input.txt');
+} {secret}
+
+do_execsql_test unsafe-3.1 {
+  RETURN printf('%d-%s', 7, 'ok') AS p, upper('a') AS u, sha3('a') IS NOT NULL AS h;
+} {7-ok A true}
+
+file delete -force unsafe-input.txt unsafe-output.txt
+finish_test
