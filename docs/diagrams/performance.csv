@@ -1,0 +1,139 @@
+release,group,workload,ms
+v0.1.0,graph,Look up a node by an indexed property,3.467
+v0.1.0,graph,MATCH three ids through UNWIND,24.882
+v0.1.0,graph,MERGE three ids through UNWIND,42.719
+v0.1.0,graph,Count relationships of one type,6.232
+v0.1.0,graph,Count nodes with a label,4.603
+v0.1.0,graph,Count two-hop neighbours,4.633
+v0.1.0,graph,Ten latest relationships of one node,6.020
+v0.1.0,graph,shortestPath() up to 6 hops,7098.687
+v0.1.0,graph,allShortestPaths() up to 6 hops,5125.485
+v0.1.0,expressions,"any() over 100,000 three-element lists",672.540
+v0.1.0,expressions,"any() over a literal list on 100,000 rows",653.166
+v0.1.0,expressions,"Integer arithmetic on 300,000 rows",235.357
+v0.1.0,expressions,"=~ on 200,000 strings",211.153
+v0.1.0,expressions,"collect() of 200,000 strings",185.974
+v0.1.0,expressions,"Map projection of 100,000 maps",199.652
+v0.1.0,expressions,"200,000 three-element list literals",137.174
+v0.1.0,expressions,"Sum of 100,000 range elements",24.641
+v0.1.0,expressions,"10,000 distinct integers through WITH",8.278
+v0.1.0,expressions,"200 slices of a 10,000-element list",2398.009
+v0.1.0,writes,"Create 20,000 nodes",172.788
+v0.1.0,writes,"Create 10,000 relationships with their nodes",166.551
+v0.1.0,writes,"Set 20,000 properties",29366.908
+v0.1.0,writes,"DETACH DELETE 5,000 nodes",22.946
+v0.2.0,graph,Look up a node by an indexed property,3.233
+v0.2.0,graph,MATCH three ids through UNWIND,15.388
+v0.2.0,graph,MERGE three ids through UNWIND,18.091
+v0.2.0,graph,Count relationships of one type,5.825
+v0.2.0,graph,Count nodes with a label,4.163
+v0.2.0,graph,Count two-hop neighbours,3.640
+v0.2.0,graph,Ten latest relationships of one node,5.159
+v0.2.0,graph,shortestPath() up to 6 hops,211.906
+v0.2.0,graph,allShortestPaths() up to 6 hops,219.723
+v0.2.0,expressions,"any() over 100,000 three-element lists",553.355
+v0.2.0,expressions,"any() over a literal list on 100,000 rows",486.296
+v0.2.0,expressions,"Integer arithmetic on 300,000 rows",104.461
+v0.2.0,expressions,"=~ on 200,000 strings",147.269
+v0.2.0,expressions,"collect() of 200,000 strings",108.713
+v0.2.0,expressions,"Map projection of 100,000 maps",140.847
+v0.2.0,expressions,"200,000 three-element list literals",69.200
+v0.2.0,expressions,"Sum of 100,000 range elements",9.459
+v0.2.0,expressions,"10,000 distinct integers through WITH",4.054
+v0.2.0,expressions,"200 slices of a 10,000-element list",10.276
+v0.2.0,writes,"Create 20,000 nodes",167.379
+v0.2.0,writes,"Create 10,000 relationships with their nodes",147.219
+v0.2.0,writes,"Set 20,000 properties",30156.977
+v0.2.0,writes,"DETACH DELETE 5,000 nodes",24.578
+v0.3.0,graph,Look up a node by an indexed property,3.220
+v0.3.0,graph,MATCH three ids through UNWIND,15.685
+v0.3.0,graph,MERGE three ids through UNWIND,30.443
+v0.3.0,graph,Count relationships of one type,5.933
+v0.3.0,graph,Count nodes with a label,3.737
+v0.3.0,graph,Count two-hop neighbours,3.977
+v0.3.0,graph,Ten latest relationships of one node,5.597
+v0.3.0,graph,shortestPath() up to 6 hops,219.762
+v0.3.0,graph,allShortestPaths() up to 6 hops,222.838
+v0.3.0,expressions,"any() over 100,000 three-element lists",248.348
+v0.3.0,expressions,"any() over a literal list on 100,000 rows",193.501
+v0.3.0,expressions,"Integer arithmetic on 300,000 rows",118.956
+v0.3.0,expressions,"=~ on 200,000 strings",82.464
+v0.3.0,expressions,"collect() of 200,000 strings",70.400
+v0.3.0,expressions,"Map projection of 100,000 maps",112.067
+v0.3.0,expressions,"200,000 three-element list literals",68.364
+v0.3.0,expressions,"Sum of 100,000 range elements",11.034
+v0.3.0,expressions,"10,000 distinct integers through WITH",4.336
+v0.3.0,expressions,"200 slices of a 10,000-element list",0.558
+v0.3.0,writes,"Create 20,000 nodes",167.659
+v0.3.0,writes,"Create 10,000 relationships with their nodes",165.948
+v0.3.0,writes,"Set 20,000 properties",103.612
+v0.3.0,writes,"DETACH DELETE 5,000 nodes",24.820
+v0.3.1,graph,Look up a node by an indexed property,3.293
+v0.3.1,graph,MATCH three ids through UNWIND,15.456
+v0.3.1,graph,MERGE three ids through UNWIND,30.801
+v0.3.1,graph,Count relationships of one type,5.968
+v0.3.1,graph,Count nodes with a label,3.897
+v0.3.1,graph,Count two-hop neighbours,4.028
+v0.3.1,graph,Ten latest relationships of one node,5.402
+v0.3.1,graph,shortestPath() up to 6 hops,221.267
+v0.3.1,graph,allShortestPaths() up to 6 hops,220.031
+v0.3.1,expressions,"any() over 100,000 three-element lists",228.177
+v0.3.1,expressions,"any() over a literal list on 100,000 rows",196.020
+v0.3.1,expressions,"Integer arithmetic on 300,000 rows",113.774
+v0.3.1,expressions,"=~ on 200,000 strings",77.831
+v0.3.1,expressions,"collect() of 200,000 strings",68.937
+v0.3.1,expressions,"Map projection of 100,000 maps",110.512
+v0.3.1,expressions,"200,000 three-element list literals",68.906
+v0.3.1,expressions,"Sum of 100,000 range elements",10.077
+v0.3.1,expressions,"10,000 distinct integers through WITH",4.424
+v0.3.1,expressions,"200 slices of a 10,000-element list",0.602
+v0.3.1,writes,"Create 20,000 nodes",177.231
+v0.3.1,writes,"Create 10,000 relationships with their nodes",168.160
+v0.3.1,writes,"Set 20,000 properties",97.950
+v0.3.1,writes,"DETACH DELETE 5,000 nodes",25.280
+v0.4.0,graph,Look up a node by an indexed property,3.873
+v0.4.0,graph,MATCH three ids through UNWIND,15.036
+v0.4.0,graph,MERGE three ids through UNWIND,31.821
+v0.4.0,graph,Count relationships of one type,6.497
+v0.4.0,graph,Count nodes with a label,3.950
+v0.4.0,graph,Count two-hop neighbours,3.931
+v0.4.0,graph,Ten latest relationships of one node,6.318
+v0.4.0,graph,shortestPath() up to 6 hops,227.137
+v0.4.0,graph,allShortestPaths() up to 6 hops,228.634
+v0.4.0,expressions,"any() over 100,000 three-element lists",69.133
+v0.4.0,expressions,"any() over a literal list on 100,000 rows",64.683
+v0.4.0,expressions,"Integer arithmetic on 300,000 rows",108.354
+v0.4.0,expressions,"=~ on 200,000 strings",83.079
+v0.4.0,expressions,"collect() of 200,000 strings",71.539
+v0.4.0,expressions,"Map projection of 100,000 maps",116.111
+v0.4.0,expressions,"200,000 three-element list literals",66.054
+v0.4.0,expressions,"Sum of 100,000 range elements",11.364
+v0.4.0,expressions,"10,000 distinct integers through WITH",4.956
+v0.4.0,expressions,"200 slices of a 10,000-element list",0.612
+v0.4.0,writes,"Create 20,000 nodes",158.561
+v0.4.0,writes,"Create 10,000 relationships with their nodes",163.842
+v0.4.0,writes,"Set 20,000 properties",97.380
+v0.4.0,writes,"DETACH DELETE 5,000 nodes",29.053
+v0.5.0,graph,Look up a node by an indexed property,0.035
+v0.5.0,graph,MATCH three ids through UNWIND,0.153
+v0.5.0,graph,MERGE three ids through UNWIND,0.391
+v0.5.0,graph,Count relationships of one type,0.235
+v0.5.0,graph,Count nodes with a label,0.911
+v0.5.0,graph,Count two-hop neighbours,0.380
+v0.5.0,graph,Ten latest relationships of one node,2.124
+v0.5.0,graph,shortestPath() up to 6 hops,0.142
+v0.5.0,graph,allShortestPaths() up to 6 hops,2.223
+v0.5.0,expressions,"any() over 100,000 three-element lists",65.102
+v0.5.0,expressions,"any() over a literal list on 100,000 rows",57.945
+v0.5.0,expressions,"Integer arithmetic on 300,000 rows",101.923
+v0.5.0,expressions,"=~ on 200,000 strings",76.838
+v0.5.0,expressions,"collect() of 200,000 strings",68.383
+v0.5.0,expressions,"Map projection of 100,000 maps",122.534
+v0.5.0,expressions,"200,000 three-element list literals",63.382
+v0.5.0,expressions,"Sum of 100,000 range elements",10.349
+v0.5.0,expressions,"10,000 distinct integers through WITH",4.441
+v0.5.0,expressions,"200 slices of a 10,000-element list",0.561
+v0.5.0,writes,"Create 20,000 nodes",162.867
+v0.5.0,writes,"Create 10,000 relationships with their nodes",166.576
+v0.5.0,writes,"Set 20,000 properties",100.155
+v0.5.0,writes,"DETACH DELETE 5,000 nodes",26.424

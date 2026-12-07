@@ -11,11 +11,15 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
-Indexed lookups, relationship scans by type and shortest paths are much
-faster on large graphs (see Changed). The graph schema moves to version 3:
-the first Cypher statement that can write a graph made by an earlier
-version adds the new relationship indexes, and earlier versions still read
-and write the graph afterwards.
+## [0.5.0] - 2026-12-06
+
+Indexed lookups, relationship scans by type, shortest paths and lookups by
+`id()` are much faster on large graphs (see Changed and Fixed), and writing
+a relationship costs more. The graph schema moves to version 3, hence a
+minor version: the first Cypher statement that can write a graph made by an
+earlier version adds the new relationship indexes, and earlier versions
+still read and write the graph afterwards. Official M23 compatibility stays
+at 3,878 of 3,897 scenarios (99.5%).
 
 ### Added
 
@@ -25,6 +29,12 @@ and write the graph afterwards.
   reads them already sorted. Earlier versions ignored the direction. Unnamed
   ones are named `index_T_p_out` and `index_T_p_in`, and `()-[r:T]-()` still
   indexes the property alone, now of `T` relationships only.
+- `cypherlite/tool/bench-scale.py` times indexed lookups, relationship
+  scans, counts, shortest paths and relationship writes on a graph of
+  10,000 nodes. `cypherlite/tool/bench-history.py` times a fixed set of
+  graph, expression and write workloads that every release can run, and the
+  README charts how much faster each release runs them than v0.1.0
+  (`cypherlite/tool/plot-performance.py`).
 
 ### Changed
 
@@ -429,7 +439,8 @@ The first release: SQLite 3.54.0 with openCypher queries.
   README, the openCypher 9 examples, the openCypher TCK, and a corpus of
   about 16,000 queries from 15 other projects, reported by query category.
 
-[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/faridani/cypherlite/releases/tag/v0.5.0
 [0.4.0]: https://github.com/faridani/cypherlite/releases/tag/v0.4.0
 [0.3.1]: https://github.com/faridani/cypherlite/releases/tag/v0.3.1
 [0.3.0]: https://github.com/faridani/cypherlite/releases/tag/v0.3.0

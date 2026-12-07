@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="440" viewBox="0 0 760 440" role="img" aria-labelledby="title desc">
+  <title id="title">Speed, release by release</title>
+  <desc id="desc">How many times faster each release runs three groups of workloads than v0.1.0, as the geometric mean over each group: graph queries: v0.1.0 1.0×, v0.2.0 2.6×, v0.3.0 2.4×, v0.3.1 2.4×, v0.4.0 2.3×, v0.5.0 99×; expressions: v0.1.0 1.0×, v0.2.0 2.8×, v0.3.0 4.9×, v0.3.1 5.0×, v0.4.0 6.1×, v0.5.0 6.5×; writes: v0.1.0 1.0×, v0.2.0 1.0×, v0.3.0 4.1×, v0.3.1 4.0×, v0.4.0 4.0×, v0.5.0 4.1×.</desc>
+  <style>
+    text { font-family: 'Humor Sans', 'xkcd Script', 'Comic Neue', 'Comic Sans MS', 'Chalkboard SE', cursive; fill: #191919; }
+    .title { font-size: 23px; }
+    .sub { font-size: 15px; fill: #666666; }
+    .tick, .note { font-size: 15px; }
+    .axis-label { font-size: 17px; }
+    .axis { fill: none; stroke: #191919; stroke-width: 2; stroke-linecap: round; }
+    .base { fill: none; stroke: #666666; stroke-width: 2; stroke-dasharray: 9 7; }
+    .arrow { fill: none; stroke: #191919; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .halo { fill: none; stroke: #fff; stroke-width: 8; stroke-linejoin: round; }
+    .line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  </style>
+  <rect x="1" y="1" width="758" height="438" rx="12" fill="#fff" stroke="#cbd9dd"/>
+  <text class="title" x="32" y="40">Speed, release by release</text>
+  <text class="sub" x="32" y="66">Times faster than v0.1.0: geometric mean of each group of workloads, one machine</text>
+  <path class="base" d="M92.0 339.8 L99.0 339.8 L106.1 339.8 L113.1 339.8 L120.2 339.8 L127.2 339.8 L134.2 339.8 L141.3 339.9 L148.3 339.9 L155.4 339.9 L162.4 339.9 L169.4 340.0 L176.5 340.0 L183.5 340.0 L190.6 340.0 L197.6 340.1 L204.6 340.1 L211.7 340.1 L218.7 340.1 L225.8 340.2 L232.8 340.2 L239.8 340.2 L246.9 340.2 L253.9 340.2 L261.0 340.2 L268.0 340.3 L275.0 340.3 L282.1 340.3 L289.1 340.3 L296.2 340.3 L303.2 340.3 L310.2 340.2 L317.3 340.2 L324.3 340.2 L331.4 340.2 L338.4 340.2 L345.4 340.1 L352.5 340.1 L359.5 340.1 L366.6 340.1 L373.6 340.0 L380.6 340.0 L387.7 340.0 L394.7 339.9 L401.8 339.9 L408.8 339.9 L415.8 339.8 L422.9 339.8 L429.9 339.8 L437.0 339.7 L444.0 339.7 L451.0 339.7 L458.1 339.7 L465.1 339.7 L472.2 339.6 L479.2 339.6 L486.2 339.6 L493.3 339.6 L500.3 339.6 L507.4 339.6 L514.4 339.6 L521.4 339.6 L528.5 339.6 L535.5 339.6 L542.6 339.6 L549.6 339.6 L556.6 339.7 L563.7 339.7 L570.7 339.7 L577.8 339.7 L584.8 339.7 L591.8 339.7 L598.9 339.7 L605.9 339.7 L613.0 339.7 L620.0 339.8"/>
+  <text class="note" x="634" y="344.8" style="fill: #666666">v0.1.0</text>
+  <path class="axis" d="M92.0 96.0 L92.0 103.1 L92.0 110.2 L92.0 117.2 L92.0 124.3 L92.0 131.4 L92.0 138.5 L91.9 145.5 L91.9 152.6 L91.9 159.7 L91.9 166.8 L92.0 173.8 L92.0 180.9 L92.0 188.0 L92.0 195.1 L92.1 202.2 L92.1 209.2 L92.1 216.3 L92.1 223.4 L92.1 230.5 L92.1 237.5 L92.0 244.6 L92.0 251.7 L91.9 258.8 L91.9 265.8 L91.8 272.9 L91.7 280.0 L91.6 287.1 L91.6 294.2 L91.5 301.2 L91.5 308.3 L91.5 315.4 L91.5 322.5 L91.5 329.5 L91.6 336.6 L91.6 343.7 L91.7 350.8 L91.8 357.8 L91.9 364.9 L92.0 372.0 L99.1 372.0 L106.1 372.0 L113.2 372.1 L120.2 372.1 L127.3 372.1 L134.3 372.1 L141.4 372.1 L148.4 372.2 L155.5 372.2 L162.5 372.2 L169.6 372.2 L176.6 372.2 L183.7 372.2 L190.7 372.2 L197.8 372.2 L204.8 372.3 L211.9 372.3 L218.9 372.3 L226.0 372.3 L233.1 372.3 L240.1 372.3 L247.2 372.4 L254.2 372.4 L261.3 372.4 L268.3 372.5 L275.4 372.5 L282.4 372.5 L289.5 372.6 L296.5 372.6 L303.6 372.7 L310.6 372.7 L317.7 372.7 L324.7 372.8 L331.8 372.8 L338.8 372.9 L345.9 372.9 L352.9 372.9 L360.0 373.0 L367.1 373.0 L374.1 373.0 L381.2 373.0 L388.2 373.0 L395.3 373.0 L402.3 373.0 L409.4 373.0 L416.4 373.0 L423.5 373.0 L430.5 373.0 L437.6 372.9 L444.6 372.9 L451.7 372.8 L458.7 372.8 L465.8 372.7 L472.8 372.7 L479.9 372.6 L486.9 372.5 L494.0 372.5 L501.1 372.4 L508.1 372.3 L515.2 372.3 L522.2 372.2 L529.3 372.2 L536.3 372.1 L543.4 372.1 L550.4 372.0 L557.5 372.0 L564.5 372.0 L571.6 371.9 L578.6 371.9 L585.7 371.9 L592.7 371.9 L599.8 371.9 L606.8 371.9 L613.9 371.9 L620.9 372.0 L628.0 372.0"/>
+  <path class="axis" d="M86.0 372.0 L89.0 371.9 L92.0 372.0"/>
+  <text class="tick" x="80" y="377.0" text-anchor="end">0.5×</text>
+  <path class="axis" d="M86.0 339.8 L89.0 339.6 L92.0 339.8"/>
+  <text class="tick" x="80" y="344.8" text-anchor="end">1×</text>
+  <path class="axis" d="M86.0 307.5 L89.0 307.4 L92.0 307.5"/>
+  <text class="tick" x="80" y="312.5" text-anchor="end">2×</text>
+  <path class="axis" d="M86.0 264.9 L89.0 264.8 L92.0 264.9"/>
+  <text class="tick" x="80" y="269.9" text-anchor="end">5×</text>
+  <path class="axis" d="M86.0 232.6 L89.0 232.6 L92.0 232.6"/>
+  <text class="tick" x="80" y="237.6" text-anchor="end">10×</text>
+  <path class="axis" d="M86.0 200.4 L89.0 200.5 L92.0 200.4"/>
+  <text class="tick" x="80" y="205.4" text-anchor="end">20×</text>
+  <path class="axis" d="M86.0 157.8 L89.0 157.6 L92.0 157.8"/>
+  <text class="tick" x="80" y="162.8" text-anchor="end">50×</text>
+  <path class="axis" d="M86.0 125.5 L89.0 125.5 L92.0 125.5"/>
+  <text class="tick" x="80" y="130.5" text-anchor="end">100×</text>
+  <path class="axis" d="M136.0 372.0 L136.1 375.0 L136.0 378.0"/>
+  <text class="tick" x="136.0" y="397" text-anchor="middle">v0.1.0</text>
+  <path class="axis" d="M224.0 372.0 L223.8 375.0 L224.0 378.0"/>
+  <text class="tick" x="224.0" y="397" text-anchor="middle">v0.2.0</text>
+  <path class="axis" d="M312.0 372.0 L312.1 375.0 L312.0 378.0"/>
+  <text class="tick" x="312.0" y="397" text-anchor="middle">v0.3.0</text>
+  <path class="axis" d="M400.0 372.0 L400.2 375.0 L400.0 378.0"/>
+  <text class="tick" x="400.0" y="397" text-anchor="middle">v0.3.1</text>
+  <path class="axis" d="M488.0 372.0 L488.1 375.0 L488.0 378.0"/>
+  <text class="tick" x="488.0" y="397" text-anchor="middle">v0.4.0</text>
+  <path class="axis" d="M576.0 372.0 L576.3 375.0 L576.0 378.0"/>
+  <text class="tick" x="576.0" y="397" text-anchor="middle">v0.5.0</text>
+  <text class="axis-label" x="356.0" y="424" text-anchor="middle">release</text>
+  <text class="axis-label" transform="translate(30 238.0) rotate(-90)" text-anchor="middle">times faster (log scale)</text>
+  <path class="halo" d="M136.0 339.8 L142.3 336.7 L148.7 333.6 L155.0 330.4 L161.3 327.2 L167.5 324.0 L173.9 320.9 L180.2 317.9 L186.6 314.9 L193.0 311.8 L199.2 308.6 L205.4 305.2 L211.5 301.7 L217.7 298.4 L224.0 295.1 L231.3 295.5 L238.7 295.9 L246.0 296.3 L253.3 296.7 L260.7 296.9 L268.0 296.9 L275.3 296.8 L282.7 296.8 L290.0 297.1 L297.3 297.6 L304.7 298.1 L312.0 298.6 L319.3 298.3 L326.7 298.1 L334.0 298.0 L341.3 298.0 L348.7 298.2 L356.0 298.3 L363.3 298.5 L370.7 298.5 L378.0 298.5 L385.3 298.6 L392.7 298.7 L400.0 298.8 L407.3 299.1 L414.7 299.3 L422.0 299.5 L429.3 299.6 L436.7 299.7 L444.0 299.6 L451.3 299.7 L458.7 299.8 L466.0 300.0 L473.3 300.4 L480.7 300.8 L488.0 301.2 L491.2 294.9 L494.4 288.7 L497.5 282.4 L500.7 276.2 L503.9 269.9 L507.0 263.7 L510.1 257.4 L513.2 251.1 L516.2 244.8 L519.2 238.5 L522.2 232.1 L525.3 225.8 L528.3 219.5 L531.3 213.2 L534.4 206.9 L537.5 200.6 L540.6 194.3 L543.8 188.1 L547.0 181.8 L550.2 175.6 L553.5 169.4 L556.7 163.2 L560.0 157.0 L563.2 150.8 L566.5 144.6 L569.7 138.4 L572.8 132.1 L576.0 125.9"/>
+  <path class="line" stroke="#257de0" d="M136.0 339.8 L142.3 336.7 L148.7 333.6 L155.0 330.4 L161.3 327.2 L167.5 324.0 L173.9 320.9 L180.2 317.9 L186.6 314.9 L193.0 311.8 L199.2 308.6 L205.4 305.2 L211.5 301.7 L217.7 298.4 L224.0 295.1 L231.3 295.5 L238.7 295.9 L246.0 296.3 L253.3 296.7 L260.7 296.9 L268.0 296.9 L275.3 296.8 L282.7 296.8 L290.0 297.1 L297.3 297.6 L304.7 298.1 L312.0 298.6 L319.3 298.3 L326.7 298.1 L334.0 298.0 L341.3 298.0 L348.7 298.2 L356.0 298.3 L363.3 298.5 L370.7 298.5 L378.0 298.5 L385.3 298.6 L392.7 298.7 L400.0 298.8 L407.3 299.1 L414.7 299.3 L422.0 299.5 L429.3 299.6 L436.7 299.7 L444.0 299.6 L451.3 299.7 L458.7 299.8 L466.0 300.0 L473.3 300.4 L480.7 300.8 L488.0 301.2 L491.2 294.9 L494.4 288.7 L497.5 282.4 L500.7 276.2 L503.9 269.9 L507.0 263.7 L510.1 257.4 L513.2 251.1 L516.2 244.8 L519.2 238.5 L522.2 232.1 L525.3 225.8 L528.3 219.5 L531.3 213.2 L534.4 206.9 L537.5 200.6 L540.6 194.3 L543.8 188.1 L547.0 181.8 L550.2 175.6 L553.5 169.4 L556.7 163.2 L560.0 157.0 L563.2 150.8 L566.5 144.6 L569.7 138.4 L572.8 132.1 L576.0 125.9"/>
+  <circle cx="136.0" cy="339.8" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries, v0.1.0: 1.0× as fast as v0.1.0</title></circle>
+  <circle cx="224.0" cy="295.1" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries, v0.2.0: 2.6× as fast as v0.1.0</title></circle>
+  <circle cx="312.0" cy="298.6" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries, v0.3.0: 2.4× as fast as v0.1.0</title></circle>
+  <circle cx="400.0" cy="298.8" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries, v0.3.1: 2.4× as fast as v0.1.0</title></circle>
+  <circle cx="488.0" cy="301.2" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries, v0.4.0: 2.3× as fast as v0.1.0</title></circle>
+  <circle cx="576.0" cy="125.9" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries, v0.5.0: 99× as fast as v0.1.0</title></circle>
+  <path class="halo" d="M136.0 339.8 L142.2 336.2 L148.5 332.7 L154.7 329.2 L161.0 325.7 L167.3 322.3 L173.6 319.0 L180.0 315.7 L186.4 312.4 L192.7 309.1 L199.1 305.8 L205.4 302.3 L211.6 298.8 L217.8 295.2 L224.0 291.6 L230.8 289.7 L237.5 287.6 L244.2 285.4 L250.9 283.2 L257.6 281.0 L264.4 278.9 L271.1 276.9 L278.0 275.0 L284.8 273.3 L291.6 271.5 L298.4 269.6 L305.2 267.8 L312.0 265.8 L319.3 265.8 L326.7 266.0 L334.0 266.2 L341.3 266.4 L348.7 266.3 L356.0 266.1 L363.3 265.8 L370.7 265.5 L378.0 265.3 L385.3 265.2 L392.7 265.1 L400.0 264.9 L407.3 263.9 L414.6 262.9 L421.9 262.1 L429.3 261.5 L436.7 260.9 L444.0 260.4 L451.4 259.7 L458.7 258.8 L466.0 258.0 L473.3 257.2 L480.7 256.4 L488.0 255.6 L495.3 255.2 L502.7 254.8 L510.0 254.4 L517.3 254.1 L524.7 254.1 L532.0 254.2 L539.3 254.3 L546.7 254.3 L554.0 254.1 L561.3 253.7 L568.7 253.2 L576.0 252.7"/>
+  <path class="line" stroke="#f47230" d="M136.0 339.8 L142.2 336.2 L148.5 332.7 L154.7 329.2 L161.0 325.7 L167.3 322.3 L173.6 319.0 L180.0 315.7 L186.4 312.4 L192.7 309.1 L199.1 305.8 L205.4 302.3 L211.6 298.8 L217.8 295.2 L224.0 291.6 L230.8 289.7 L237.5 287.6 L244.2 285.4 L250.9 283.2 L257.6 281.0 L264.4 278.9 L271.1 276.9 L278.0 275.0 L284.8 273.3 L291.6 271.5 L298.4 269.6 L305.2 267.8 L312.0 265.8 L319.3 265.8 L326.7 266.0 L334.0 266.2 L341.3 266.4 L348.7 266.3 L356.0 266.1 L363.3 265.8 L370.7 265.5 L378.0 265.3 L385.3 265.2 L392.7 265.1 L400.0 264.9 L407.3 263.9 L414.6 262.9 L421.9 262.1 L429.3 261.5 L436.7 260.9 L444.0 260.4 L451.4 259.7 L458.7 258.8 L466.0 258.0 L473.3 257.2 L480.7 256.4 L488.0 255.6 L495.3 255.2 L502.7 254.8 L510.0 254.4 L517.3 254.1 L524.7 254.1 L532.0 254.2 L539.3 254.3 L546.7 254.3 L554.0 254.1 L561.3 253.7 L568.7 253.2 L576.0 252.7"/>
+  <rect x="131.0" y="334.8" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions, v0.1.0: 1.0× as fast as v0.1.0</title></rect>
+  <rect x="219.0" y="286.6" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions, v0.2.0: 2.8× as fast as v0.1.0</title></rect>
+  <rect x="307.0" y="260.8" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions, v0.3.0: 4.9× as fast as v0.1.0</title></rect>
+  <rect x="395.0" y="259.9" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions, v0.3.1: 5.0× as fast as v0.1.0</title></rect>
+  <rect x="483.0" y="250.6" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions, v0.4.0: 6.1× as fast as v0.1.0</title></rect>
+  <rect x="571.0" y="247.7" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions, v0.5.0: 6.5× as fast as v0.1.0</title></rect>
+  <path class="halo" d="M136.0 339.8 L143.3 339.8 L150.7 339.6 L158.0 339.4 L165.3 339.2 L172.7 339.3 L180.0 339.3 L187.3 339.1 L194.7 338.9 L202.0 338.7 L209.3 338.7 L216.7 338.9 L224.0 339.1 L229.8 334.7 L235.6 330.3 L241.4 325.9 L247.2 321.5 L253.0 317.2 L258.9 312.9 L264.8 308.6 L270.8 304.5 L276.8 300.4 L282.8 296.3 L288.8 292.1 L294.7 287.9 L300.5 283.5 L306.3 279.1 L312.0 274.6 L319.3 274.8 L326.7 275.1 L334.0 275.4 L341.3 275.6 L348.7 275.5 L356.0 275.3 L363.3 275.0 L370.7 274.7 L378.0 274.6 L385.3 274.6 L392.7 274.8 L400.0 275.0 L407.3 274.9 L414.7 275.0 L422.0 275.2 L429.3 275.5 L436.7 275.8 L444.0 275.8 L451.3 275.6 L458.7 275.3 L466.0 275.2 L473.3 275.2 L480.7 275.1 L488.0 274.9 L495.3 275.1 L502.7 275.2 L510.0 275.2 L517.3 275.1 L524.7 275.1 L532.0 275.1 L539.3 275.1 L546.7 275.1 L554.0 275.0 L561.3 274.9 L568.7 274.8 L576.0 274.6"/>
+  <path class="line" stroke="#00b894" d="M136.0 339.8 L143.3 339.8 L150.7 339.6 L158.0 339.4 L165.3 339.2 L172.7 339.3 L180.0 339.3 L187.3 339.1 L194.7 338.9 L202.0 338.7 L209.3 338.7 L216.7 338.9 L224.0 339.1 L229.8 334.7 L235.6 330.3 L241.4 325.9 L247.2 321.5 L253.0 317.2 L258.9 312.9 L264.8 308.6 L270.8 304.5 L276.8 300.4 L282.8 296.3 L288.8 292.1 L294.7 287.9 L300.5 283.5 L306.3 279.1 L312.0 274.6 L319.3 274.8 L326.7 275.1 L334.0 275.4 L341.3 275.6 L348.7 275.5 L356.0 275.3 L363.3 275.0 L370.7 274.7 L378.0 274.6 L385.3 274.6 L392.7 274.8 L400.0 275.0 L407.3 274.9 L414.7 275.0 L422.0 275.2 L429.3 275.5 L436.7 275.8 L444.0 275.8 L451.3 275.6 L458.7 275.3 L466.0 275.2 L473.3 275.2 L480.7 275.1 L488.0 274.9 L495.3 275.1 L502.7 275.2 L510.0 275.2 L517.3 275.1 L524.7 275.1 L532.0 275.1 L539.3 275.1 L546.7 275.1 L554.0 275.0 L561.3 274.9 L568.7 274.8 L576.0 274.6"/>
+  <path d="M136.0 333.3 L142.5 344.8 L129.5 344.8 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes, v0.1.0: 1.0× as fast as v0.1.0</title></path>
+  <path d="M224.0 332.6 L230.5 344.1 L217.5 344.1 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes, v0.2.0: 1.0× as fast as v0.1.0</title></path>
+  <path d="M312.0 268.1 L318.5 279.6 L305.5 279.6 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes, v0.3.0: 4.1× as fast as v0.1.0</title></path>
+  <path d="M400.0 268.5 L406.5 280.0 L393.5 280.0 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes, v0.3.1: 4.0× as fast as v0.1.0</title></path>
+  <path d="M488.0 268.4 L494.5 279.9 L481.5 279.9 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes, v0.4.0: 4.0× as fast as v0.1.0</title></path>
+  <path d="M576.0 268.1 L582.5 279.6 L569.5 279.6 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes, v0.5.0: 4.1× as fast as v0.1.0</title></path>
+  <path class="line" stroke="#257de0" d="M98 110 L122 110"/>
+  <circle cx="110.0" cy="110.0" r="5.5" fill="#257de0" stroke="#fff" stroke-width="2"><title>graph queries</title></circle>
+  <text class="note" x="132" y="115">graph queries (9 workloads)</text>
+  <path class="line" stroke="#f47230" d="M98 134 L122 134"/>
+  <rect x="105.0" y="129.0" width="10" height="10" fill="#f47230" stroke="#fff" stroke-width="2"><title>expressions</title></rect>
+  <text class="note" x="132" y="139">expressions (10 workloads)</text>
+  <path class="line" stroke="#00b894" d="M98 158 L122 158"/>
+  <path d="M110.0 151.5 L116.5 163.0 L103.5 163.0 Z" fill="#00b894" stroke="#fff" stroke-width="2"><title>writes</title></path>
+  <text class="note" x="132" y="163">writes (4 workloads)</text>
+  <text class="note" x="590.0" y="130.9">99× graph queries</text>
+  <text class="note" x="590.0" y="257.7">6.5× expressions</text>
+  <text class="note" x="590.0" y="279.6">4.1× writes</text>
+</svg>
