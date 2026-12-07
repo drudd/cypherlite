@@ -30,6 +30,85 @@ int cypherJsonNumber(const char *z, int n, sqlite3_int64 *pInt, double *pReal){
   return 0;
 }
 
+/*
+** Write r into buf (at least 32 bytes) as a JSON number that reads back as
+** exactly r, and return its length. SQLite's JSON functions always write
+** 15 significant digits, so 0.1 + 0.2 came back as 0.3. This writes the
+** fewest of 15, 16 or 17 digits that convert back to r, laid out as printf's
+** "%!0.15g" (.16g, .17g) lays them out: ".0" when there would be no dot,
+** an exponent below 1e-4 and from 1e15 (1e16, 1e17), an infinity as
+** 9.0e+999 (which JSON can hold), and a negative zero as -0.0. With 15
+** digits or fewer the text is exactly what "%!0.15g" writes: a 15-digit
+** decimal that converts to r is the only one.
+*/
+int cypherJsonReal(double r, char *buf, int nBuf){
+  FpDecode s;
+  char zDig[20];
+  int n, iDP, P, i = 0, j, exp;
+  (void)nBuf;
+  if( r!=r ){ memcpy(buf, "{\"_nan\":1}", 11); return 10; }
+  if( r==0.0 ){
+    if( 1.0/r<0.0 ){ memcpy(buf, "-0.0", 5); return 4; }
+    memcpy(buf, "0.0", 4); return 3;
+  }
+  sqlite3FpDecode(&s, r, 17, 17);
+  if( s.isSpecial ){
+    if( s.sign=='-' ){ memcpy(buf, "-9.0e+999", 10); return 9; }
+    memcpy(buf, "9.0e+999", 9); return 8;
+  }
+  n = s.n; iDP = s.iDP;
+  memcpy(zDig, s.z, n);
+  P = n<=15 ? 15 : n;
+  if( r<0.0 ) r = -r;   /* the digits are of the magnitude */
+  for(j=15; j<n; j++){
+    /* Round the decoded digits to j and keep them if they convert back.
+    ** A last digit of 5 may itself have been rounded up, so then rounding
+    ** down is tried too. */
+    int t, nTry = (zDig[j]=='5' && j==n-1) ? 2 : 1;
+    for(t=0; t<nTry; t++){
+      char zTry[20];
+      int m = j, d = iDP, k;
+      u64 v = 0;
+      memcpy(zTry, zDig, j);
+      if( t==0 && zDig[j]>='5' ){
+        for(k=j-1; k>=0 && zTry[k]=='9'; k--) zTry[k] = '0';
+        if( k<0 ){ zTry[0] = '1'; m = 1; d++; }else{ zTry[k]++; }
+      }
+      while( m>1 && zTry[m-1]=='0' ) m--;
+      for(k=0; k<m; k++) v = v*10 + (u64)(zTry[k]-'0');
+      if( sqlite3Fp10Convert2(v, d-m)==r ){
+        memcpy(zDig, zTry, m);
+        n = m; iDP = d; P = j;
+        break;
+      }
+    }
+    if( P==j ) break;
+  }
+  if( s.sign=='-' ) buf[i++] = '-';
+  exp = iDP-1;
+  if( exp<-4 || exp>P-1 ){
+    buf[i++] = zDig[0];
+    buf[i++] = '.';
+    if( n>1 ){ memcpy(buf+i, zDig+1, n-1); i += n-1; }else{ buf[i++] = '0'; }
+    buf[i++] = 'e';
+    if( exp<0 ){ buf[i++] = '-'; exp = -exp; }else{ buf[i++] = '+'; }
+    if( exp>=100 ){ buf[i++] = (char)('0' + exp/100); exp %= 100; }
+    buf[i++] = (char)('0' + exp/10);
+    buf[i++] = (char)('0' + exp%10);
+  }else if( iDP<=0 ){
+    buf[i++] = '0';
+    buf[i++] = '.';
+    for(j=0; j<-iDP; j++) buf[i++] = '0';
+    memcpy(buf+i, zDig, n); i += n;
+  }else{
+    for(j=0; j<iDP; j++) buf[i++] = j<n ? zDig[j] : '0';
+    buf[i++] = '.';
+    if( n>iDP ){ memcpy(buf+i, zDig+iDP, n-iDP); i += n-iDP; }else{ buf[i++] = '0'; }
+  }
+  buf[i] = 0;
+  return i;
+}
+
 int cypherIntFloatCompare(sqlite3_int64 i, double r){
   return sqlite3IntFloatCompare(i, r);
 }

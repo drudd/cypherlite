@@ -356,7 +356,7 @@ do_catchsql_test loadcsv-6.4 {
 
 do_execsql_test loadcsv-6.5 {
   SELECT cypher_sql('LOAD CSV WITH HEADERS FROM $url AS row RETURN row.name');
-} {{SELECT cypher_getv((cypher_elem('object',csv1.value)),'name') AS "row.name" FROM cypher_csv_rows($url,1,',') csv1}}
+} {{SELECT cypher_out(cypher_getv((cypher_elem('object',csv1.value)),'name')) AS "row.name" FROM cypher_csv_rows($url,1,',') csv1}}
 
 unset -nocomplain ::env(CYPHERLITE_IMPORT_DIR)
 finish_test

@@ -304,7 +304,7 @@ struct CVal {
   const char *z;       /* K_STRING (decoded if bOwn), K_BOOL, JSON kinds: text */
   int n;
   int bJsonStr;        /* K_STRING: z..n is a JSON string literal, still quoted */
-  sqlite3_value *pVal; /* K_TEMPORAL: the SQL value */
+  sqlite3_value *pVal; /* K_TEMPORAL from SQL: the value (z..n is its text) */
   int iDepth;          /* nesting inside the value being compared, sorted or typed */
 };
 
@@ -345,6 +345,29 @@ static int jsonIsNaN(const char *z, int n){
   return p<zEnd && *p=='}';
 }
 
+/* Is the JSON object z[0..n) a temporal, {"_temporal":"text"}? Then set
+** *pz, *pn to the text, without its quotes. Like the NaN sentinel it must
+** be the only key, so a map {_temporal: 'x', other: 2} stays a map; the
+** text of a temporal has no characters that JSON escapes. */
+int cypherJsonIsTemporal(const char *z, int n, const char **pz, int *pn){
+  const char *zEnd = z + n, *p, *q;
+  while( z<zEnd && (*z==' '||*z=='\n'||*z=='\t'||*z=='\r') ) z++;
+  if( zEnd-z<16 || *z!='{' ) return 0;
+  p = jWs(z+1, zEnd);
+  if( zEnd-p<14 || memcmp(p, "\"_temporal\"", 11)!=0 ) return 0;
+  p = jWs(p+11, zEnd);
+  if( p>=zEnd || *p!=':' ) return 0;
+  p = jWs(p+1, zEnd);
+  if( p>=zEnd || *p!='"' ) return 0;
+  for(q=p+1; q<zEnd && *q!='"'; q++){
+    if( *q=='\\' ) return 0;
+  }
+  if( q>=zEnd || q==p+1 ) return 0;
+  if( pz ){ *pz = p+1; *pn = (int)(q-(p+1)); }
+  q = jWs(q+1, zEnd);
+  return q<zEnd && *q=='}' && jWs(q+1, zEnd)==zEnd;
+}
+
 static int jsonObjectKind(const char *z, int n){
   const char *v; int nv;
   if( jObjectGet(z, z+n, "_id", 3, &v, &nv) ){
@@ -371,6 +394,10 @@ static void cvFromJson(CVal *p, const char *z, int n){
     case '{':
       if( jsonIsNaN(z, n) ){
         p->k = K_NUM; p->bInt = 0; p->r = cypherQuietNaN();
+        return;
+      }
+      if( cypherJsonIsTemporal(z, n, &p->z, &p->n) ){
+        p->k = K_TEMPORAL;   /* z..n is the text; no pVal */
         return;
       }
       p->k = jsonObjectKind(z, n);
@@ -533,7 +560,7 @@ static int cvEq(CVal *a, CVal *b){
   if( cvTooDeep(a) ) return -1;
   switch( a->k ){
     case K_TEMPORAL:
-      return a->pVal && b->pVal && cypherTemporalCmp(a->pVal, b->pVal, 1)==0;
+      return cypherTemporalCmpText(a->z, a->n, b->z, b->n, 1)==0;
     case K_NUM:
       if( (!a->bInt && a->r!=a->r) || (!b->bInt && b->r!=b->r) ) return 0;
       return cvNumCmp(a, b)==0;
@@ -618,7 +645,7 @@ static int cvCmp(CVal *a, CVal *b){
   if( cvTooDeep(a) ) return -2;
   switch( a->k ){
     case K_TEMPORAL:
-      return a->pVal && b->pVal ? cypherTemporalCmp(a->pVal, b->pVal, 0) : -2;
+      return cypherTemporalCmpText(a->z, a->n, b->z, b->n, 0);
     case K_NUM:
       if( (!a->bInt && a->r!=a->r) || (!b->bInt && b->r!=b->r) ) return -3;  /* NaN */
       return cvNumCmp(a, b);
@@ -629,6 +656,15 @@ static int cvCmp(CVal *a, CVal *b){
   return -2;
 }
 
+/* A temporal kept in JSON, {"_temporal":"text"}, as a temporal value. */
+static int resultTemporal(sqlite3_context *ctx, const char *z, int n){
+  const char *zt; int nt;
+  if( !cypherJsonIsTemporal(z, n, &zt, &nt) ) return 0;
+  sqlite3_result_text(ctx, zt, nt, SQLITE_TRANSIENT);
+  sqlite3_result_subtype(ctx, CYPHER_TEMPORAL_SUBTYPE);
+  return 1;
+}
+
 /* Set the result of ctx to the JSON value z[0..n). */
 static void resultFromJson(sqlite3_context *ctx, const char *z, int n){
   CVal v;
@@ -637,6 +673,7 @@ static void resultFromJson(sqlite3_context *ctx, const char *z, int n){
     cypherResultNaN(ctx);
     return;
   }
+  if( n>0 && z[0]=='{' && resultTemporal(ctx, z, n) ) return;
   if( n>0 && (z[0]=='[' || z[0]=='{') ){
     sqlite3_result_text(ctx, z, n, SQLITE_TRANSIENT);
     sqlite3_result_subtype(ctx, JSON_SUBTYPE);
@@ -761,6 +798,8 @@ static void fnHasLabel(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   sqlite3_result_int(ctx, 0);
 }
 
+static void resultOut(sqlite3_context *ctx, const char *z, int n);
+
 static void fnGet(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   const char *z = (const char*)sqlite3_value_text(argv[0]);
   const char *zKey = (const char*)sqlite3_value_text(argv[1]);
@@ -768,6 +807,10 @@ static void fnGet(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   (void)argc;
   if( z==0 || zKey==0 ) return;
   if( jObjectGet(z, z+sqlite3_value_bytes(argv[0]), zKey, sqlite3_value_bytes(argv[1]), &zV, &nV) ){
+    if( argc==3 && nV>0 && (zV[0]=='[' || zV[0]=='{') && !jsonIsNaN(zV, nV) ){
+      resultOut(ctx, zV, nV);   /* cypher_get(p, k, 1): a query's result */
+      return;
+    }
     resultFromJson(ctx, zV, nV);
   }
 }
@@ -838,17 +881,120 @@ static void fnUnpack(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 
 /* Encode NaN as JSON sentinel {"_nan":1} for json_array/json_object/json_group_array,
 ** passing every other value and its subtype through unchanged. */
+/* If v is a NaN, a float or a temporal, set the result to JSON that keeps
+** it exactly, with the JSON subtype, so that SQLite's JSON functions copy
+** it as it is: on their own they write a NaN as null, a float with 15
+** significant digits and a temporal as a plain string. Returns 1 if so. */
+static int resultJsonExact(sqlite3_context *ctx, sqlite3_value *v){
+  if( cypherIsNaN(v) ){
+    sqlite3_result_text(ctx, "{\"_nan\":1}", 10, SQLITE_STATIC);
+  }else if( sqlite3_value_type(v)==SQLITE_FLOAT ){
+    char buf[48];
+    int n = cypherJsonReal(sqlite3_value_double(v), buf, (int)sizeof(buf));
+    sqlite3_result_text(ctx, buf, n, SQLITE_TRANSIENT);
+  }else if( cypherIsTemporal(v) ){
+    char *z = sqlite3_mprintf("{\"_temporal\":\"%s\"}", (const char*)sqlite3_value_text(v));
+    if( z==0 ){ sqlite3_result_error_nomem(ctx); return 1; }
+    sqlite3_result_text(ctx, z, -1, sqlite3_free);
+  }else{
+    return 0;
+  }
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+  return 1;
+}
+
 static void fnJval(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   unsigned int sub;
   (void)argc;
-  if( cypherIsNaN(argv[0]) ){
-    sqlite3_result_text(ctx, "{\"_nan\":1}", 10, SQLITE_STATIC);
-    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
-    return;
-  }
+  if( resultJsonExact(ctx, argv[0]) ) return;
   sqlite3_result_value(ctx, argv[0]);
   sub = sqlite3_value_subtype(argv[0]);
   if( sub ) sqlite3_result_subtype(ctx, sub);
+}
+
+static int jValidValue(const char *z, const char *zEnd, int depth);
+
+/* A list or map holds a temporal as {"_temporal":"text"}; a query's result
+** shows it as the string "text", as it always has, so the shell, the
+** bindings and SQL that reads a result see no tags. If the JSON z[0..n)
+** holds a temporal, return a copy (from sqlite3_malloc) with each one
+** written as its string, and its length in *pn; else return 0. String
+** literals are copied as they are. */
+char *cypherJsonOut(const char *z, int n, int *pn){
+  const char *zEnd = z + n, *p = jWs(z, zEnd), *zt;
+  sqlite3_str *s;
+  int nt;
+  if( p>=zEnd || (*p!='[' && *p!='{') ) return 0;
+  {
+    /* the tag is rare: look for it before copying anything */
+    const char *q = p;
+    for(;;){
+      q = memchr(q, '"', (size_t)(zEnd-q));
+      if( q==0 || zEnd-q<11 ) return 0;
+      if( memcmp(q, "\"_temporal\"", 11)==0 ) break;
+      q++;
+    }
+  }
+  s = sqlite3_str_new(0);
+  while( p<zEnd ){
+    const char *q;
+    if( *p=='"' ){
+      q = jSkip(p, zEnd);
+      if( q==0 ) q = zEnd;
+      sqlite3_str_append(s, p, (int)(q-p));
+      p = q;
+    }else if( *p=='{' && (q = jSkip(p, zEnd))!=0
+           && cypherJsonIsTemporal(p, (int)(q-p), &zt, &nt) ){
+      sqlite3_str_appendchar(s, 1, '"');
+      sqlite3_str_append(s, zt, nt);
+      sqlite3_str_appendchar(s, 1, '"');
+      p = q;
+    }else{
+      sqlite3_str_appendchar(s, 1, *p);
+      p++;
+    }
+  }
+  *pn = sqlite3_str_length(s);
+  return sqlite3_str_finish(s);
+}
+
+/* The result of ctx is the JSON z[0..n) as a query returns it. */
+static void resultOut(sqlite3_context *ctx, const char *z, int n){
+  const char *zt; int nt;
+  char *zOut;
+  if( cypherJsonIsTemporal(z, n, &zt, &nt) ){
+    sqlite3_result_text(ctx, zt, nt, SQLITE_TRANSIENT);
+    return;
+  }
+  zOut = cypherJsonOut(z, n, &nt);
+  if( zOut ){
+    sqlite3_result_text(ctx, zOut, nt, sqlite3_free);
+  }else{
+    sqlite3_result_text(ctx, z, n, SQLITE_TRANSIENT);
+  }
+  sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+}
+
+/* cypher_out(x): x as a query returns it (see cypherJsonOut()). Values
+** other than lists and maps pass through unchanged. */
+static void fnOut(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  sqlite3_value *v = argv[0];
+  const char *z, *p;
+  int n;
+  (void)argc;
+  if( sqlite3_value_type(v)==SQLITE_TEXT ){
+    z = (const char*)sqlite3_value_text(v);
+    n = sqlite3_value_bytes(v);
+    if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
+    p = jWs(z, z+n);
+    if( p<z+n && (*p=='[' || *p=='{')
+     && (sqlite3_value_subtype(v)==JSON_SUBTYPE || jValidValue(p, z+n, 0)) ){
+      resultOut(ctx, p, (int)(z+n-p));
+      return;
+    }
+  }
+  sqlite3_result_value(ctx, v);
+  if( sqlite3_value_subtype(v) ) sqlite3_result_subtype(ctx, sqlite3_value_subtype(v));
 }
 
 /* cypher_elem(type, value): a json_each() element as a Cypher value.
@@ -865,6 +1011,7 @@ static void elemResult(sqlite3_context *ctx, sqlite3_value **argv, int bJson){
       cypherResultNaN(ctx);
       return;
     }
+    if( z && resultTemporal(ctx, z, n) ) return;
   }
   sqlite3_result_value(ctx, argv[1]);
   if( zType && (strcmp(zType,"array")==0 || strcmp(zType,"object")==0) ){
@@ -1491,7 +1638,7 @@ static void sortKey(sqlite3_str *s, CVal *v){
       sqlite3_str_appendchar(s, 2, 0);
       break;
     case K_TEMPORAL:
-      if( v->pVal ) cypherTemporalSortKey(v->pVal, s);
+      cypherTemporalSortKeyText(v->z, v->n, s);
       sqlite3_str_appendchar(s, 1, 0);
       break;
     case K_BOOL:
@@ -1525,7 +1672,7 @@ static void fnSortKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   cvFromValue(&v, argv[0]);
   if( v.k==K_TEMPORAL ){
     s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
-    cypherTemporalSortKey(argv[0], s);
+    cypherTemporalSortKeyText(v.z, v.n, s);
     n = sqlite3_str_length(s);
     z = sqlite3_str_finish(s);
     if( z==0 ){ sqlite3_result_error_nomem(ctx); return; }
@@ -1565,7 +1712,8 @@ static void fnProperties(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( v.k==K_STRING ){
     const char *zEnd = v.z + v.n;
     const char *z = jWs(v.z, zEnd);
-    if( z<zEnd && *z=='{' && jValidValue(z, zEnd, 0) && !jsonIsNaN(z, (int)(zEnd - z)) ){
+    if( z<zEnd && *z=='{' && jValidValue(z, zEnd, 0) && !jsonIsNaN(z, (int)(zEnd - z))
+     && !cypherJsonIsTemporal(z, (int)(zEnd - z), 0, 0) ){
       v.z = z; v.n = (int)(zEnd - z);
       v.k = jsonObjectKind(v.z, v.n);
     }
@@ -2229,7 +2377,7 @@ static int typeIndex(CVal *v){
     case K_STRING: return 1;
     case K_NUM: return v->bInt ? 2 : 3;
     case K_TEMPORAL:
-      switch( cypherTemporalRank(v->pVal) ){
+      switch( cypherTemporalTextRankN(v->z, v->n) ){
         case 1: return 8; case 2: return 7; case 3: return 4;
         case 4: return 6; case 5: return 5; default: return 9;
       }
@@ -2394,7 +2542,8 @@ static void fnIsType(sqlite3_context *ctx, int argc, sqlite3_value **argv){
 static int isJsonObject(void *pArg, const char *z, int n){
   const char *zEnd = z+n;
   z = jWs(z, zEnd);
-  if( z<zEnd && *z=='{' && !jsonIsNaN(z, (int)(zEnd - z)) ){ (*(int*)pArg)++; return 1; }
+  if( z<zEnd && *z=='{' && !jsonIsNaN(z, (int)(zEnd - z))
+   && !cypherJsonIsTemporal(z, (int)(zEnd - z), 0, 0) ){ (*(int*)pArg)++; return 1; }
   return 0;
 }
 
@@ -2404,11 +2553,7 @@ static void fnPropValue(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   CVal v;
   int nObj = 0;
   (void)argc;
-  if( cypherIsNaN(argv[0]) ){
-    sqlite3_result_text(ctx, "{\"_nan\":1}", 10, SQLITE_STATIC);
-    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
-    return;
-  }
+  if( resultJsonExact(ctx, argv[0]) ) return;
   cvFromValue(&v, argv[0]);
   if( v.k==K_LIST ) jArrayEach(v.z, v.z+v.n, isJsonObject, &nObj);
   if( nObj ){
@@ -2599,11 +2744,11 @@ static int delFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
     if( z==0 ) return SQLITE_NOMEM;
     if( n==1 && z[0]=='N' ) return delTypeError(v, "FLOAT NOT NULL");
     if( n>0 && z[0]=='S' ) return delTypeError(v, "STRING NOT NULL");
+    static const char *const azTRank[] = {
+      "DURATION NOT NULL", "ZONED DATETIME NOT NULL", "LOCAL DATETIME NOT NULL",
+      "DATE NOT NULL", "ZONED TIME NOT NULL", "LOCAL TIME NOT NULL", "DURATION NOT NULL"
+    };
     if( n>0 && z[0]=='T' ){
-      static const char *const azTRank[] = {
-        "DURATION NOT NULL", "ZONED DATETIME NOT NULL", "LOCAL DATETIME NOT NULL",
-        "DATE NOT NULL", "ZONED TIME NOT NULL", "LOCAL TIME NOT NULL", "DURATION NOT NULL"
-      };
       int rk = cypherTemporalTextRank(z+1);
       return delTypeError(v, (rk>=1 && rk<=6) ? azTRank[rk] : "DURATION NOT NULL");
     }
@@ -2611,6 +2756,11 @@ static int delFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
     while( ns>0 && (zs[0]==' '||zs[0]=='\n'||zs[0]=='\t'||zs[0]=='\r') ){ zs++; ns--; }
     if( ns>0 && zs[0]=='{' ){
       int k;
+      const char *zt; int nt;
+      if( cypherJsonIsTemporal(zs, ns, &zt, &nt) ){
+        int rk = cypherTemporalTextRankN(zt, nt);
+        return delTypeError(v, (rk>=1 && rk<=6) ? azTRank[rk] : "DURATION NOT NULL");
+      }
       if( jsonIsNaN(zs, ns) ) return delTypeError(v, "FLOAT NOT NULL");
       k = jsonObjectKind(zs, ns);
       if( k==K_NODE || k==K_REL ){
@@ -2707,10 +2857,12 @@ int cypherValuesRegister(sqlite3 *db){
 #define DET (SQLITE_UTF8|SQLITE_DETERMINISTIC|SQLITE_INNOCUOUS)
 #define SUB (SQLITE_SUBTYPE|SQLITE_RESULT_SUBTYPE)
     { "cypher_get",      2, DET|SQLITE_RESULT_SUBTYPE, fnGet },
+    { "cypher_get",      3, DET|SQLITE_RESULT_SUBTYPE, fnGet },
     { "cypher_value",    1, DET|SQLITE_RESULT_SUBTYPE, fnValue },
     { "cypher_pack",     1, DET|SQLITE_SUBTYPE, fnPack },
     { "cypher_unpack",   1, DET|SQLITE_RESULT_SUBTYPE, fnUnpack },
     { "cypher_jval",     1, DET|SUB, fnJval },
+    { "cypher_out",      1, DET|SUB, fnOut },
     { "cypher_elem",     2, DET|SUB, fnElem },
     { "cypher_jelem",    2, DET|SUB, fnJElem },
     { "cypher_getv",     2, DET|SUB, fnGetv },

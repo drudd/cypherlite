@@ -673,34 +673,73 @@ int cypherTemporalTextRank(const char *z){
   return (z && parseText(z, 0, &t)==0) ? temporalRank(t.eType) : 0;
 }
 
+/* Parse the temporal text z[0..n), which need not end with a nul, such as
+** the text of a temporal kept in a JSON list or map. */
+static int tvFromText(const char *z, int n, TV *t){
+  char buf[256];
+  if( z==0 || n<=0 || n>=(int)sizeof(buf) ) return 0;
+  memcpy(buf, z, (size_t)n);
+  buf[n] = 0;
+  return parseText(buf, 0, t)==0;
+}
+
+int cypherTemporalTextRankN(const char *z, int n){
+  TV t;
+  return tvFromText(z, n, &t) ? temporalRank(t.eType) : 0;
+}
+
 /* -1, 0, 1, or -2 if not comparable (different types, durations). */
+static int tvCmp(TV *x, TV *y, int bEq){
+  if( x->eType!=y->eType ) return bEq ? 1 : -2;    /* "1" = not equal */
+  if( x->eType==T_DUR ){
+    if( !bEq ) return -2;
+    return (x->months==y->months && x->ddays==y->ddays
+         && x->secs==y->secs && x->nsec==y->nsec) ? 0 : 1;
+  }
+  shiftTime(x, -x->offset);
+  shiftTime(y, -y->offset);
+  if( x->days!=y->days ) return x->days<y->days ? -1 : 1;
+  return x->nanos<y->nanos ? -1 : x->nanos>y->nanos ? 1 : 0;
+}
+
 int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq){
   TV x, y;
   if( !tvFromValue(a, &x, 0) || !tvFromValue(b, &y, 0) ) return -2;
-  if( x.eType!=y.eType ) return bEq ? 1 : -2;    /* "1" = not equal */
-  if( x.eType==T_DUR ){
-    if( !bEq ) return -2;
-    return (x.months==y.months && x.ddays==y.ddays && x.secs==y.secs && x.nsec==y.nsec) ? 0 : 1;
-  }
-  shiftTime(&x, -x.offset);
-  shiftTime(&y, -y.offset);
-  if( x.days!=y.days ) return x.days<y.days ? -1 : 1;
-  return x.nanos<y.nanos ? -1 : x.nanos>y.nanos ? 1 : 0;
+  return tvCmp(&x, &y, bEq);
+}
+
+/* cypherTemporalCmp() for the texts za[0..na) and zb[0..nb). */
+int cypherTemporalCmpText(const char *za, int na, const char *zb, int nb, int bEq){
+  TV x, y;
+  if( !tvFromText(za, na, &x) || !tvFromText(zb, nb, &y) ) return -2;
+  return tvCmp(&x, &y, bEq);
 }
 
 /* Type rank, then an exact UTC instant. Flipping the sign bit orders
-** pre-epoch days first; fixed-width hexadecimal preserves integer order. */
+** pre-epoch days first; fixed-width hexadecimal preserves integer order.
+** z[0..n) is the text t was parsed from. */
+static void tvSortKey(TV *t, const char *z, int n, sqlite3_str *s){
+  sqlite3_str_appendchar(s, 1, (char)('0' + temporalRank(t->eType)));
+  if( t->eType==T_DUR ){
+    sqlite3_str_append(s, z, n);
+  }else{
+    shiftTime(t, -t->offset);
+    sqlite3_str_appendf(s, "%016llx%016llx",
+        (sqlite3_uint64)t->days ^ ((sqlite3_uint64)1<<63), (sqlite3_uint64)t->nanos);
+  }
+}
+
 void cypherTemporalSortKey(sqlite3_value *v, sqlite3_str *s){
   TV t;
   if( !tvFromValue(v, &t, 0) ) return;
-  sqlite3_str_appendchar(s, 1, (char)('0' + temporalRank(t.eType)));
-  if( t.eType==T_DUR ){
-    sqlite3_str_appendall(s, (const char*)sqlite3_value_text(v));
-  }else{
-    shiftTime(&t, -t.offset);
-    sqlite3_str_appendf(s, "%016llx%016llx",
-        (sqlite3_uint64)t.days ^ ((sqlite3_uint64)1<<63), (sqlite3_uint64)t.nanos);
-  }
+  tvSortKey(&t, (const char*)sqlite3_value_text(v), sqlite3_value_bytes(v), s);
+}
+
+/* cypherTemporalSortKey() for the text z[0..n). */
+void cypherTemporalSortKeyText(const char *z, int n, sqlite3_str *s){
+  TV t;
+  if( !tvFromText(z, n, &t) ) return;
+  tvSortKey(&t, z, n, s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -727,6 +766,16 @@ static int mapGet(MapArg *m, const char *zKey, char **pzText, double *pr, int *p
         if( *v!=':' ){ z = q+1; continue; }
         v++;
         while( *v==' ' ) v++;
+        if( strncmp(v, "{\"_temporal\":\"", 14)==0 ){
+          /* a temporal kept in the map: its text */
+          const char *e = v+14;
+          while( e<zEnd && *e!='"' ) e++;
+          if( e+1<zEnd && e[1]=='}' ){
+            if( pzText ) *pzText = sqlite3_mprintf("%.*s", (int)(e-v-14), v+14);
+            if( pbNum ) *pbNum = 0;
+            return 1;
+          }
+        }
         if( *v=='"' ){
           const char *e = v+1;
           while( *e && *e!='"' ){ if( *e=='\\' && e[1] ) e++; e++; }

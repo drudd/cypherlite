@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/faridani/cypherlite/actions/workflows/tests.yml/badge.svg)](https://github.com/faridani/cypherlite/actions/workflows/tests.yml) <!-- BEGIN CI conformance -->
 [![openCypher 9 reference examples passing (100%)](https://img.shields.io/badge/openCypher%209%20reference%20examples-100%25-brightgreen)](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf)
-[![openCypher 9 compatibility passing (99.1%)](https://img.shields.io/badge/openCypher%209%20compatibility-99.1%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
+[![openCypher 9 compatibility passing (99.5%)](https://img.shields.io/badge/openCypher%209%20compatibility-99.5%25-blue)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck)
 
-> **Cypherlite passes 100% of openCypher 9 reference-example tests and 99.1% of the official openCypher 9 compatibility scenarios.**
+> **Cypherlite passes 100% of openCypher 9 reference-example tests and 99.5% of the official openCypher 9 compatibility scenarios.**
 >
-> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,861/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
+> [245/245 reference examples](https://s3.amazonaws.com/artifacts.opencypher.org/openCypher9.pdf) · [3,878/3,897 compatibility scenarios (M23)](https://github.com/opencypher/openCypher/tree/1.0.0-M23/tck) · [All test suites](#tests)
 
 <!-- END CI conformance -->
 
@@ -25,7 +25,7 @@ so the outputs you see are real.
 To learn more about how Cypherlite works and why it is built this way, read
 the design notes in [`plans/`](plans/).
 
-[![openCypher 9 compatibility by commit on main: 20% of the official TCK scenarios pass when the TCK is added at commit 102, 91.6% at v0.1.0, 97.1% at v0.2.0 and 99.1% at v0.3.0 and v0.3.1. A dashed line marks the 100% target.](docs/diagrams/opencypher-compliance.svg)](docs/diagrams/opencypher-compliance.svg)
+[![openCypher 9 compatibility by commit on main: 20% of the official TCK scenarios pass when the TCK is added at commit 102, 91.6% at v0.1.0, 97.1% at v0.2.0, 99.1% at v0.3.0 and v0.3.1, and 99.5% at commit 150. A dashed line marks the 100% target.](docs/diagrams/opencypher-compliance.svg)](docs/diagrams/opencypher-compliance.svg)
 
 The chart shows the share of official openCypher TCK scenarios that pass at
 each commit on main since the TCK was added; the first 101 commits built the
@@ -186,7 +186,7 @@ SELECT cypher_sql('MATCH (p:Person {name: $who}) RETURN p.age') AS sql;
 
 ```text
 sql
-SELECT cypher_get(n1.properties,'age') AS "p.age" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Person')) AND (cypher_get(n1.properties,'name') = $who)
+SELECT cypher_get(n1.properties,'age',1) AS "p.age" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Person')) AND (cypher_get(n1.properties,'name') = $who)
 ```
 
 ### From Python, Node.js and the command line
@@ -218,10 +218,9 @@ package instead, as the Python binding does.
 
 A quantifier (`all()`, `any()`, `none()`, `single()`) over a literal list of
 up to 8 elements, also one named in `WITH`, tests each element directly
-instead of building the list as JSON and reading it back with `json_each()`.
-An element whose value JSON would change (a float, which JSON keeps to 15
-significant digits, or a temporal) is first converted as the list would
-convert it, so a short list gives the same answer as a long one. A quantifier
+instead of building the list as JSON and reading it back with `json_each()`;
+lists keep every value exactly, so a short list gives the same answer as a
+long one. A quantifier
 over `range(...)` streams its integers, and arithmetic on two integers skips
 the checks for temporal, list and string operands. These timings are medians
 of six alternating runs of [`bench-query.py`](cypherlite/tool/bench-query.py)
@@ -310,7 +309,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **923/923 tests on Linux** and **921/921 on Windows**.
+The core suite passes **932/932 tests on Linux** and **930/930 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.
@@ -320,7 +319,7 @@ A separate time-zone test passes 43,018 checks across all 598 IANA zone
 names, using Python's `zoneinfo` as an independent implementation.
 [Time-zone checks](cypherlite/test/check_timezones.py)
 
-The Python binding passes **18/18 tests (100%)**, including 100 slice-bound
+The Python binding passes **19/19 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
 Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
@@ -559,7 +558,15 @@ ordering it against a number is false, `ORDER BY` puts it after every
 number, an aggregate that meets it returns `NaN`, and properties, lists and
 maps can hold it. `MERGE` refuses a `NaN` property value, as it refuses
 null. The Python and Node.js bindings return it as a native `NaN` (they
-also decode the string `'NaN'`, as they decode `'true'`). One openCypher 9
+also decode the string `'NaN'`, as they decode `'true'`). Properties, lists
+and maps keep every other value as it was too: a float keeps all its
+digits (`0.1 + 0.2` stays `0.30000000000000004`, where SQLite's JSON keeps
+15), and a temporal stays a date, time or duration, so a stored `date()`
+compares and sorts as a date. In the JSON that holds them, a temporal is
+`{"_temporal":"2026-12-04"}` as a `NaN` is `{"_nan":1}`; a query's result
+shows it as its text, and the bindings decode both. A database written by
+an earlier version holds temporal properties as plain text, which still
+reads back as text. One openCypher 9
 rule is kept over the newer TCK: a pattern
 used as a value, `RETURN (a)-->()`, is the list of its paths, as the
 reference says, where the TCK expects an error (scenarios Pattern1 [22] and

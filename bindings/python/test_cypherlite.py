@@ -49,6 +49,21 @@ class CypherliteTest(unittest.TestCase):
         self.assertTrue(math.isnan(saved["v"]))
         self.assertIs(saved["ok"], True)
 
+    def test_temporals_and_floats_in_properties(self):
+        # A stored temporal keeps its type and a float keeps every digit.
+        self.db.execute("CREATE (:E {d: date('2026-12-04'), f: 0.1 + 0.2, l: [date('2026-12-05')]})")
+        row = self.db.execute(
+            "MATCH (e:E) RETURN e.d = date('2026-12-04') AS same, e.f AS f, e.l AS l, e AS e")[0]
+        self.assertIs(row["same"], True)
+        self.assertEqual(row["f"], 0.1 + 0.2)
+        self.assertEqual(row["l"], ["2026-12-05"])
+        self.assertEqual(row["e"]["_props"]["d"], "2026-12-04")
+        # Plain SQL sees the stored JSON, whose temporal tags decode to text.
+        props = self.db.execute("SELECT properties FROM cypher_nodes")[0][0]
+        self.assertEqual(props["d"], "2026-12-04")
+        self.assertEqual(props["l"], ["2026-12-05"])
+        self.assertEqual(props["f"], 0.1 + 0.2)
+
     def test_string_parameter_equality(self):
         # A string parameter equals only a string, not a boolean or NaN.
         self.db.execute("CREATE (:V {v: 'true'}), (:V {v: true}), (:V {v: 'NaN'}),"

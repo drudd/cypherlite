@@ -100,6 +100,8 @@ def _decode_json(obj):
     if isinstance(obj, dict):
         if len(obj) == 1 and "_nan" in obj:
             return float("nan")
+        if len(obj) == 1 and isinstance(obj.get("_temporal"), str):
+            return obj["_temporal"]
         return {k: _decode_json(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_decode_json(v) for v in obj]

@@ -488,10 +488,21 @@ sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);
 int cypherTemporalRank(sqlite3_value *v);
 int cypherTemporalTextRank(const char *z);
+int cypherTemporalTextRankN(const char *z, int n);
 int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq);
+int cypherTemporalCmpText(const char *za, int na, const char *zb, int nb, int bEq);
 void cypherTemporalSortKey(sqlite3_value *v, sqlite3_str *s);
+void cypherTemporalSortKeyText(const char *z, int n, sqlite3_str *s);
 int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_value *b);
 int cypherTemporalComponent(sqlite3_context *ctx, sqlite3_value *v, const char *zKey);
+
+/* JSON lists and maps keep every value as it was. A float is written with
+** the fewest digits that read back as the same double (cypher_hook.c), and
+** a temporal as {"_temporal":"text"}, as a NaN is {"_nan":1}
+** (cypher_values.c). */
+int cypherJsonReal(double r, char *buf, int nBuf);
+int cypherJsonIsTemporal(const char *z, int n, const char **pz, int *pn);
+char *cypherJsonOut(const char *z, int n, int *pn);
 
 /* LOAD CSV (cypher_csv.c). */
 int cypherCsvRegister(sqlite3 *db);

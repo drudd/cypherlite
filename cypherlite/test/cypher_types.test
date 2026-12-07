@@ -728,4 +728,66 @@ do_execsql_test types-16.7 {
          reduce(a = 0, y IN collect(x) | a + y);
 } {three 3 6}
 
+# --- Lists, maps and properties keep temporals and floats as they were -----
+# A temporal is stored as {"_temporal":"text"}; a query's result shows it
+# as its text, as before.
+do_execsql_test types-17.0 {
+  CREATE (n:TT {d: date('2020-01-01'), l: [date('2020-01-02'), duration('PT1H')]})
+  RETURN n.d = date('2020-01-01'), n.l[0] = date('2020-01-02'), n.d.year,
+         valueType(n.l[0]), n.l[1] + n.l[1], n.l, properties(n);
+} {true true 2020 {DATE NOT NULL} PT2H {["2020-01-02","PT1H"]} {{"d":"2020-01-01","l":["2020-01-02","PT1H"]}}}
+
+do_execsql_test types-17.0.1 {
+  MATCH (n:TT) RETURN n;
+} {/"_props":\{"d":"2020-01-01","l":\["2020-01-02","PT1H"\]\}/}
+
+do_execsql_test types-17.1 {
+  SELECT properties FROM cypher_nodes WHERE labels = '["TT"]';
+} {{{"d":{"_temporal":"2020-01-01"},"l":[{"_temporal":"2020-01-02"},{"_temporal":"PT1H"}]}}}
+
+# Filtering and sorting temporal properties: by instant, not by text.
+do_execsql_test types-17.2 {
+  CREATE (:TZ {t: time('12:00+01:00'), d: date('2020-01-03')}),
+         (:TZ {t: time('11:30Z'), d: date('2020-01-01')}),
+         (:TZ {t: time('10:00-02:00'), d: '2020-01-02'});
+  MATCH (n:TZ) WITH n ORDER BY n.t RETURN collect(toString(n.t));
+  MATCH (n:TZ) WHERE n.d > date('2020-01-01') RETURN n.d;
+} {{["12:00+01:00","11:30Z","10:00-02:00"]} 2020-01-03}
+
+# A string equals only a string, also through an index on the property.
+do_execsql_test types-17.3 {
+  CREATE (:TS {d: date('2020-01-01'), b: true, n: 1}), (:TS {d: '2020-01-01', b: 'true', n: 2});
+  MATCH (n:TS {d: '2020-01-01'}) RETURN n.n;
+  MATCH (n:TS {b: 'true'}) RETURN n.n;
+  CREATE PROPERTY COLUMN FOR (n) ON (n.d);
+  CREATE INDEX FOR (n:TS) ON (n.d);
+  MATCH (n:TS) WHERE n.d = '2020-01-01' RETURN n.n;
+  MATCH (n:TS) WHERE n.d = date('2020-01-01') RETURN n.n;
+} {2 2 2 1}
+
+# A float keeps every digit, written with the fewest that read back as it.
+do_execsql_test types-17.4 {
+  WITH 0.1 + 0.2 AS f
+  RETURN [f][0] = f, {v: f}.v = f, [f, 0.1, 1.0 / 3, -0.0, 1e21];
+} {true true {[0.30000000000000004,0.1,0.3333333333333333,-0.0,1.0e+21]}}
+
+do_execsql_test types-17.5 {
+  CREATE (n:TF {f: 0.1 + 0.2}) SET n.g = 1.0 / 3
+  RETURN n.f = 0.1 + 0.2, n.g = 1.0 / 3, n.f;
+} {true true 0.30000000000000004}
+
+# Temporals in lists keep their type through list functions.
+do_execsql_test types-17.6 {
+  WITH [date('2020-01-03'), date('2020-01-01')] AS l
+  RETURN head(l) = date('2020-01-03'), last(reverse(l)) = date('2020-01-03'),
+         date('2020-01-01') IN l, '2020-01-01' IN l,
+         [x IN l WHERE x > date('2020-01-02')];
+  UNWIND [date('2020-01-03'), date('2020-01-01')] AS d RETURN min(d) = date('2020-01-01');
+} {true true true false {["2020-01-03"]} true}
+
+# A map with other keys besides _temporal stays a map.
+do_execsql_test types-17.7 {
+  RETURN {_temporal: '2020-01-01', x: 1} AS m, valueType({_temporal: 'x', y: 2}) AS t;
+} {{{"_temporal":"2020-01-01","x":1}} {MAP NOT NULL}}
+
 finish_test

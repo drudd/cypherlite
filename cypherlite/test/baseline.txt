@@ -1,8 +1,8 @@
 # Minimum passing counts per conformance suite. See all.tcl.
 # The TCK and Neo4j manual use randomized fixtures. Their latest runs passed
-# 3861 and 793 respectively. Keep the existing margins of six and four.
+# 3878 and 804 respectively. Keep the existing margins of six and four.
 opencypher9 245
-tck 3855
+tck 3872
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
 # Apache AGE accepts a grouping key such as x.a + x.b reused inside an
@@ -27,7 +27,7 @@ corpus/ldbc-snb-interactive-v2 36
 parse/ldbc-snb-interactive-v2 37
 corpus/libcypher-parser 53
 parse/libcypher-parser 90
-corpus/neo4j-manual 789
+corpus/neo4j-manual 800
 corpus/opencypher-front-end 24
 parse/opencypher-front-end 62
 # Microsoft openCypherTranspiler binds the same relationship variable across

@@ -345,6 +345,10 @@ proc values::FromJson {jv} {
       if {[dict size $d] == 1 && [dict exists $d _nan]} {
         return {num NaN}
       }
+      if {[dict size $d] == 1 && [dict exists $d _temporal]
+          && [lindex [dict get $d _temporal] 0] eq "str"} {
+        return [dict get $d _temporal]
+      }
       if {[dict exists $d _labels] && [dict exists $d _props]} {
         set labels {}
         set lv [dict get $d _labels]
