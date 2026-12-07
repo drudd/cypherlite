@@ -1487,6 +1487,13 @@ static int isIndexableExpr(Translator *t, CypherExpr *e){
   return 0;
 }
 
+/* True if e is id() of a node or relationship variable, which compiles to
+** the INTEGER PRIMARY KEY column of its row. */
+static int isEntityId(Translator *t, CypherExpr *e){
+  return e && e->eOp==CYPH_EXPR_FUNC && nArg(e)==1 && arg(e,0)->eOp==CYPH_EXPR_VAR
+      && sqlite3_stricmp(e->zStr, "id")==0 && isEntity(exprVar(t, arg(e,0)));
+}
+
 /*
 ** A comparison. As an SQL truth value (bValue==0), comparisons with a
 ** literal stay plain SQL so that indexes apply, plus a type check that
@@ -1561,6 +1568,18 @@ static void emitCompare(Translator *t, CypherStr *o, CypherExpr *e, int bValue){
         }
       }else{
         cypherStrAppendf(o, "(%scypher_eq(%s,%s))", op==1 ? "NOT " : "", l, r);
+      }
+    }else if( op=='=' && !bValue && isEntityId(t, e->pLeft) && isEntityId(t, e->pRight) ){
+      /* two ids: integers, or null after OPTIONAL MATCH */
+      cypherStrAppendf(o, "(%s = %s)", l, r);
+    }else if( op=='=' && !bValue && (isEntityId(t, e->pLeft) || isEntityId(t, e->pRight)) ){
+      /* id(n) = expr compares the rowid with cypher_idkey(expr), so that
+      ** SQLite can look the row up instead of scanning for it; the truth
+      ** value is cypher_eq()'s */
+      if( isEntityId(t, e->pLeft) ){
+        cypherStrAppendf(o, "(%s = cypher_idkey(%s))", l, r);
+      }else{
+        cypherStrAppendf(o, "(cypher_idkey(%s) = %s)", l, r);
       }
     }else{
       cypherStrAppendf(o, "(%scypher_eq(%s,%s))", op==1 ? "NOT " : "", l, r);
