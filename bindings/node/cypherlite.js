@@ -58,6 +58,7 @@ function decodeJson(obj) {
   if (obj !== null && typeof obj === 'object') {
     const keys = Object.keys(obj);
     if (keys.length === 1 && keys[0] === '_nan') return NaN;
+    if (keys.length === 1 && keys[0] === '_temporal' && typeof obj._temporal === 'string') return obj._temporal;
     const out = {};
     for (const k of keys) out[k] = decodeJson(obj[k]);
     return out;

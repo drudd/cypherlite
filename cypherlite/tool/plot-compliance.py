@@ -3,7 +3,8 @@ share of official openCypher TCK scenarios that pass, commit by commit.
 
 The data is docs/diagrams/opencypher-compliance.csv. Each row is a commit on
 main where the TCK result changed or a release was made: `number` is the
-commit's position in `git rev-list --first-parent --reverse main`, and
+commit's position in `git rev-list --first-parent --reverse main` (`commit`
+is empty for the merge of the pull request that adds the row), and
 `passed` of `total` scenarios is the result recorded for it (in the commit
 message, the README's CI badges or the changelog). After a release, add a
 row and run this script with Python 3. It uses only the standard library.

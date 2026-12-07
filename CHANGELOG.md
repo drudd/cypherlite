@@ -11,6 +11,9 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+Official M23 compatibility increases from 3,861 to 3,878 of 3,897 scenarios
+(99.5%).
+
 ### Added
 
 - The README charts the share of official openCypher TCK scenarios that pass
@@ -20,15 +23,33 @@ Each release's binaries for Windows and Linux are on the
 
 - A quantifier over a literal list of up to 8 elements, also one named in
   `WITH`, tests each element directly instead of building the list as JSON
-  and reading it back with `json_each()`; an element that JSON would change
-  (a float or a temporal) is converted as the list would convert it, so the
-  answer is the same as for a longer list. A quantifier over `range(...)`
+  and reading it back with `json_each()`, with the same answer as for a
+  longer list. A quantifier over `range(...)`
   streams its integers, and arithmetic on two integers skips the checks for
   other types. `any()` over 100,000 three-element lists takes 58 ms instead
   of 200 ms, `any()` over a literal list on 100,000 rows 51 ms instead of
   167 ms, and `any()` over `range(1, 100000)` 20 ms instead of 33 ms.
+- In the JSON of properties, lists and maps a temporal is stored as
+  `{"_temporal":"2026-12-04"}`, as a NaN is `{"_nan":1}`, and a float with
+  as many digits as it needs. A query's result still shows a temporal as its
+  text, and the Python and Node.js bindings decode the tag. Temporal
+  properties written by earlier versions are plain text and still read back
+  as text.
 
 ### Fixed
+
+- A temporal in a property, list or map came back as a string. A stored
+  `date()` did not equal the same date, `WHERE n.d > date(...)` found
+  nothing, times sorted as text rather than by instant, and two durations
+  read from properties were joined as strings instead of added (TCK
+  Temporal8 [6], WithOrderBy1 [37], [38] and [41]).
+- A float in a property, list or map kept only 15 significant digits:
+  `CREATE (n {f: 0.1 + 0.2}) RETURN n.f = 0.1 + 0.2` was false. Lists now
+  print the fewest digits that read back as the same float, so `[1.0 / 3]`
+  shows `[0.3333333333333333]` and `[0.1]` still shows `[0.1]`.
+- A string literal in a pattern, `(n {b: 'true'})`, matched a boolean or a
+  temporal with the same text, and so did `n.d = '2026-12-04'` when an index
+  on a property column served it.
 
 - In `WITH ... WHERE`, a quantifier, list comprehension or `reduce()`
   variable with the same name as an alias of that `WITH` refers to the list

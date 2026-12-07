@@ -431,8 +431,7 @@ do_execsql_test query-18.6 {
 } {true false false}
 
 # A list of up to 8 elements is unrolled and a longer one is read from JSON;
-# both give the same answers for values that JSON changes (a float keeps 15
-# significant digits, a temporal becomes a string).
+# both give the same answers for floats, temporals and maps holding them.
 do_test query-18.6.1 {
   set q {
     WITH date('2024-01-02') AS d, 0.1 + 0.2 AS f, {a: 0.1 + 0.2} AS m

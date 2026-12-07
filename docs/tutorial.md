@@ -1066,8 +1066,9 @@ RETURN meeting.hour AS hour, date(meeting) AS day,
 ╰──────┴────────────┴────────────────────────╯
 ```
 
-Stored in a property, a temporal value is kept as its text, and the
-temporal functions and components still understand it (`n.joined.year`).
+Stored in a property, a list or a map, a temporal value keeps its type: it
+compares and sorts as a date or time, durations add to it, and it has its
+components (`n.joined.year`).
 Use a named zone when a date and time should follow local clock changes.
 For example, `datetime('2024-03-09T12:00[America/New_York]') + duration('P1D')`
 is noon the next day, after the switch to daylight saving time. Adding
@@ -1655,13 +1656,13 @@ SELECT cypher_sql('MATCH (b:Book) WHERE b.year < 1900 RETURN b.title') AS sql;
 
 ```text
 sql
-SELECT cypher_get(n1.properties,'title') AS "b.title" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Book')) AND ((cypher_get(n1.properties,'year') < 1900 AND cypher_isnum(cypher_get(n1.properties,'year'))))
+SELECT cypher_get(n1.properties,'title',1) AS "b.title" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Book')) AND ((cypher_get(n1.properties,'year') < 1900 AND cypher_isnum(cypher_get(n1.properties,'year'))))
 ```
 
-`b.title` became `cypher_get(properties, 'title')`, `:Book` a lookup in
-`cypher_node_labels`, and `b.year < 1900` a comparison that also checks
-that the year is a number, because in Cypher values of different types
-are not ordered.
+`b.title` became `cypher_get(properties, 'title', 1)` (the `1` marks a
+value the query returns), `:Book` a lookup in `cypher_node_labels`, and
+`b.year < 1900` a comparison that also checks that the year is a number,
+because in Cypher values of different types are not ordered.
 
 A *uniqueness constraint* stops two nodes with the same label from having
 the same value for a property:
