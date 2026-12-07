@@ -1627,9 +1627,7 @@ MATCH (p:Person) WHERE p.name = 'Ada' RETURN p.born AS born;
 
 ```text
 QUERY PLAN
-|--SEARCH n1 USING INDEX person_name (<expr>=? AND rowid=?)
-`--LIST SUBQUERY 1
-   `--SEARCH cypher_node_labels USING PRIMARY KEY (label=?)
+`--SEARCH n1 USING INDEX person_name (<expr>=?)
 ╭──────╮
 │ born │
 ╞══════╡
@@ -1641,7 +1639,9 @@ QUERY PLAN
 .eqp off
 ```
 
-The plan also shows how `(p:Person)` is found: through
+`CREATE INDEX FOR (p:Person) ON (p.name)` indexes only `:Person` nodes, so
+SQLite searches `person_name` without reading `cypher_node_labels` first.
+For queries without a property index, `(n:Label)` uses
 `cypher_node_labels`, a table of (label, node) pairs that Cypherlite keeps up
 to date, so that a label alone is enough to find nodes quickly.
 
@@ -1686,8 +1686,36 @@ Error near line 1: ConstraintVerificationFailed: UNIQUE constraint failed: index
 DROP CONSTRAINT unique_title;
 ```
 
-The relationship table already has indexes on `(src, type)` and `(dst,
-type)`, so following relationships from a known node is fast.
+The relationship table already has indexes on `(src, type)`, `(dst, type)`
+and `(type, src)`, so following relationships from a known node, and finding
+the relationships of one type, is fast. To read a node's relationships in
+the order of a property, index them in one direction:
+
+```cypher
+CREATE INDEX read_rating FOR ()-[r:READ]->() ON (r.rating);
+MATCH (:Person {name: 'Ben'})-[r:READ]->(b)
+RETURN b.title AS book, r.rating AS stars ORDER BY r.rating DESC;
+```
+
+```text
+╭──────┬───────╮
+│ book │ stars │
+╞══════╪═══════╡
+│ Emma │     4 │
+│ Dune │     3 │
+╰──────┴───────╯
+```
+
+Each person's `READ` relationships are now kept in rating order, so when a
+query starts from one node, SQLite reads them already sorted.
+`()<-[r:READ]-()` keeps each book's `READ` relationships in order instead,
+and `()-[r:READ]-()` indexes the rating alone.
+
+`shortestPath()` and `allShortestPaths()` search breadth-first, from both
+ends when both nodes are known, and stop at the first length that connects
+them. A minimum length above 1, properties in the relationship pattern, or a
+`WHERE` that names the path or its relationships decide which paths count,
+so with those Cypherlite walks the paths one by one instead.
 
 For a property you filter on a lot, `CREATE PROPERTY COLUMN FOR (n) ON
 (n.title)` adds a generated column `prop_title` to `cypher_nodes`. Cypherlite

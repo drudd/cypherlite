@@ -127,7 +127,7 @@ do_execsql_test writes-6.2 {
   UPDATE cypher_nodes SET labels='["Old"]';
   MATCH (n:Old) RETURN id(n);
   SELECT value FROM cypher_meta WHERE key='schema_version';
-} {1 0 1 2}
+} {1 0 1 3}
 
 do_test writes-6.3 {
   set nodes {}
@@ -164,7 +164,7 @@ do_test writes-6.5 {
     MATCH (n:Stale) RETURN count(n);
     SELECT value FROM cypher_meta WHERE key='schema_version';
   }
-} {1 0 2}
+} {1 0 3}
 
 # SQL and Cypher use the same savepoint stack. Releasing an inner savepoint
 # leaves its edits subject to rollback by the outer one.

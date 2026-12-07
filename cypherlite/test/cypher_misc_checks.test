@@ -126,4 +126,94 @@ do_execsql_test misc-3.5 {
   ORDER BY x.n, y.n;
 } {1 2 1 1 3 2 2 3 1}
 
+# --- Schema cache, relationship indexes, counts and the version 3 upgrade -----
+# A ROLLBACK moves PRAGMA schema_version back, and the next change forward to
+# the same number with a different schema: the translator must not name an
+# index or property column that the rollback removed.
+do_execsql_test misc-4.0 {
+  .open :memory:
+  CREATE (h:Hub)-[:EVENT {ts: 1}]->(:X);
+  BEGIN;
+  CREATE INDEX vc_out FOR ()-[r:EVENT]->() ON (r.ts);
+  MATCH (h:Hub)-[r:EVENT]->(x) RETURN r.ts ORDER BY r.ts;
+  ROLLBACK;
+  CREATE INDEX other FOR (n:Foo) ON (n.x);
+  MATCH (h:Hub)-[r:EVENT]->(x) RETURN r.ts ORDER BY r.ts;
+  BEGIN;
+  CREATE PROPERTY COLUMN FOR (n) ON (n.ab);
+  MATCH (n:Hub) RETURN count(n.ab);
+  ROLLBACK;
+  CREATE PROPERTY COLUMN FOR (n) ON (n.cd);
+  MATCH (n:Hub) RETURN n.ab IS NULL ORDER BY n.ab;
+} {1 1 0 true}
+
+# Unnamed relationship indexes for each direction get distinct names.
+do_execsql_test misc-4.1 {
+  .open :memory:
+  CREATE INDEX FOR ()-[r:T]->() ON (r.p);
+  CREATE INDEX FOR ()<-[r:T]-() ON (r.p);
+  CREATE INDEX FOR ()-[r:T]-() ON (r.p);
+  SELECT name FROM sqlite_master WHERE name GLOB 'index_T_*' ORDER BY 1;
+} {index_T_p index_T_p_in index_T_p_out}
+
+# A directed relationship index serves ORDER BY in index order, with a
+# missing property last ascending and first descending.
+do_execsql_test misc-4.2 {
+  CREATE (h:Hub {k: 1});
+  MATCH (h:Hub) CREATE (h)-[:T {p: 2}]->(:X {k: 'a'}), (h)-[:T {p: 1}]->(:X {k: 'b'}),
+                       (h)-[:T]->(:X {k: 'n'});
+  MATCH (:Hub)-[r:T]->(x) RETURN x.k ORDER BY r.p;
+  MATCH (:Hub)-[r:T]->(x) RETURN x.k ORDER BY r.p DESC;
+  PRAGMA integrity_check;
+} {b a n n a b ok}
+
+# Counts stay exact under SQL that bypasses delete triggers (REPLACE), and a
+# relationship whose node does not exist is not counted.
+do_execsql_test misc-4.3 {
+  .open :memory:
+  CREATE (a:A)-[:T]->(:B);
+  INSERT OR REPLACE INTO cypher_nodes(id, labels) VALUES(1, '["A"]');
+  INSERT INTO cypher_edges(src, dst, type) VALUES(999, 1, 'T');
+  MATCH (n) RETURN count(*);
+  MATCH (n:A) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:T]->() RETURN count(r);
+} {2 1 1 1}
+
+# A version 2 graph (Cypherlite 0.3 and 0.4) gets the version 3 relationship
+# indexes, but not while another statement on the connection is reading:
+# then it is used as it is, and a later statement upgrades it.
+do_execsql_test misc-4.4 {
+  .open :memory:
+  CREATE TABLE cypher_nodes(id INTEGER PRIMARY KEY AUTOINCREMENT,
+    labels TEXT NOT NULL DEFAULT '[]', properties TEXT NOT NULL DEFAULT '{}');
+  CREATE TABLE cypher_edges(id INTEGER PRIMARY KEY AUTOINCREMENT,
+    src INTEGER NOT NULL REFERENCES cypher_nodes(id),
+    dst INTEGER NOT NULL REFERENCES cypher_nodes(id),
+    type TEXT NOT NULL, properties TEXT NOT NULL DEFAULT '{}');
+  CREATE INDEX cypher_edges_src ON cypher_edges(src, type);
+  CREATE INDEX cypher_edges_dst ON cypher_edges(dst, type);
+  CREATE TABLE cypher_meta(key TEXT PRIMARY KEY, value TEXT);
+  INSERT INTO cypher_meta VALUES('schema_version', '2');
+  CREATE TABLE cypher_node_labels(label TEXT NOT NULL, node_id INTEGER NOT NULL,
+    PRIMARY KEY(label, node_id)) WITHOUT ROWID;
+  CREATE INDEX cypher_node_labels_node ON cypher_node_labels(node_id);
+  CREATE TRIGGER cypher_nodes_labels_ins AFTER INSERT ON cypher_nodes BEGIN
+    INSERT OR IGNORE INTO cypher_node_labels(label, node_id)
+    SELECT value, NEW.id FROM json_each(NEW.labels); END;
+  CREATE TRIGGER cypher_nodes_labels_upd AFTER UPDATE OF labels, id ON cypher_nodes BEGIN
+    DELETE FROM cypher_node_labels WHERE node_id = OLD.id;
+    INSERT OR IGNORE INTO cypher_node_labels(label, node_id)
+    SELECT value, NEW.id FROM json_each(NEW.labels); END;
+  CREATE TRIGGER cypher_nodes_labels_del AFTER DELETE ON cypher_nodes BEGIN
+    DELETE FROM cypher_node_labels WHERE node_id = OLD.id; END;
+  INSERT INTO cypher_nodes(labels) VALUES('["A"]'), ('["B"]');
+  INSERT INTO cypher_edges(src, dst, type) VALUES(1, 2, 'T');
+  SELECT cypher_sql('MATCH (n) RETURN n') IS NOT NULL FROM cypher_nodes LIMIT 1;
+  SELECT value FROM cypher_meta WHERE key = 'schema_version';
+  MATCH (:A)-[r:T]->(:B) RETURN count(r);
+  SELECT value FROM cypher_meta WHERE key = 'schema_version';
+  SELECT sql FROM sqlite_master WHERE name = 'cypher_edges_type';
+} {1 2 1 3 {CREATE INDEX cypher_edges_type ON cypher_edges(type, src, id, dst)}}
+
 finish_test
