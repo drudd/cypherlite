@@ -319,7 +319,7 @@ A separate time-zone test passes 43,018 checks across all 598 IANA zone
 names, using Python's `zoneinfo` as an independent implementation.
 [Time-zone checks](cypherlite/test/check_timezones.py)
 
-The Python binding passes **18/18 tests (100%)**, including 100 slice-bound
+The Python binding passes **19/19 tests (100%)**, including 100 slice-bound
 pairs, 169 integer products and two tests of snapshot visibility between a
 Cypherlite connection and Python's standard SQLite connection. [Binding tests](bindings/python/test_cypherlite.py)
 
