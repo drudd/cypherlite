@@ -11,6 +11,63 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+Indexed lookups, relationship scans by type and shortest paths are much
+faster on large graphs (see Changed). The graph schema moves to version 3:
+the first Cypher statement that can write a graph made by an earlier
+version adds the new relationship indexes, and earlier versions still read
+and write the graph afterwards.
+
+### Added
+
+- A relationship index with a direction, `CREATE INDEX FOR ()-[r:T]->() ON
+  (r.p)`, keeps each node's outgoing `T` relationships in `p` order
+  (`()<-[r:T]-()` the incoming ones), so a query that starts from one node
+  reads them already sorted. Earlier versions ignored the direction. Unnamed
+  ones are named `index_T_p_out` and `index_T_p_in`, and `()-[r:T]-()` still
+  indexes the property alone, now of `T` relationships only.
+
+### Changed
+
+- `shortestPath()` and `allShortestPaths()` search breadth-first in C (the
+  `cypher_bfs` table), from both ends when both nodes are known, instead of
+  walking every path up to the length bound with a recursive CTE. On a graph
+  of 600 nodes with six relationships each, a 6-hop `shortestPath()` takes
+  0.14 ms instead of 250 ms and `allShortestPaths()` 2.1 ms instead of
+  229 ms; without a length bound, `shortestPath()` takes 0.14 ms, where
+  0.4.0 had not answered after 20 minutes. A minimum length above 1,
+  properties in the relationship pattern, or a `WHERE` that names the path
+  or its relationships still walk the paths, because they decide which
+  paths count.
+- `CREATE INDEX FOR (n:L) ON (n.p)` indexes only nodes with label `L`, and a
+  lookup by the property searches the index before reading
+  `cypher_node_labels`: finding one of 9,000 nodes by an indexed property
+  takes 0.039 ms instead of 3.9 ms. Indexes made by earlier versions still
+  serve lookups.
+- `UNWIND $ids AS x MATCH (n:L {p: x})`, and the same with `MERGE`, search a
+  declared index on `p` instead of building a temporary index over every
+  node with the label: three ids among 9,000 nodes take 0.16 ms instead of
+  18 ms to match and 0.40 ms instead of 36 ms to merge.
+- The relationship indexes cover the columns a pattern reads: `(src, type,
+  id, dst)`, `(dst, type, id, src)`, and the new `(type, src, id, dst)`, so
+  `MATCH ()-[r:T]->()` reads only `T` relationships. Counting 500 of 53,606
+  relationships takes 0.22 ms instead of 7.3 ms.
+- `MATCH (n) RETURN count(n)` and `MATCH (n:L) RETURN count(*)` count rows
+  of `cypher_nodes` or `cypher_node_labels` without loading the nodes:
+  9,000 labelled nodes take 1.1 ms instead of 4.5 ms.
+- Writing a relationship updates three indexes of four columns instead of
+  two of two: inserting 200,000 relationships with SQL takes 943 ms instead
+  of 620 ms, and `DETACH DELETE` of 200 nodes with 68,400 relationships
+  195 ms instead of 144 ms. Creating relationships through Cypher, where
+  finding the nodes costs more, takes the same time as before.
+
+### Fixed
+
+- An aggregate inside a list comprehension, `reduce()` or a list,
+  `[x IN [count(*)] | x]` or `reduce(s = 0, x IN [count(*), sum(1)] | s +
+  x)`, failed with `misuse of aggregate`, and each level of nesting made the
+  SQL longer: eight nested comprehensions compiled to 42,655 characters,
+  now 1,746.
+
 ## [0.4.0] - 2026-12-06
 
 Official M23 compatibility increases from 3,861 to 3,878 of 3,897 scenarios
