@@ -156,22 +156,21 @@ do_execsql_test types-6.2 {
   SELECT sql FROM sqlite_schema WHERE name = 'index_LINK_weight_kind';
 } {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind')) WHERE type = 'LINK'}}
 
-# Covering type-first relationship lookup index, O(1) cypher_counts store,
-# and directed vertex-centric indexes.
+# Covering type-first relationship lookup index, a node count that reads only
+# cypher_node_labels, and directed relationship indexes.
 do_test types-6.2.1 {
   set pType [execsql {EXPLAIN QUERY PLAN MATCH (a)-[r:LINK]->(b) RETURN id(a), id(b);}]
-  set pCntE [execsql {EXPLAIN QUERY PLAN MATCH ()-[r:LINK]->() RETURN count(r);}]
   set pCntN [execsql {EXPLAIN QUERY PLAN MATCH (i:Item) RETURN count(i);}]
   list [string match {*COVERING INDEX cypher_edges_type*} $pType] \
-       [string match {*cypher_counts*} $pCntE] \
-       [string match {*cypher_counts*} $pCntN]
-} {1 1 1}
+       [string match {*cypher_node_labels*} $pCntN] \
+       [string match {*cypher_nodes*} $pCntN]
+} {1 1 0}
 
 do_execsql_test types-6.2.2 {
   CREATE INDEX vc_out FOR ()-[r:EVENT]->() ON (r.ts);
   CREATE INDEX vc_in FOR ()<-[r:EVENT]-() ON (r.ts);
   SELECT sql FROM sqlite_schema WHERE name IN ('vc_out','vc_in') ORDER BY name;
-} {{CREATE INDEX "vc_in" ON cypher_edges(dst,cypher_orderkey(cypher_get(properties,'ts')),src,cypher_get(properties,'ts')) WHERE type = 'EVENT'} {CREATE INDEX "vc_out" ON cypher_edges(src,cypher_orderkey(cypher_get(properties,'ts')),dst,cypher_get(properties,'ts')) WHERE type = 'EVENT'}}
+} {{CREATE INDEX "vc_in" ON cypher_edges(dst,coalesce(cypher_orderkey(cypher_get(properties,'ts')),X'7f'),src,cypher_get(properties,'ts')) WHERE type = 'EVENT'} {CREATE INDEX "vc_out" ON cypher_edges(src,coalesce(cypher_orderkey(cypher_get(properties,'ts')),X'7f'),dst,cypher_get(properties,'ts')) WHERE type = 'EVENT'}}
 
 do_test types-6.2.3 {
   execsql {
@@ -834,7 +833,7 @@ do_execsql_test types-17.7 {
   RETURN {_temporal: '2020-01-01', x: 1} AS m, valueType({_temporal: 'x', y: 2}) AS t;
 } {{{"_temporal":"2020-01-01","x":1}} {MAP NOT NULL}}
 
-# O(1) cypher_counts metadata store stays in sync across Cypher and raw SQL writes.
+# Counts stay exact across Cypher and raw SQL writes.
 do_execsql_test types-18.0 {
   .open :memory:
   MATCH (n) RETURN count(n);

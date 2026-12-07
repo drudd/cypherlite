@@ -447,18 +447,16 @@ int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave, int 
 
 /*
 ** Cached metadata for a user-defined index on cypher_nodes or cypher_edges.
-** Refreshed lazily whenever PRAGMA main.schema_version changes.
+** Refreshed lazily whenever the graph tables' schema changes.
 */
 #define CYPHER_IDX_NODE_PARTIAL 1  /* ON cypher_nodes(prop) WHERE cypher_has_label(labels,'L') */
 #define CYPHER_IDX_NODE_GLOBAL  2  /* ON cypher_nodes(prop) without WHERE */
-#define CYPHER_IDX_EDGE_VC_OUT  3  /* ON cypher_edges(src,cypher_orderkey(prop),...) WHERE type='T' */
-#define CYPHER_IDX_EDGE_VC_IN   4  /* ON cypher_edges(dst,cypher_orderkey(prop),...) WHERE type='T' */
 
 typedef struct CypherIdx CypherIdx;
 struct CypherIdx {
   int eKind;
   char *zName;
-  char *zScope;       /* label (node partial), type (edge vc), or NULL */
+  char *zScope;       /* label (node partial), or NULL */
   char *zProp;        /* first indexed property key */
   int bPropCol;       /* 1 if indexed expression is "prop_<zProp>" */
   int bUnique;        /* 1 if UNIQUE index */
@@ -472,8 +470,9 @@ typedef struct CypherConn CypherConn;
 struct CypherConn {
   int bSchemaReady;
   int bLabelTable;    /* cypher_node_labels exists (see cypher_storage.c) */
-  int bCountsTable;   /* cypher_counts exists and is populated */
-  int iSchemaCookie;  /* schema version that zPropCols and aIdx were read at */
+  char *zSchemaSig;   /* the graph tables' schema that zPropCols and aIdx were
+                      ** read from (schema_version alone is not enough: a
+                      ** ROLLBACK moves it back, and the next change forward) */
   char *zPropCols;    /* ",n:key,r:key," for each prop_<key> generated column */
   CypherIdx *aIdx;    /* cached indexes on cypher_nodes and cypher_edges */
   int nIdx;

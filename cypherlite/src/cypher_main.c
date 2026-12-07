@@ -565,6 +565,7 @@ void cypherConnClearIdx(CypherConn *pConn){
 static void freeConn(void *p){
   CypherConn *pConn = (CypherConn*)p;
   sqlite3_free(pConn->zPropCols);
+  sqlite3_free(pConn->zSchemaSig);
   cypherConnClearIdx(pConn);
   sqlite3_free(pConn->zImportDir);
   sqlite3_free(pConn);

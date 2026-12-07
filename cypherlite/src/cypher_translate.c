@@ -94,7 +94,6 @@ struct Translator {
   int nSlotMax;      /* write mode: most slots used at once */
   CypherExpr *pPreWhere;  /* WITH's WHERE, applied before the projection */
   CypherExpr *pSeedWhere; /* the WHERE of the MATCH being compiled */
-  CypherExpr *pOrderHint; /* first ORDER BY expr of following RETURN/WITH */
   int nCall;         /* depth of CALL { } subqueries being compiled */
   int nSave;         /* write mode: depth of saved rows (FOREACH, CALL) */
   char *zLastStage;  /* read mode: the SELECT of the latest stage */
@@ -2539,69 +2538,16 @@ static void parseSchemaIndexRow(CypherConn *pConn, const char *zName,
         }
       }
     }
-  }else if( strcmp(zTbl, "cypher_edges")==0 ){
-    int eKind = 0;
-    while( *p==' ' || *p=='\t' ) p++;
-    if( sqlite3_strnicmp(p, "src", 3)==0 && (p[3]==',' || isspace((unsigned char)p[3])) ){
-      eKind = CYPHER_IDX_EDGE_VC_OUT;
-      p += 3;
-    }else if( sqlite3_strnicmp(p, "dst", 3)==0 && (p[3]==',' || isspace((unsigned char)p[3])) ){
-      eKind = CYPHER_IDX_EDGE_VC_IN;
-      p += 3;
-    }else{
-      return;
-    }
-    while( *p==' ' || *p=='\t' ) p++;
-    if( *p!=',' ) return;
-    p++;
-    while( *p==' ' || *p=='\t' ) p++;
-    if( sqlite3_strnicmp(p, "cypher_orderkey(", 16)!=0 ) return;
-    p += 16;
-    if( !parseIdxProp(&p, zProp, sizeof(zProp), &bPropCol) ) return;
-    while( *p==' ' || *p=='\t' ) p++;
-    if( *p!=')' ) return;
-    p++;
-    depth = 1;
-    while( *p && depth>0 ){
-      if( *p=='\'' || *p=='"' ){
-        char q = *p++;
-        while( *p ){
-          if( *p==q ){ if( p[1]==q ){ p += 2; continue; } p++; break; }
-          p++;
-        }
-        continue;
-      }
-      if( *p=='(' ) depth++;
-      else if( *p==')' ) depth--;
-      p++;
-    }
-    if( depth!=0 ) return;
-    while( *p==' ' || *p=='\t' || *p=='\r' || *p=='\n' ) p++;
-    if( sqlite3_strnicmp(p, "WHERE", 5)==0 && isspace((unsigned char)p[5]) ){
-      p += 6;
-      while( *p==' ' || *p=='\t' ) p++;
-      if( sqlite3_strnicmp(p, "type", 4)==0 ){
-        p += 4;
-        while( *p==' ' || *p=='\t' ) p++;
-        if( *p=='=' ){
-          p++;
-          while( *p==' ' || *p=='\t' ) p++;
-          if( parseSqlQuoted(&p, zScope, sizeof(zScope)) ){
-            while( *p==' ' || *p=='\t' || *p=='\r' || *p=='\n' ) p++;
-            if( *p==0 ){
-              connAddIdx(pConn, eKind, zName, zScope, zProp, bPropCol, bUnique);
-            }
-          }
-        }
-      }
-    }
   }
 }
 
 /*
 ** Refresh per-connection cached schema metadata (generated prop_<key>
-** columns and user-defined property / vertex-centric indexes) whenever
-** PRAGMA main.schema_version changes.
+** columns and user-defined property / vertex-centric indexes) whenever the
+** graph tables' schema text changes. PRAGMA schema_version is not enough:
+** a ROLLBACK moves it back, and the next change moves it forward to the
+** same number with a different schema, which made the cache name a column
+** or index that no longer existed.
 */
 static CypherConn *ensureSchemaCache(Translator *t){
   CypherConn *pConn = cypherConnGet(t->p->db);
@@ -2609,13 +2555,17 @@ static CypherConn *ensureSchemaCache(Translator *t){
   if( pConn==0 ) return 0;
   if( !t->bSchemaChecked || pConn->zPropCols==0 ){
     sqlite3_stmt *pStmt = 0;
-    int iCookie = -1;
-    if( sqlite3_prepare_v2(db, "PRAGMA main.schema_version", -1, &pStmt, 0)==SQLITE_OK
+    char *zSig = 0;
+    if( sqlite3_prepare_v2(db,
+          "SELECT group_concat(name || ':' || sql, char(10)) FROM main.sqlite_schema"
+          " WHERE tbl_name IN ('cypher_nodes','cypher_edges') AND sql IS NOT NULL",
+          -1, &pStmt, 0)==SQLITE_OK
      && sqlite3_step(pStmt)==SQLITE_ROW ){
-      iCookie = sqlite3_column_int(pStmt, 0);
+      zSig = sqlite3_mprintf("%s", (const char*)sqlite3_column_text(pStmt, 0));
     }
     sqlite3_finalize(pStmt);
-    if( iCookie!=pConn->iSchemaCookie || pConn->zPropCols==0 ){
+    if( zSig==0 || pConn->zSchemaSig==0 || strcmp(zSig, pConn->zSchemaSig)!=0
+     || pConn->zPropCols==0 ){
       sqlite3_str *s = sqlite3_str_new(0);
       sqlite3_str_appendchar(s, 1, ',');
       if( sqlite3_prepare_v2(db,
@@ -2644,8 +2594,11 @@ static CypherConn *ensureSchemaCache(Translator *t){
         }
       }
       sqlite3_finalize(pStmt);
-      pConn->iSchemaCookie = iCookie;
+      sqlite3_free(pConn->zSchemaSig);
+      pConn->zSchemaSig = zSig;
+      zSig = 0;
     }
+    sqlite3_free(zSig);
     t->bSchemaChecked = 1;
   }
   return pConn;
@@ -2687,22 +2640,6 @@ static CypherIdx *findNodeIndex(Translator *t, CypherNodePat *n, const char *zPr
     }
   }
   return pGlobal;
-}
-
-/* Find a directed vertex-centric edge index for (eDir, zType, zProp). */
-static const char *findEdgeVcIndex(Translator *t, int eDir, const char *zType, const char *zProp){
-  CypherConn *pConn = ensureSchemaCache(t);
-  int i, wantKind;
-  if( pConn==0 || zType==0 || zProp==0 || eDir==0 ) return 0;
-  wantKind = eDir>0 ? CYPHER_IDX_EDGE_VC_OUT : CYPHER_IDX_EDGE_VC_IN;
-  for(i=0; i<pConn->nIdx; i++){
-    CypherIdx *pIdx = &pConn->aIdx[i];
-    if( pIdx->eKind==wantKind && strcmp(pIdx->zScope, zType)==0
-     && strcmp(pIdx->zProp, zProp)==0 ){
-      return pIdx->zName;
-    }
-  }
-  return 0;
 }
 
 /* Walk top-level AND terms of e looking for indexable predicates on node
@@ -3218,17 +3155,35 @@ static char *seedCond(Translator *t, CypherNodePat *n, Var *vBound, const char *
   return strTake(t, &out);
 }
 
+/* Does e name the variable zName anywhere (also inside a pattern or a
+** list comprehension that might shadow it)? */
+static int exprNamesVar(CypherExpr *e, const char *zName){
+  int i;
+  if( e==0 || zName==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_VAR && e->zStr && strcmp(e->zStr, zName)==0 ) return 1;
+  if( e->pPattern ) return 1;
+  if( exprNamesVar(e->pLeft, zName) || exprNamesVar(e->pRight, zName) ) return 1;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( exprNamesVar(e->pList->apExpr[i], zName) ) return 1;
+  }
+  return 0;
+}
+
 static const char *matchVarLength(Translator *t, CypherRelPat *rel,
                            const char *zPrev, const char *zNext,
                            CypherNodePat *pPrevPat, Var *vPrevBound,
                            CypherNodePat *pNextPat, Var *vNextBound, int eShortest,
-                           int iVar0){
+                           int iVar0, const char *zPathVar){
   /* The extra orientation of an undirected edge adds no new path for a loop. */
   static const char *const azDirFilter[] = {"", " AND e.src<>e.dst"};
   Var *pRelList = 0;
   const char *zW = newAlias(t, "w");
-  if( eShortest && rel->pProps==0 && rel->iMin<=1 ){
-    /* Native C bidirectional / single-source BFS via cypher_bfs(). */
+  if( eShortest && rel->pProps==0 && rel->iMin<=1
+   && !exprNamesVar(t->pSeedWhere, rel->zVar) && !exprNamesVar(t->pSeedWhere, zPathVar) ){
+    /* Native C bidirectional / single-source BFS via cypher_bfs(). A WHERE
+    ** on the path or its relationships (the pattern's own WHERE is moved
+    ** there too) is left to the recursive CTE below, whose answer does not
+    ** depend on which plan SQLite picks for cypher_bfs(). */
     CypherStr types;
     int i;
     cypherStrInit(&types);
@@ -3418,7 +3373,8 @@ static void matchPattern(Translator *t, CypherPattern *pat,
     const char *zNext = matchNode(t, pat->apNode[i+1], 0);
     if( rel->bVarLen ){
       const char *zW = matchVarLength(t, rel, zPrev, zNext, pPrevPat, vPrevBound,
-                                      pat->apNode[i+1], vbNext, pat->eShortest, iVar0);
+                                      pat->apNode[i+1], vbNext, pat->eShortest, iVar0,
+                                      pat->zPathVar);
       if( pazWalk ){
         char **a = (char**)cypherAlloc(t->p, sizeof(char*)*(*pnWalk+1));
         if( a ){
@@ -3457,26 +3413,8 @@ static void matchPattern(Translator *t, CypherPattern *pat,
         }
         zR = v->zAlias;
       }else{
-        const char *zVcIdx = 0;
         zR = newAlias(t, "r");
-        if( rel->zVar && rel->nType==1 && rel->eDir!=0 && rel->pProps==0
-         && t->pOrderHint && t->pOrderHint->eOp==CYPH_EXPR_PROP
-         && t->pOrderHint->pLeft && t->pOrderHint->pLeft->eOp==CYPH_EXPR_VAR
-         && strcmp(t->pOrderHint->pLeft->zStr, rel->zVar)==0 ){
-          CypherNodePat *pAnchor = rel->eDir>0 ? pPrevPat : pat->apNode[i+1];
-          Var *vAnchor = rel->eDir>0 ? vPrevBound : vbNext;
-          CypherNodePat *pOther = rel->eDir>0 ? pat->apNode[i+1] : pPrevPat;
-          int bAnchored = vAnchor!=0 || pAnchor->pProps!=0 || pAnchor->nLabel>0
-                       || (pAnchor->zVar && t->pSeedWhere) || pOther->pProps==0;
-          if( bAnchored ){
-            zVcIdx = findEdgeVcIndex(t, rel->eDir, rel->azTypes[0], t->pOrderHint->zStr);
-          }
-        }
-        if( zVcIdx ){
-          blkJoin(t, tPrintf(t, "cypher_edges %s INDEXED BY \"%w\"", zR, zVcIdx));
-        }else{
-          blkJoin(t, tPrintf(t, "cypher_edges %s", zR));
-        }
+        blkJoin(t, tPrintf(t, "cypher_edges %s", zR));
         scopeAdd(t, rel->zVar, zR, VK_REL);
       }
       if( pazRel ){
@@ -4364,14 +4302,25 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
       Var *v = exprVar(t, e);
       if( i ) cypherStrAppend(&tail, ", ", 2);
       {
-        /* Values of different types sort in Cypher's order of types; null
-        ** sorts after everything else (cypher_orderkey encodes NULL as 0x7f,
-        ** so plain ASC/DESC puts NULL last/first and lets SQLite walk a
-        ** cypher_orderkey(...) index in order without sorting). */
+        /* Values of different types sort in Cypher's order of types, and
+        ** null after everything else. */
         if( isEntity(v) ){
           const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC NULLS FIRST" : " NULLS LAST";
           cypherStrAppendf(&tail, "%s.id%s", v->zAlias, zDir);
+        }else if( e->eOp!=CYPH_EXPR_PROP && isIndexableExpr(t, e) ){
+          /* A variable, id() or type(): no index can serve it, and native
+          ** values compare faster than cypher_orderkey() keys. */
+          const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC NULLS FIRST" : " NULLS LAST";
+          char *x = exprSql(t, e);
+          cypherStrAppendf(&tail, "cypher_typerank(%s)%s, coalesce(cypher_sortkey(%s),%s)%s",
+                           x, zDir, x, x, zDir);
         }else{
+          /* coalesce(cypher_orderkey(x), X'7f') is never null and sorts null
+          ** after every other key, so plain ASC and DESC give Cypher's order
+          ** and SQLite can read a relationship index built on the same
+          ** expression (see cypherParseSchema()) in order, without sorting.
+          ** Spelled out here rather than inside cypher_orderkey(), so that
+          ** an older release computes the same index keys. */
           const char *zDir = pj->aOrderDir && pj->aOrderDir[i]<0 ? " DESC" : "";
           char *x = 0;
           if( e->eOp==CYPH_EXPR_PROP ){
@@ -4382,7 +4331,7 @@ static char *projSelect(Translator *t, CypherProjList *pj, PItem *a, int n, int 
             }
           }
           if( x==0 ) x = exprSql(t, e);
-          cypherStrAppendf(&tail, "cypher_orderkey(%s)%s", x, zDir);
+          cypherStrAppendf(&tail, "coalesce(cypher_orderkey(%s),X'7f')%s", x, zDir);
         }
       }
     }
@@ -6462,54 +6411,40 @@ static char *subqueryExprSql(Translator *t, CypherExpr *e, int iKind){
 }
 
 /*
-** O(1) count store fast path for standalone read queries of the form:
-**   MATCH (n) RETURN count(*) / count(n)             -> ('N', '')
-**   MATCH (n:Label) RETURN count(*) / count(n)       -> ('L', 'Label')
-**   MATCH ()-[r]->() RETURN count(*) / count(r)      -> ('E', '')
-**   MATCH ()-[r:TYPE]->() RETURN count(*) / count(r) -> ('T', 'TYPE')
-** Returns the translated SELECT or NULL if the query does not qualify.
+** MATCH (n) RETURN count(*) or count(n), and the same for (n:Label), as a
+** count of cypher_nodes or of the label's rows in cypher_node_labels, so
+** that no node is read. Relationship counts are left to the general path:
+** a relationship counts only if both its nodes exist, which cypher_edges
+** alone does not ensure. Returns the SELECT, or NULL if the query does
+** not qualify.
 */
 static char *tryCountFastPath(Translator *t, CypherClause *pMatch, CypherClause *pRet){
   CypherConn *pConn = cypherConnGet(t->p->db);
   CypherPattern *pat;
   CypherProjList *pj;
-  const char *zKind = 0, *zKey = "";
-  const char *zVars[3] = {0, 0, 0};
-  int nVars = 0, i, k;
+  CypherNodePat *n;
+  const char *zVar;
+  char *zCount;
+  int i, k;
   char **azNames;
   CypherStr o;
-  if( pConn==0 || !pConn->bCountsTable ) return 0;
-  if( pMatch->pWhere || pMatch->nPattern!=1 ) return 0;
+  if( pConn==0 || pMatch->pWhere || pMatch->nPattern!=1 ) return 0;
   pat = pMatch->apPattern[0];
-  if( pat==0 || pat->zPathVar || pat->eShortest ) return 0;
+  if( pat==0 || pat->zPathVar || pat->eShortest || pat->nNode!=1 ) return 0;
   pj = pRet->pProj;
   if( pj==0 || pj->bStar || pj->bDistinct || pj->nItem<=0
    || pj->pOrderBy || pj->pSkip || pj->pLimit ) return 0;
-
-  if( pat->nNode==1 ){
-    CypherNodePat *n = pat->apNode[0];
-    if( n->pProps || n->pLabelExpr || n->pWhere || n->nLabel>1 ) return 0;
-    zKind = n->nLabel==1 ? "L" : "N";
-    zKey = n->nLabel==1 ? n->azLabels[0] : "";
-    if( n->zVar ) zVars[nVars++] = n->zVar;
-  }else if( pat->nNode==2 ){
-    CypherNodePat *a = pat->apNode[0], *b = pat->apNode[1];
-    CypherRelPat *r = pat->apRel[0];
-    if( a->nLabel || a->pProps || a->pLabelExpr || a->pWhere ) return 0;
-    if( b->nLabel || b->pProps || b->pLabelExpr || b->pWhere ) return 0;
-    if( r->bVarLen || r->pProps || r->pWhere || r->nType>1 ) return 0;
-    if( r->eDir!=1 && r->eDir!=-1 ) return 0;  /* undirected counts non-loops twice */
-    if( a->zVar && b->zVar && strcmp(a->zVar, b->zVar)==0 ) return 0;
-    if( r->zVar && ((a->zVar && strcmp(r->zVar, a->zVar)==0)
-                 || (b->zVar && strcmp(r->zVar, b->zVar)==0)) ) return 0;
-    zKind = r->nType==1 ? "T" : "E";
-    zKey = r->nType==1 ? r->azTypes[0] : "";
-    if( a->zVar ) zVars[nVars++] = a->zVar;
-    if( b->zVar ) zVars[nVars++] = b->zVar;
-    if( r->zVar ) zVars[nVars++] = r->zVar;
+  n = pat->apNode[0];
+  if( n->pProps || n->pLabelExpr || n->pWhere || n->nLabel>1 ) return 0;
+  if( n->nLabel==1 ){
+    /* cypher_node_labels holds one row per (label, node), kept by triggers */
+    if( !pConn->bLabelTable ) return 0;
+    zCount = tPrintf(t, "(SELECT count(*) FROM cypher_node_labels WHERE label='%q')",
+                     n->azLabels[0]);
   }else{
-    return 0;
+    zCount = "(SELECT count(*) FROM cypher_nodes)";
   }
+  zVar = n->zVar;
 
   azNames = (char**)cypherAlloc(t->p, sizeof(char*)*(pj->nItem+1));
   if( azNames==0 ) return 0;
@@ -6520,14 +6455,8 @@ static char *tryCountFastPath(Translator *t, CypherClause *pMatch, CypherClause 
     if( e==0 || e->eOp!=CYPH_EXPR_FUNC || e->iOp!=0 || nArg(e)!=1
      || sqlite3_stricmp(e->zStr, "count")!=0 ) return 0;
     a0 = arg(e, 0);
-    if( a0->eOp!=CYPH_EXPR_STAR ){
-      int bOk = 0;
-      if( a0->eOp!=CYPH_EXPR_VAR ) return 0;
-      for(k=0; k<nVars; k++){
-        if( strcmp(zVars[k], a0->zStr)==0 ){ bOk = 1; break; }
-      }
-      if( !bOk ) return 0;
-    }
+    if( a0->eOp!=CYPH_EXPR_STAR
+     && (a0->eOp!=CYPH_EXPR_VAR || zVar==0 || strcmp(zVar, a0->zStr)!=0) ) return 0;
     azNames[i] = it->zAlias ? it->zAlias : (it->zText ? it->zText : tPrintf(t, "col%d", i));
     for(k=0; k<i; k++){
       if( strcmp(azNames[k], azNames[i])==0 ) return 0;
@@ -6539,8 +6468,7 @@ static char *tryCountFastPath(Translator *t, CypherClause *pMatch, CypherClause 
   for(i=0; i<pj->nItem; i++){
     char *zQ = sqlite3_mprintf("%w", azNames[i]);
     if( i ) cypherStrAppend(&o, ", ", 2);
-    cypherStrAppendf(&o, "coalesce((SELECT cnt FROM cypher_counts WHERE kind='%s' AND key='%q'),0) AS \"%s\"",
-                     zKind, zKey, zQ ? zQ : "");
+    cypherStrAppendf(&o, "%s AS \"%s\"", zCount, zQ ? zQ : "");
     sqlite3_free(zQ);
   }
   t->azOut = azNames;
@@ -6575,28 +6503,7 @@ static char *compilePartClauses(Translator *t, CypherClause *pFirst, CypherClaus
       return 0;
     }
     switch( c->eClause ){
-      case CYPH_CLAUSE_MATCH: {
-        CypherExpr *pHint = 0;
-        CypherClause *pNx = c->pNext!=pEnd ? c->pNext : 0;
-        if( pNx && (pNx->eClause==CYPH_CLAUSE_RETURN || pNx->eClause==CYPH_CLAUSE_WITH)
-         && pNx->pProj && pNx->pProj->pOrderBy && pNx->pProj->pOrderBy->nExpr>0 ){
-          pHint = pNx->pProj->pOrderBy->apExpr[0];
-          if( pHint && pHint->eOp==CYPH_EXPR_VAR ){
-            int k;
-            for(k=0; k<pNx->pProj->nItem; k++){
-              CypherProj *it = pNx->pProj->apItem[k];
-              if( it->zAlias && strcmp(it->zAlias, pHint->zStr)==0 ){
-                pHint = it->pExpr;
-                break;
-              }
-            }
-          }
-        }
-        t->pOrderHint = pHint;
-        compileMatch(t, c);
-        t->pOrderHint = 0;
-        break;
-      }
+      case CYPH_CLAUSE_MATCH:          compileMatch(t, c); break;
       case CYPH_CLAUSE_OPTIONAL_MATCH: compileOptional(t, c); break;
       case CYPH_CLAUSE_MANDATORY_MATCH: compileMandatory(t, c); break;
       case CYPH_CLAUSE_UNWIND:         compileUnwind(t, c); break;

@@ -2271,7 +2271,8 @@ static int schemaHasColumn(sqlite3 *db, CypherStr *zSuffix, Tok k){
 }
 
 /* v.p or (v.p, v.q, ...): appends cypher_get(properties,'p'),... to o,
-** cypher_orderkey(...),... to pOrd (if non-NULL), and "_p_q" to zSuffix */
+** coalesce(cypher_orderkey(...),X'7f'),... to pOrd (if non-NULL), and "_p_q"
+** to zSuffix */
 static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o,
                         CypherStr *pOrd, CypherStr *zSuffix){
   int bParen = accept(p, CYPH_TK_LP);
@@ -2293,12 +2294,12 @@ static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o,
     if( bCol ){
       cypherStrAppendf(o, "%s\"prop_%.*s\"", n ? "," : "", k.t.n, k.t.z);
       if( pOrd ){
-        cypherStrAppendf(pOrd, "%scypher_orderkey(\"prop_%.*s\")", n ? "," : "", k.t.n, k.t.z);
+        cypherStrAppendf(pOrd, "%scoalesce(cypher_orderkey(\"prop_%.*s\"),X'7f')", n ? "," : "", k.t.n, k.t.z);
       }
     }else{
       cypherStrAppendf(o, "%scypher_get(properties,'%.*s')", n ? "," : "", k.t.n, k.t.z);
       if( pOrd ){
-        cypherStrAppendf(pOrd, "%scypher_orderkey(cypher_get(properties,'%.*s'))",
+        cypherStrAppendf(pOrd, "%scoalesce(cypher_orderkey(cypher_get(properties,'%.*s')),X'7f')",
                          n ? "," : "", k.t.n, k.t.z);
       }
     }
@@ -2423,16 +2424,23 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
     if( p->rc==0 ){
       char *zQ;
       if( zName==0 ){
-        zName = sqlite3_mprintf("%s_%s%s", bIndex ? "index" : "constraint", zLabel, strZ0(&suffix)+1);
+        /* a directed relationship index is a different index from the
+        ** undirected one, and from the other direction's */
+        zName = sqlite3_mprintf("%s_%s%s%s", bIndex ? "index" : "constraint", zLabel,
+                                strZ0(&suffix)+1,
+                                !bIndex || !bRel || eDir==0 ? "" : eDir>0 ? "_out" : "_in");
       }else{
         zName = sqlite3_mprintf("%s", zName);
       }
       zQ = sqlite3_mprintf("%w", zName ? zName : "");
       if( bIndex && bRel && eDir!=0 ){
-        /* Directed relationship index: vertex-centric covering index keyed by
-        ** (start_endpoint, cypher_orderkey(props)..., other_endpoint, props...)
-        ** and scoped to the relationship type. Serves top-K ORDER BY queries
-        ** out of a single node in index order without sorting all edges. */
+        /* Directed relationship index: a covering index keyed by (start
+        ** node, sort key of each property, other node, properties), for the
+        ** relationship type only. It serves ORDER BY on the property for the
+        ** relationships of one node in index order, without sorting them.
+        ** The sort key is the one ORDER BY uses, coalesce(cypher_orderkey(p),
+        ** X'7f'): null-safe outside cypher_orderkey() so that every release
+        ** computes the same key for a missing property. */
         const char *zA = eDir>0 ? "src" : "dst";
         const char *zB = eDir>0 ? "dst" : "src";
         cypherStrAppendf(pOut,

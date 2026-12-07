@@ -1695,11 +1695,7 @@ static void fnOrderKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   char *z;
   (void)argc;
   cvFromValue(&v, argv[0]);
-  if( v.k==K_NULL ){
-    static const unsigned char kNullKey[1] = { 0x7f };
-    sqlite3_result_blob(ctx, kNullKey, 1, SQLITE_STATIC);
-    return;
-  }
+  if( v.k==K_NULL ) return;
   s = sqlite3_str_new(sqlite3_context_db_handle(ctx));
   sortKey(s, &v);
   n = sqlite3_str_length(s);

@@ -274,4 +274,47 @@ do_execsql_test multigraph-6.8 {
   RETURN length(p), count(*);
 } {5 2}
 
+# --- cypher_bfs: every path, any length, one search per repeated start --------
+# 17 diamonds in a row make 2^17 = 131,072 shortest paths: none is dropped.
+do_execsql_test multigraph-6.9 {
+  .open :memory:
+  UNWIND range(0, 17) AS i CREATE (:M {i: i});
+  MATCH (a:M), (b:M) WHERE b.i = a.i + 1
+  CREATE (a)-[:R]->(:X)-[:R]->(b), (a)-[:R]->(:Y)-[:R]->(b);
+  MATCH p = allShortestPaths((a:M {i: 0})-[*]->(b:M {i: 17})) RETURN count(p);
+  MATCH p = allShortestPaths((a:M {i: 0})-[*]->(b {i: 17})) RETURN count(p);
+} {131072 131072}
+
+# A 25,000-hop shortest path, reached through the single-source plan too
+# (the far end has no label).
+do_execsql_test multigraph-6.10 {
+  .open :memory:
+  UNWIND range(1, 25000) AS i CREATE (:C {i: i});
+  INSERT INTO cypher_edges(src, dst, type) SELECT id, id + 1, 'N' FROM cypher_nodes WHERE id < 25000;
+  MATCH p = shortestPath((a:C {i: 1})-[*]->(b:C {i: 25000})) RETURN length(p);
+  MATCH p = shortestPath((a:C {i: 1})-[*]->(b {i: 100})) RETURN length(p), size(nodes(p));
+} {24999 99 100}
+
+# One start and many ends: every end is reached, from one search.
+do_execsql_test multigraph-6.11 {
+  .open :memory:
+  CREATE (:Hub {i: 0});
+  MATCH (h:Hub) UNWIND range(1, 3000) AS k CREATE (h)-[:T]->(:Leaf {i: k});
+  MATCH p = shortestPath((h:Hub)-[*]->(b:Leaf)) RETURN count(*), sum(length(p));
+  MATCH p = allShortestPaths((h:Hub)-[*]->(b:Leaf)) RETURN count(*);
+  MATCH (h:Hub) MATCH p = shortestPath((h)-[*]->(b)) RETURN count(*);
+  MATCH p = shortestPath((h:Hub)-[*]->(b {i: 3000})) RETURN [n IN nodes(p) | n.i];
+} {3000 3000 3000 3000 {[0,3000]}}
+
+# A WHERE on the path picks the same path whichever plan SQLite chooses.
+do_execsql_test multigraph-6.12 {
+  .open :memory:
+  CREATE (a:P {name: 'A'}), (b:P {name: 'B'}), (c:P {name: 'C'}), (d:P {name: 'D'}),
+         (a)-[:R]->(c), (a)-[:R]->(b), (b)-[:R]->(d), (c)-[:R]->(d);
+  MATCH p = shortestPath((a:P {name: 'A'})-[*]->(d:P {name: 'D'}))
+  WHERE none(n IN nodes(p) WHERE n.name = 'B') RETURN [n IN nodes(p) | n.name];
+  MATCH p = shortestPath((a:P {name: 'A'})-[*]->(d {name: 'D'}))
+  WHERE none(n IN nodes(p) WHERE n.name = 'B') RETURN [n IN nodes(p) | n.name];
+} {{["A","C","D"]} {["A","C","D"]}}
+
 finish_test

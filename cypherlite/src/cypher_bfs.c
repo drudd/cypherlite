@@ -20,7 +20,9 @@
 **   _mode  INTEGER   1 (shortestPath) or 2 (allShortestPaths)
 **
 ** Supported query plans (xBestIndex):
-**   1. st=? AND en=?  -> degree-balanced bidirectional BFS (cost 10)
+**   1. st=? AND en=?  -> bidirectional BFS, expanding the smaller frontier
+**                        (cost 10); when one end repeats across calls, a
+**                        tree from it kept on the cursor answers instead
 **   2. st=?           -> forward single-source BFS (cost 200)
 **   3. en=?           -> reverse single-source BFS (cost 200)
 **
@@ -32,10 +34,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-
-/* Maximum emitted paths per xFilter call to guard against pathological
-** dense cliques under allShortestPaths(). */
-#define BFS_MAX_RESULTS 100000
 
 /* ------------------------------------------------------------------ */
 /* Dynamic hash map of visited nodes + parent edge pool                */
@@ -199,8 +197,9 @@ struct BfsRow {
   sqlite3_int64 st;
   sqlite3_int64 en;
   int depth;
-  char *zPath;
+  char *zPath;            /* NULL until read, for a row of the cursor's tree */
   char *zNPath;
+  int iNode;              /* >=0: the row is the tree path to this tree node */
 };
 
 typedef struct BfsResult BfsResult;
@@ -234,7 +233,7 @@ static void resEmit(BfsResult *r, const sqlite3_int64 *aNodes,
   sqlite3_str *sp, *sn;
   char *zp, *zn;
   int i;
-  if( r->oom || r->n>=BFS_MAX_RESULTS ) return;
+  if( r->oom ) return;
   if( r->n>=r->nAlloc ){
     int nNew = r->nAlloc ? r->nAlloc * 2 : 16;
     BfsRow *aNew = (BfsRow*)sqlite3_realloc64(r->a, (sqlite3_uint64)nNew * sizeof(BfsRow));
@@ -265,6 +264,29 @@ static void resEmit(BfsResult *r, const sqlite3_int64 *aNodes,
   r->a[r->n].depth = nDepth;
   r->a[r->n].zPath = zp;
   r->a[r->n].zNPath = zn;
+  r->a[r->n].iNode = -1;
+  r->n++;
+}
+
+/* A row whose path is the cursor's tree path to tree node iNode: its text
+** is built only if a query reads it (see bfsColumn()), so that a search
+** reaching many nodes costs little when the query keeps few of them. */
+static void resEmitLazy(BfsResult *r, sqlite3_int64 st, sqlite3_int64 en,
+                        int nDepth, int iNode){
+  if( r->oom ) return;
+  if( r->n>=r->nAlloc ){
+    int nNew = r->nAlloc ? r->nAlloc * 2 : 16;
+    BfsRow *aNew = (BfsRow*)sqlite3_realloc64(r->a, (sqlite3_uint64)nNew * sizeof(BfsRow));
+    if( aNew==0 ){ r->oom = 1; return; }
+    r->a = aNew;
+    r->nAlloc = nNew;
+  }
+  r->a[r->n].st = st;
+  r->a[r->n].en = en;
+  r->a[r->n].depth = nDepth;
+  r->a[r->n].zPath = 0;
+  r->a[r->n].zNPath = 0;
+  r->a[r->n].iNode = iNode;
   r->n++;
 }
 
@@ -289,6 +311,21 @@ struct BfsCursor {
   BfsResult res;
   int iCur;
   int rc;                 /* SQLITE_OK, SQLITE_NOMEM, SQLITE_INTERRUPT, or SQLITE_ERROR */
+  /* A breadth-first tree from one node, grown a layer at a time and kept
+  ** across xFilter calls with the same arguments: a single-source plan
+  ** reads it whole, and a st=? AND en=? plan whose start (or end) repeats
+  ** answers each new pair from it instead of searching again. */
+  BfsGraph tree;
+  IntVec treeCur;         /* the tree's frontier: nodes at depth treeDepth */
+  int treeDepth;
+  int bTree;              /* the tree is in use */
+  int bTreeDone;          /* no node is left to discover */
+  int bTreeReverse;       /* searched backwards (from an end node) */
+  sqlite3_int64 iTreeOrigin;
+  char *zTreeKey;         /* the arguments the tree was built with */
+  sqlite3_int64 iLastSt, iLastEn;
+  int nSameSt, nSameEn;   /* consecutive st=? AND en=? calls sharing st, en */
+  char *zLastKey;
 };
 
 /* Lazily prepare one of the 4 adjacency statements on the cursor. */
@@ -453,7 +490,7 @@ static void pathSetFree(PathSet *ps){
   memset(ps, 0, sizeof(*ps));
 }
 static void pathSetAdd(PathSet *ps, const sqlite3_int64 *aN, const sqlite3_int64 *aE){
-  if( ps->oom || ps->nPath>=BFS_MAX_RESULTS ) return;
+  if( ps->oom ) return;
   if( ps->nPath>=ps->nAlloc ){
     int nNew = ps->nAlloc ? ps->nAlloc * 2 : 8;
     sqlite3_int64 *an = (sqlite3_int64*)sqlite3_realloc64(
@@ -495,32 +532,53 @@ struct CollectCtx {
   int *pRc;
 };
 
-static void collectDfs(CollectCtx *ctx, int iNodeIdx, int iDepthRem){
-  int ei;
-  if( ctx->ps->oom || *ctx->pRc!=SQLITE_OK ) return;
-  if( ctx->bSingle && ctx->ps->nPath>0 ) return;
-  if( ctx->ps->nPath>=BFS_MAX_RESULTS ) return;
-  if( sqlite3_is_interrupted(ctx->db) ){ *ctx->pRc = SQLITE_INTERRUPT; return; }
-  if( ctx->bReverse ){
-    ctx->aN[ctx->nLen - iDepthRem] = ctx->g->aNode[iNodeIdx].iId;
-  }else{
-    ctx->aN[iDepthRem] = ctx->g->aNode[iNodeIdx].iId;
-  }
-  if( iDepthRem==0 ){
+/* Every path from origin to iStart in g's parent lists, depth first. An
+** explicit stack, not recursion: a path may be many thousands of hops. */
+static void collectDfs(CollectCtx *ctx, int iStart, int nLen){
+  const BfsGraph *g = ctx->g;
+  int *aAt = 0, *aIt = 0, lvl;
+  if( nLen==0 ){
+    ctx->aN[0] = g->aNode[iStart].iId;
     pathSetAdd(ctx->ps, ctx->aN, ctx->aE);
     return;
   }
-  for(ei=ctx->g->aNode[iNodeIdx].iFirstEdge; ei>=0; ei=ctx->g->aEdge[ei].iNext){
-    const BfsEdge *e = &ctx->g->aEdge[ei];
-    if( ctx->bReverse ){
-      ctx->aE[ctx->nLen - iDepthRem] = e->iEdgeId;
-    }else{
-      ctx->aE[iDepthRem - 1] = e->iEdgeId;
-    }
-    collectDfs(ctx, e->iParent, iDepthRem - 1);
-    if( ctx->bSingle && ctx->ps->nPath>0 ) return;
-    if( ctx->ps->oom || *ctx->pRc!=SQLITE_OK ) return;
+  aAt = (int*)sqlite3_malloc64((sqlite3_uint64)(nLen+1) * sizeof(int));
+  aIt = (int*)sqlite3_malloc64((sqlite3_uint64)(nLen+1) * sizeof(int));
+  if( aAt==0 || aIt==0 ){
+    sqlite3_free(aAt); sqlite3_free(aIt);
+    ctx->ps->oom = 1;
+    return;
   }
+  /* level l: the node l hops from iStart, with nLen-l hops left to origin */
+  aAt[0] = iStart;
+  aIt[0] = g->aNode[iStart].iFirstEdge;
+  ctx->aN[ctx->bReverse ? 0 : nLen] = g->aNode[iStart].iId;
+  lvl = 0;
+  while( lvl>=0 ){
+    int ei = aIt[lvl], iRem = nLen - lvl;
+    const BfsEdge *e;
+    if( ctx->ps->oom || *ctx->pRc!=SQLITE_OK ) break;
+    if( ctx->bSingle && ctx->ps->nPath>0 ) break;
+    if( sqlite3_is_interrupted(ctx->db) ){ *ctx->pRc = SQLITE_INTERRUPT; break; }
+    if( ei<0 ){
+      lvl--;
+      if( lvl>=0 ) aIt[lvl] = g->aEdge[aIt[lvl]].iNext;
+      continue;
+    }
+    e = &g->aEdge[ei];
+    ctx->aE[ctx->bReverse ? nLen - iRem : iRem - 1] = e->iEdgeId;
+    ctx->aN[ctx->bReverse ? nLen - (iRem-1) : iRem - 1] = g->aNode[e->iParent].iId;
+    if( iRem-1==0 ){
+      pathSetAdd(ctx->ps, ctx->aN, ctx->aE);
+      aIt[lvl] = e->iNext;
+      continue;
+    }
+    lvl++;
+    aAt[lvl] = e->iParent;
+    aIt[lvl] = g->aNode[e->iParent].iFirstEdge;
+  }
+  sqlite3_free(aAt);
+  sqlite3_free(aIt);
 }
 
 static void collectPaths(BfsCursor *c, const BfsGraph *g, int iNodeIdx,
@@ -912,6 +970,7 @@ static void bfsShortestCycle(BfsCursor *c, sqlite3_int64 iOrigin, int eDir,
             const sqlite3_int64 *eu = psU.aEdges + (size_t)pu * (size_t)k;
             for(pv=0; pv<psV.nPath && c->rc==SQLITE_OK; pv++){
               const sqlite3_int64 *nv = psV.aNodes + (size_t)pv * (size_t)(k + 1);
+              if( sqlite3_is_interrupted(c->db) ){ c->rc = SQLITE_INTERRUPT; break; }
               const sqlite3_int64 *ev = psV.aEdges + (size_t)pv * (size_t)k;
               int j;
               if( !pathsInternallyDisjoint(nu, k, nv, k, 1) ) continue;
@@ -960,6 +1019,7 @@ static void bfsShortestCycle(BfsCursor *c, sqlite3_int64 iOrigin, int eDir,
             const sqlite3_int64 *e1 = ps.aEdges + (size_t)p1 * (size_t)half;
             for(p2=0; p2<ps.nPath && c->rc==SQLITE_OK; p2++){
               const sqlite3_int64 *n2 = ps.aNodes + (size_t)p2 * (size_t)(half + 1);
+              if( sqlite3_is_interrupted(c->db) ){ c->rc = SQLITE_INTERRUPT; break; }
               const sqlite3_int64 *e2 = ps.aEdges + (size_t)p2 * (size_t)half;
               int j;
               if( p1==p2 ) continue;
@@ -999,7 +1059,7 @@ static void bfsShortestCycle(BfsCursor *c, sqlite3_int64 iOrigin, int eDir,
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. Degree-balanced bidirectional BFS (st=? AND en=?)                */
+/* 2. Bidirectional BFS (st=? AND en=?)                                 */
 /* ------------------------------------------------------------------ */
 
 typedef struct BiStepCtx BiStepCtx;
@@ -1144,6 +1204,7 @@ static void bfsBidirectional(BfsCursor *c, sqlite3_int64 iSrc, sqlite3_int64 iDs
         const sqlite3_int64 *ef = psF.aEdges + (size_t)pf * (size_t)psF.nLen;
         for(pb=0; pb<psB.nPath && c->rc==SQLITE_OK; pb++){
           const sqlite3_int64 *nb = psB.aNodes + (size_t)pb * (size_t)(psB.nLen + 1);
+          if( sqlite3_is_interrupted(c->db) ){ c->rc = SQLITE_INTERRUPT; break; }
           const sqlite3_int64 *eb = psB.aEdges + (size_t)pb * (size_t)psB.nLen;
           memcpy(aN, nf, (size_t)(psF.nLen + 1) * sizeof(sqlite3_int64));
           if( psF.nLen>0 ) memcpy(aE, ef, (size_t)psF.nLen * sizeof(sqlite3_int64));
@@ -1201,14 +1262,141 @@ static void cbSsStep(void *pCtx, sqlite3_int64 iEdgeId, sqlite3_int64 iNbr){
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* The cursor's breadth-first tree                                     */
+/* ------------------------------------------------------------------ */
+
+static void treeReset(BfsCursor *c){
+  graphFree(&c->tree);
+  vecFree(&c->treeCur);
+  sqlite3_free(c->zTreeKey);
+  c->zTreeKey = 0;
+  c->bTree = 0;
+  c->bTreeDone = 0;
+  c->treeDepth = 0;
+}
+
+/* Make the cursor's tree the one from iOrigin for zKey, keeping what an
+** earlier call already found. */
+static void treeStart(BfsCursor *c, sqlite3_int64 iOrigin, int bReverse, const char *zKey){
+  int i;
+  if( c->bTree && c->iTreeOrigin==iOrigin && c->bTreeReverse==bReverse
+   && c->zTreeKey && strcmp(c->zTreeKey, zKey)==0 ){
+    return;
+  }
+  treeReset(c);
+  c->zTreeKey = sqlite3_mprintf("%s", zKey);
+  if( c->zTreeKey==0 ){ c->rc = SQLITE_NOMEM; return; }
+  c->iTreeOrigin = iOrigin;
+  c->bTreeReverse = bReverse;
+  c->bTree = 1;
+  i = graphAddNode(&c->tree, iOrigin, 0, 0);
+  if( i<0 ){ c->rc = SQLITE_NOMEM; return; }
+  vecPush(&c->treeCur, i);
+  if( c->treeCur.oom ) c->rc = SQLITE_NOMEM;
+}
+
+/* Discover the tree's next layer: every node one hop further, each with
+** its first parent edge (bSingle) or all its parent edges at that depth. */
+static void treeGrow(BfsCursor *c, int eDir, const TypeFilter *pTypes, int iMax, int bSingle){
+  IntVec nxt;
+  SsStepCtx sc;
+  int i;
+  if( c->bTreeDone || c->rc!=SQLITE_OK ) return;
+  if( c->treeCur.n==0 || (iMax>=0 && c->treeDepth>=iMax) ){
+    c->bTreeDone = 1;
+    return;
+  }
+  if( sqlite3_is_interrupted(c->db) ){ c->rc = SQLITE_INTERRUPT; return; }
+  vecInit(&nxt);
+  sc.c = c;
+  sc.g = &c->tree;
+  sc.pNext = &nxt;
+  sc.iNextDist = c->treeDepth + 1;
+  sc.bSingle = bSingle;
+  for(i=0; i<c->treeCur.n && c->rc==SQLITE_OK; i++){
+    sc.iCurNode = c->treeCur.a[i];
+    forEachEdge(c, c->tree.aNode[c->treeCur.a[i]].iId,
+                c->bTreeReverse ? -eDir : eDir, pTypes, cbSsStep, &sc);
+  }
+  vecFree(&c->treeCur);
+  c->treeCur = nxt;
+  c->treeDepth++;
+  if( c->treeCur.n==0 ) c->bTreeDone = 1;
+}
+
+/* The tree node for iId, growing the tree until it is found or complete;
+** -1 if it is not reachable within iMax hops. */
+static int treeFind(BfsCursor *c, sqlite3_int64 iId, int eDir, const TypeFilter *pTypes,
+                    int iMax, int bSingle){
+  int idx;
+  while( (idx = graphFind(&c->tree, iId))<0 && !c->bTreeDone && c->rc==SQLITE_OK ){
+    treeGrow(c, eDir, pTypes, iMax, bSingle);
+  }
+  return idx;
+}
+
+/* Emit the shortest path(s) from the tree's origin to tree node idx. */
+static void treeEmit(BfsCursor *c, int idx, int bSingle){
+  const BfsNode *nd = &c->tree.aNode[idx];
+  if( bSingle ){
+    if( c->bTreeReverse ){
+      resEmitLazy(&c->res, nd->iId, c->iTreeOrigin, nd->iDist, idx);
+    }else{
+      resEmitLazy(&c->res, c->iTreeOrigin, nd->iId, nd->iDist, idx);
+    }
+    if( c->res.oom ) c->rc = SQLITE_NOMEM;
+  }else{
+    PathSet ps;
+    int p;
+    collectPaths(c, &c->tree, idx, c->bTreeReverse, 0, &ps);
+    for(p=0; p<ps.nPath && c->rc==SQLITE_OK; p++){
+      resEmit(&c->res, ps.aNodes + (size_t)p * (size_t)(ps.nLen + 1),
+              ps.aEdges + (size_t)p * (size_t)ps.nLen, ps.nLen);
+      if( c->res.oom ) c->rc = SQLITE_NOMEM;
+    }
+    pathSetFree(&ps);
+  }
+}
+
+/* The text of a lazy row: the tree's parent edges from its node back to
+** the origin, in the path's direction. */
+static int treeRowText(BfsCursor *c, BfsRow *r){
+  int n = r->depth, k, idx = r->iNode;
+  sqlite3_int64 *aN = (sqlite3_int64*)sqlite3_malloc64((sqlite3_uint64)(n+1) * sizeof(sqlite3_int64));
+  sqlite3_int64 *aE = (sqlite3_int64*)sqlite3_malloc64((sqlite3_uint64)(n+1) * sizeof(sqlite3_int64));
+  sqlite3_str *sp, *sn;
+  if( aN==0 || aE==0 ){ sqlite3_free(aN); sqlite3_free(aE); return SQLITE_NOMEM; }
+  /* walk: aN[0] is the row's tree node, aN[n] the origin */
+  for(k=0; k<n; k++){
+    const BfsEdge *e = &c->tree.aEdge[c->tree.aNode[idx].iFirstEdge];
+    aN[k] = c->tree.aNode[idx].iId;
+    aE[k] = e->iEdgeId;
+    idx = e->iParent;
+  }
+  aN[n] = c->tree.aNode[idx].iId;
+  sp = sqlite3_str_new(0);
+  sn = sqlite3_str_new(0);
+  sqlite3_str_appendchar(sp, 1, ',');
+  sqlite3_str_appendchar(sn, 1, ',');
+  for(k=0; k<n; k++){
+    sqlite3_str_appendf(sp, "%lld,", aE[c->bTreeReverse ? k : n-1-k]);
+  }
+  for(k=0; k<=n; k++){
+    sqlite3_str_appendf(sn, "%lld,", aN[c->bTreeReverse ? k : n-k]);
+  }
+  sqlite3_free(aN);
+  sqlite3_free(aE);
+  r->zPath = sqlite3_str_finish(sp);
+  r->zNPath = sqlite3_str_finish(sn);
+  return (r->zPath && r->zNPath) ? SQLITE_OK : SQLITE_NOMEM;
+}
+
 static void bfsSingleSource(BfsCursor *c, sqlite3_int64 iOrigin, int bReverse,
                             int eDir, const TypeFilter *pTypes,
-                            int iMin, int iMax, int iMode){
-  BfsGraph g;
-  IntVec cur, nxt;
+                            int iMin, int iMax, int iMode, const char *zKey){
   int bSingle = (iMode==1);
-  int walkDir = bReverse ? -eDir : eDir;
-  int d = 0, i;
+  int i;
 
   /* 1. Handle path back to origin itself (st == en == iOrigin). */
   if( iMin==0 ){
@@ -1220,50 +1408,14 @@ static void bfsSingleSource(BfsCursor *c, sqlite3_int64 iOrigin, int bReverse,
   }
   if( iMax==0 ) return;
 
-  /* 2. Explore all other reachable nodes by BFS. */
-  graphInit(&g);
-  vecInit(&cur);
-  vecInit(&nxt);
-  i = graphAddNode(&g, iOrigin, 0, 0);
-  if( i<0 ){ c->rc = SQLITE_NOMEM; goto ss_done; }
-  vecPush(&cur, i);
-
-  while( cur.n>0 && c->rc==SQLITE_OK ){
-    SsStepCtx sc;
-    if( iMax>=0 && d>=iMax ) break;
-    if( sqlite3_is_interrupted(c->db) ){ c->rc = SQLITE_INTERRUPT; break; }
-    nxt.n = 0;
-    sc.c = c;
-    sc.g = &g;
-    sc.pNext = &nxt;
-    sc.iNextDist = d + 1;
-    sc.bSingle = bSingle;
-    for(i=0; i<cur.n && c->rc==SQLITE_OK; i++){
-      sc.iCurNode = cur.a[i];
-      forEachEdge(c, g.aNode[cur.a[i]].iId, walkDir, pTypes, cbSsStep, &sc);
-    }
-    if( c->rc!=SQLITE_OK ) break;
-    /* Emit shortest path(s) to every node newly discovered at depth d+1. */
-    for(i=0; i<nxt.n && c->rc==SQLITE_OK; i++){
-      PathSet ps;
-      int p;
-      collectPaths(c, &g, nxt.a[i], bReverse, bSingle, &ps);
-      for(p=0; p<ps.nPath && c->rc==SQLITE_OK; p++){
-        const sqlite3_int64 *pn = ps.aNodes + (size_t)p * (size_t)(ps.nLen + 1);
-        const sqlite3_int64 *pe = ps.aEdges + (size_t)p * (size_t)ps.nLen;
-        resEmit(&c->res, pn, pe, ps.nLen);
-        if( c->res.oom ) c->rc = SQLITE_NOMEM;
-      }
-      pathSetFree(&ps);
-    }
-    { IntVec tmp = cur; cur = nxt; nxt = tmp; }
-    d++;
+  /* 2. Every other reachable node, in breadth-first order. */
+  treeStart(c, iOrigin, bReverse, zKey);
+  while( !c->bTreeDone && c->rc==SQLITE_OK ){
+    treeGrow(c, eDir, pTypes, iMax, bSingle);
   }
-
-ss_done:
-  vecFree(&nxt);
-  vecFree(&cur);
-  graphFree(&g);
+  for(i=1; i<c->tree.nNode && c->rc==SQLITE_OK; i++){
+    treeEmit(c, i, bSingle);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1374,6 +1526,8 @@ static int bfsClose(sqlite3_vtab_cursor *pCur){
   sqlite3_finalize(c->pOutOne);
   sqlite3_finalize(c->pInOne);
   resFree(&c->res);
+  treeReset(c);
+  sqlite3_free(c->zLastKey);
   sqlite3_free(c);
   return SQLITE_OK;
 }
@@ -1382,6 +1536,8 @@ static int bfsFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
                      int argc, sqlite3_value **argv){
   BfsCursor *c = (BfsCursor*)pCur;
   int eDir, iMin, iMax, iMode, rc;
+  const char *zTypes;
+  char *zKey;
   TypeFilter tf;
   (void)idxStr;
   resClear(&c->res);
@@ -1393,32 +1549,53 @@ static int bfsFilter(sqlite3_vtab_cursor *pCur, int idxNum, const char *idxStr,
   iMax  = sqlite3_value_int(argv[3]);
   iMode = sqlite3_value_int(argv[4]);
   if( iMax>=0 && iMax<iMin ) return SQLITE_OK;
-  rc = typeFilterParse(&tf, (const char*)sqlite3_value_text(argv[1]));
+  zTypes = (const char*)sqlite3_value_text(argv[1]);
+  rc = typeFilterParse(&tf, zTypes);
   if( rc!=SQLITE_OK ) return rc;
+  zKey = sqlite3_mprintf("%d|%d|%d|%s", eDir, iMax, iMode, zTypes ? zTypes : "");
+  if( zKey==0 ){ typeFilterFree(&tf); return SQLITE_NOMEM; }
 
   if( idxNum==3 ){
+    sqlite3_int64 iSt, iEn;
+    int bSameKey;
     if( argc<7 || sqlite3_value_type(argv[5])==SQLITE_NULL
                || sqlite3_value_type(argv[6])==SQLITE_NULL ){
       typeFilterFree(&tf);
+      sqlite3_free(zKey);
       return SQLITE_OK;
     }
-    bfsBidirectional(c, sqlite3_value_int64(argv[5]), sqlite3_value_int64(argv[6]),
-                     eDir, &tf, iMin, iMax, iMode);
-  }else if( idxNum==1 ){
-    if( sqlite3_value_type(argv[5])==SQLITE_NULL ){
-      typeFilterFree(&tf);
-      return SQLITE_OK;
+    iSt = sqlite3_value_int64(argv[5]);
+    iEn = sqlite3_value_int64(argv[6]);
+    /* One start with many ends (or the reverse), as when a query asks for
+    ** the shortest paths from one node to every node with some label, would
+    ** search from that start again for each end: from the third such call
+    ** on, the cursor's tree from it answers instead, grown only as far as
+    ** the ends need. */
+    bSameKey = c->zLastKey && strcmp(c->zLastKey, zKey)==0;
+    c->nSameSt = bSameKey && iSt==c->iLastSt ? c->nSameSt+1 : 0;
+    c->nSameEn = bSameKey && iEn==c->iLastEn ? c->nSameEn+1 : 0;
+    c->iLastSt = iSt;
+    c->iLastEn = iEn;
+    sqlite3_free(c->zLastKey);
+    c->zLastKey = sqlite3_mprintf("%s", zKey);
+    if( iSt!=iEn && iMax!=0 && (c->nSameSt>=2 || c->nSameEn>=2) ){
+      int bRev = c->nSameSt<2;
+      int idx;
+      treeStart(c, bRev ? iEn : iSt, bRev, zKey);
+      idx = c->rc==SQLITE_OK ? treeFind(c, bRev ? iSt : iEn, eDir, &tf, iMax, iMode==1) : -1;
+      if( idx>0 ) treeEmit(c, idx, iMode==1);
+    }else{
+      bfsBidirectional(c, iSt, iEn, eDir, &tf, iMin, iMax, iMode);
     }
-    bfsSingleSource(c, sqlite3_value_int64(argv[5]), 0, eDir, &tf, iMin, iMax, iMode);
-  }else if( idxNum==2 ){
-    if( sqlite3_value_type(argv[5])==SQLITE_NULL ){
-      typeFilterFree(&tf);
-      return SQLITE_OK;
+  }else if( idxNum==1 || idxNum==2 ){
+    if( sqlite3_value_type(argv[5])!=SQLITE_NULL ){
+      bfsSingleSource(c, sqlite3_value_int64(argv[5]), idxNum==2, eDir, &tf,
+                      iMin, iMax, iMode, zKey);
     }
-    bfsSingleSource(c, sqlite3_value_int64(argv[5]), 1, eDir, &tf, iMin, iMax, iMode);
   }
 
   typeFilterFree(&tf);
+  sqlite3_free(zKey);
   return c->rc;
 }
 
@@ -1435,7 +1612,11 @@ static int bfsEof(sqlite3_vtab_cursor *pCur){
 
 static int bfsColumn(sqlite3_vtab_cursor *pCur, sqlite3_context *ctx, int i){
   BfsCursor *c = (BfsCursor*)pCur;
-  const BfsRow *r = &c->res.a[c->iCur];
+  BfsRow *r = &c->res.a[c->iCur];
+  if( (i==BFS_COL_PATH || i==BFS_COL_NPATH) && r->zPath==0 && r->iNode>=0 ){
+    int rc = treeRowText(c, r);
+    if( rc!=SQLITE_OK ) return rc;
+  }
   switch( i ){
     case BFS_COL_ST:    sqlite3_result_int64(ctx, r->st); break;
     case BFS_COL_EN:    sqlite3_result_int64(ctx, r->en); break;
