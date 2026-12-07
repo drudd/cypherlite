@@ -47,15 +47,14 @@ static Tok next(CypherParse *p){
 
 /* Labels, relationship types, property keys and map keys may be any
 ** identifier, including one that is spelled like a keyword (n.end). */
-/* A `quoted` name may hold any character but a double quote or a control
-** character; the translator quotes every name it puts in SQL. */
+/* A `quoted` name may hold any character but a control character; the
+** translator quotes and escapes every name it puts in SQL. */
 static int nameOk(Tok r){
   int i;
   if( !r.t.bQuoted ) return cypherIdentSafe(r.t.z, r.t.n);
   if( r.t.n<=0 ) return 0;
   for(i=0; i<r.t.n; i++){
-    unsigned char c = (unsigned char)r.t.z[i];
-    if( c<0x20 || c=='"' ) return 0;
+    if( (unsigned char)r.t.z[i]<0x20 ) return 0;
   }
   return 1;
 }
@@ -83,6 +82,7 @@ static ParseMark markPos(CypherParse *p){
 static void rewindPos(CypherParse *p, ParseMark m){
   p->zCursor = m.zCursor; p->iLine = m.iLine; p->iCol = m.iCol;
   p->zPrevEnd = m.zPrevEnd;
+  if( p->bTooDeep ) return;   /* keep that error, see parseEnter() */
   sqlite3_free(p->zErrMsg);
   p->zErrMsg = 0;
   p->rc = 0;
@@ -99,6 +99,27 @@ static int expect(CypherParse *p, int code, const char *zWhat){
     cypherParseError(p,
       "expected %s at line %d col %d (got '%.*s')",
       zWhat, r.t.iLine, r.t.iCol, r.t.n, r.t.z);
+    return 0;
+  }
+  return 1;
+}
+
+/* Enter one more level of nesting. Every call is paired with a
+** "p->nDepth--" when the level is left, whether or not it succeeded.
+** Returns 0, with an error, past CYPHER_MAX_DEPTH: the recursive descent
+** would otherwise overflow the stack on input such as ((((...)))). The
+** error survives rewindPos(), so that backtracking cannot drop it and go
+** on parsing a tree with missing parts. */
+static int parseEnter(CypherParse *p){
+  if( ++p->nDepth > CYPHER_MAX_DEPTH ){
+    if( !p->bTooDeep ){
+      /* replace any error of a speculative parse, which rewindPos()
+      ** would otherwise have cleared */
+      sqlite3_free(p->zErrMsg);
+      p->zErrMsg = 0;
+      cypherParseError(p, "expression nested too deeply");
+      p->bTooDeep = 1;
+    }
     return 0;
   }
   return 1;
@@ -236,6 +257,60 @@ static int isPatternVarKw(CypherParse *p, Tok r){
   return 1;
 }
 
+/* Read the \uXXXX or \UXXXXXXXX escape at z[0..n). Return its length
+** and set *pV, or return 0 if the hex digits are missing. */
+static int hexEscape(const char *z, int n, unsigned *pV){
+  int nLen = z[1]=='u' ? 6 : 10, i;
+  unsigned v = 0;
+  if( n<nLen ) return 0;
+  for(i=2; i<nLen; i++){
+    char c = z[i];
+    if( c>='0' && c<='9' ) v = v*16 + (unsigned)(c-'0');
+    else if( c>='a' && c<='f' ) v = v*16 + (unsigned)(c-'a'+10);
+    else if( c>='A' && c<='F' ) v = v*16 + (unsigned)(c-'A'+10);
+    else return 0;
+  }
+  *pV = v;
+  return nLen;
+}
+
+/* Decode a Unicode escape at z[0..n) as UTF-8 into zOut, joining a UTF-16
+** surrogate pair written as two escapes. Set *pnOut to the bytes written
+** and return the bytes read, or 0 if the escape is not a code point. NUL
+** is refused because string values are NUL-terminated here. */
+static int unicodeEscape(const char *z, int n, char *zOut, int *pnOut){
+  unsigned v, lo;
+  int nIn = hexEscape(z, n, &v), n2;
+  if( nIn==0 ) return 0;
+  if( v>=0xd800 && v<0xdc00 && nIn+1<n && z[nIn]=='\\'
+   && (z[nIn+1]=='u' || z[nIn+1]=='U')
+   && (n2 = hexEscape(z+nIn, n-nIn, &lo))>0 && lo>=0xdc00 && lo<0xe000 ){
+    v = 0x10000 + ((v-0xd800)<<10) + (lo-0xdc00);
+    nIn += n2;
+  }
+  if( v==0 || (v>=0xd800 && v<0xe000) || v>0x10ffff ) return 0;
+  if( v<0x80 ){
+    zOut[0] = (char)v;
+    *pnOut = 1;
+  }else if( v<0x800 ){
+    zOut[0] = (char)(0xc0|(v>>6));
+    zOut[1] = (char)(0x80|(v&0x3f));
+    *pnOut = 2;
+  }else if( v<0x10000 ){
+    zOut[0] = (char)(0xe0|(v>>12));
+    zOut[1] = (char)(0x80|((v>>6)&0x3f));
+    zOut[2] = (char)(0x80|(v&0x3f));
+    *pnOut = 3;
+  }else{
+    zOut[0] = (char)(0xf0|(v>>18));
+    zOut[1] = (char)(0x80|((v>>12)&0x3f));
+    zOut[2] = (char)(0x80|((v>>6)&0x3f));
+    zOut[3] = (char)(0x80|(v&0x3f));
+    *pnOut = 4;
+  }
+  return nIn;
+}
+
 static CypherExpr *parseAtom(CypherParse *p){
   Tok r = peek(p);
   if( r.e==CYPH_TK_INT ) return integerLiteral(p, next(p), 0);
@@ -252,17 +327,43 @@ static CypherExpr *parseAtom(CypherParse *p){
   }
   if( r.e==CYPH_TK_STRING ){
     next(p);
-    /* Strip surrounding quotes; do not decode escapes (kept literal). */
+    /* Strip surrounding quotes and decode escapes below. */
     CypherExpr *e = newExpr(p, CYPH_EXPR_STRING);
     if( e && r.t.n>=2 ){
       const char *zRaw = r.t.z + 1;
       int nRaw = r.t.n - 2;
-      /* Process \" \\ \n \t \r common escapes. */
+      /* Process \" \\ \n \t \r common escapes and \u \U code points. An
+      ** escape never decodes to more bytes than it takes, so zOut fits. */
       char *zOut = (char*)cypherAlloc(p, (size_t)nRaw + 1);
       int iIn=0, iOut=0;
+      if( zOut==0 ) return e;
       while( iIn < nRaw ){
         if( zRaw[iIn]=='\\' && iIn+1<nRaw ){
           char c = zRaw[iIn+1];
+          if( c=='u' || c=='U' ){
+            int nOut = 0;
+            int nIn = unicodeEscape(zRaw+iIn, nRaw-iIn, zOut+iOut, &nOut);
+            if( nIn==0 ){
+              /* Show the backslash, the letter and the hex digits that
+              ** follow, so a multi-byte character is never cut in half. */
+              int nShow = 2, nMax = c=='u' ? 6 : 10;
+              if( nMax>nRaw-iIn ) nMax = nRaw-iIn;
+              while( nShow<nMax ){
+                char h = zRaw[iIn+nShow];
+                if( !((h>='0' && h<='9') || (h>='a' && h<='f') || (h>='A' && h<='F')) ) break;
+                nShow++;
+              }
+              /* and the offending character, if it is a single byte */
+              if( nShow<nMax && (unsigned char)zRaw[iIn+nShow]<0x80 ) nShow++;
+              cypherParseError(p, "InvalidUnicodeLiteral: Invalid Unicode escape `%.*s`"
+                  " in string literal at line %d col %d",
+                  nShow, zRaw+iIn, r.t.iLine, r.t.iCol);
+              return e;
+            }
+            iIn += nIn;
+            iOut += nOut;
+            continue;
+          }
           switch(c){
             case 'n': zOut[iOut++]='\n'; break;
             case 't': zOut[iOut++]='\t'; break;
@@ -607,10 +708,39 @@ static CypherExpr *parseMapProjection(CypherParse *p, CypherExpr *pBase){
   return e;
 }
 
+/* Does e call an aggregating function, built in or user-defined (which
+** the function-call parser marks with iVal 1)? An aggregating RETURN
+** changes how many rows a subquery yields, so the subquery cannot be
+** compiled as a pattern comprehension; other functions can. */
+static int exprHasAgg(CypherExpr *e){
+  int i;
+  if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_FUNC && (cypherIsAggName(e->zStr) || e->iVal==1) ) return 1;
+  if( exprHasAgg(e->pLeft) || exprHasAgg(e->pRight) ) return 1;
+  for(i=0; e->pList && i<e->pList->nExpr; i++){
+    if( exprHasAgg(e->pList->apExpr[i]) ) return 1;
+  }
+  return 0;
+}
+
+static int clauseHasWriteOrMand(CypherClause *c){
+  for(; c; c=c->pNext){
+    switch( c->eClause ){
+      case CYPH_CLAUSE_CREATE: case CYPH_CLAUSE_MERGE:
+      case CYPH_CLAUSE_SET: case CYPH_CLAUSE_REMOVE:
+      case CYPH_CLAUSE_DELETE: case CYPH_CLAUSE_DETACH_DELETE:
+      case CYPH_CLAUSE_FOREACH: case CYPH_CLAUSE_MANDATORY_MATCH:
+        return 1;
+    }
+    if( c->pSub && clauseHasWriteOrMand(c->pSub) ) return 1;
+  }
+  return 0;
+}
+
 /* EXISTS { ... }, COUNT { ... } (iKind 1, 2) over a pattern with an optional
-** WHERE, or MATCH clauses with an optional final RETURN; COLLECT { MATCH ...
-** RETURN x } (iKind 3). Parsed as a PATCOMP over all the patterns, with
-** the WHERE conditions in pRight. */
+** WHERE, or a read subquery (simple MATCH* [RETURN] uses the PATCOMP fast
+** path; general read queries with WITH, UNWIND, OPTIONAL MATCH, UNION,
+** ORDER BY/SKIP/LIMIT or RETURN aggregation are stored in e->pSub). */
 static CypherExpr *parseSubqueryExpr(CypherParse *p, int iKind){
   static const char *const azKind[] = {"", "EXISTS", "COUNT", "COLLECT"};
   CypherExpr *e = newExpr(p, CYPH_EXPR_PATCOMP);
@@ -625,45 +755,64 @@ static CypherExpr *parseSubqueryExpr(CypherParse *p, int iKind){
   }else{
     CypherClause *c = parseClauseList(p, CYPH_TK_RC), *x;
     CypherExpr *pWhere = 0;
+    int bSimple = 1;
+    if( p->rc==0 && clauseHasWriteOrMand(c) ){
+      cypherParseError(p, "InvalidClauseComposition: %s { } cannot contain update clauses", azKind[iKind]);
+      return e;
+    }
     for(x=c; x && p->rc==0; x=x->pNext){
-      int i;
       if( x->eClause==CYPH_CLAUSE_RETURN && x->pNext==0 ){
         CypherProjList *pj = x->pProj;
-        if( iKind!=3 ) break;     /* EXISTS and COUNT ignore what is returned */
-        if( pj->bStar || pj->nItem!=1 || pj->pOrderBy || pj->pSkip || pj->pLimit ){
-          cypherParseError(p, "COLLECT { } must RETURN exactly one column"
-                              " (ORDER BY, SKIP and LIMIT are not supported)");
-          return e;
+        int k;
+        if( pj->pOrderBy || pj->pSkip || pj->pLimit || (iKind!=3 && pj->bDistinct) ){
+          bSimple = 0;
+        }else if( iKind==3 && (pj->bStar || pj->nItem!=1) ){
+          bSimple = 0;
         }
-        e->pLeft = pj->apItem[0]->pExpr;
-        e->iVal = pj->bDistinct;
-        break;
+        for(k=0; bSimple && k<pj->nItem; k++){
+          if( exprHasAgg(pj->apItem[k]->pExpr) ) bSimple = 0;
+        }
+        continue;
       }
       if( x->eClause!=CYPH_CLAUSE_MATCH ){
-        cypherParseError(p, "%s { } supports MATCH, WHERE and RETURN only", azKind[iKind]);
-        return e;
-      }
-      for(i=0; i<x->nPattern; i++){
-        CypherExpr *pp = newExpr(p, CYPH_EXPR_PATTERN);
-        if( pp==0 ) return e;
-        pp->pPattern = x->apPattern[i];
-        if( pPats==0 ) pPats = newExprList(p);
-        exprListAppend(p, pPats, pp);
-      }
-      if( x->pWhere ){
-        if( pWhere ){
-          CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
-          if( a ){ a->pLeft = pWhere; a->pRight = x->pWhere; }
-          pWhere = a;
-        }else{
-          pWhere = x->pWhere;
-        }
+        bSimple = 0;
+        break;
       }
     }
-    e->pList = pPats;
-    e->pRight = pWhere;
-    if( iKind==3 && e->pLeft==0 && p->rc==0 ){
-      cypherParseError(p, "COLLECT { } must end with RETURN");
+    if( bSimple && p->rc==0 ){
+      for(x=c; x && p->rc==0; x=x->pNext){
+        int i;
+        if( x->eClause==CYPH_CLAUSE_RETURN && x->pNext==0 ){
+          CypherProjList *pj = x->pProj;
+          if( iKind!=3 ) break;     /* EXISTS and COUNT ignore what is returned */
+          e->pLeft = pj->apItem[0]->pExpr;
+          e->iVal = pj->bDistinct;
+          break;
+        }
+        for(i=0; i<x->nPattern; i++){
+          CypherExpr *pp = newExpr(p, CYPH_EXPR_PATTERN);
+          if( pp==0 ) return e;
+          pp->pPattern = x->apPattern[i];
+          if( pPats==0 ) pPats = newExprList(p);
+          exprListAppend(p, pPats, pp);
+        }
+        if( x->pWhere ){
+          if( pWhere ){
+            CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
+            if( a ){ a->pLeft = pWhere; a->pRight = x->pWhere; }
+            pWhere = a;
+          }else{
+            pWhere = x->pWhere;
+          }
+        }
+      }
+      e->pList = pPats;
+      e->pRight = pWhere;
+      if( iKind==3 && e->pLeft==0 && p->rc==0 ){
+        cypherParseError(p, "COLLECT { } must end with RETURN");
+      }
+    }else if( p->rc==0 ){
+      e->pSub = c;
     }
   }
   expect(p, CYPH_TK_RC, "'}'");
@@ -678,12 +827,14 @@ static CypherExpr *labelAtom(CypherParse *p, int bExpr){
   if( t.e==CYPH_TK_BANG ){
     next(p);
     e = newExpr(p, CYPH_EXPR_NOT);
-    if( e ) e->pLeft = labelAtom(p, bExpr);
+    if( parseEnter(p) && e ) e->pLeft = labelAtom(p, bExpr);
+    p->nDepth--;
     return e;
   }
   if( t.e==CYPH_TK_LP ){
     next(p);
-    e = parseLabelOr(p, 0);
+    e = parseEnter(p) ? parseLabelOr(p, 0) : 0;
+    p->nDepth--;
     expect(p, CYPH_TK_RP, "')'");
     return e;
   }
@@ -754,16 +905,20 @@ static CypherExpr *parseLabelOr(CypherParse *p, int bExpr){
 }
 
 /* If the label expression e is a conjunction of labels, store them in the
-** node pattern's label list (which can use the label index). */
-static int labelConjunction(CypherParse *p, CypherExpr *e, CypherNodePat *n){
+** node pattern's label list (which can use the label index). A tree deeper
+** than CYPHER_MAX_EXPR_DEPTH (A&B&...) is left as an expression, which
+** checkDepth() rejects. */
+static int labelConjunction(CypherParse *p, CypherExpr *e, CypherNodePat *n, int iDepth){
   if( e==0 ) return 1;
+  if( iDepth>CYPHER_MAX_EXPR_DEPTH ) return 0;
   if( e->eOp==CYPH_EXPR_LABEL_TEST && e->zStr ){
     appendStr(p, &n->azLabels, &n->nLabel, e->zStr, (int)strlen(e->zStr));
     return 1;
   }
   if( e->eOp==CYPH_EXPR_AND ){
     int nLabel = n->nLabel;
-    if( labelConjunction(p, e->pLeft, n) && labelConjunction(p, e->pRight, n) ) return 1;
+    if( labelConjunction(p, e->pLeft, n, iDepth+1)
+     && labelConjunction(p, e->pRight, n, iDepth+1) ) return 1;
     n->nLabel = nLabel;
   }
   return 0;
@@ -804,7 +959,8 @@ static void parseTypeOne(CypherParse *p, CypherStr *pOut){
     next(p);
     if( accept(p, CYPH_TK_LT) ){
       if( !bAny ) cypherStrAppend(pOut, "LIST<", 5);
-      parseTypeSpec(p, pOut);
+      if( parseEnter(p) ) parseTypeSpec(p, pOut);
+      p->nDepth--;
       if( !accept(p, CYPH_TK_GT) ){
         cypherParseError(p, "expected '>' in type at line %d col %d",
                          peek(p).t.iLine, peek(p).t.iCol);
@@ -958,15 +1114,19 @@ static CypherExpr *parseUnary(CypherParse *p){
       rewindPos(p, m);
     }
     CypherExpr *e = newExpr(p, CYPH_EXPR_UNARYOP);
-    if( e ){
+    if( parseEnter(p) && e ){
       e->iOp = '-';
       e->pLeft = parseUnary(p);
     }
+    p->nDepth--;
     return e;
   }
   if( r.e == CYPH_TK_PLUS ){
+    CypherExpr *e = 0;
     next(p);
-    return parseUnary(p);
+    if( parseEnter(p) ) e = parseUnary(p);
+    p->nDepth--;
+    return e;
   }
   return parsePostfix(p);
 }
@@ -1098,80 +1258,103 @@ static int comparisonOp(int e){
   return 0;
 }
 
+/* Join the operands a[0..n) of a run of one associative operator (AND,
+** OR or XOR) into a tree, keeping them in order. Up to 16 operands make a
+** left-deep chain as written; longer runs, such as the OR lists that
+** query builders write, are split in halves so that the tree is about
+** log2(n) deep rather than n. AND, OR and XOR are associative in
+** three-valued logic, so the result is the same. Which operands SQLite
+** evaluates can change for a long run, since it may evaluate a cheaper
+** right side first; that only matters when an operand raises an error,
+** and openCypher does not define the order. */
+static CypherExpr *joinTerms(CypherParse *p, int eOp, CypherExpr **a, int n){
+  CypherExpr *l;
+  int i;
+  if( n<=0 ) return 0;
+  if( n>16 ){
+    CypherExpr *e = newExpr(p, eOp);
+    if( e ){
+      e->pLeft = joinTerms(p, eOp, a, n/2);
+      e->pRight = joinTerms(p, eOp, a+n/2, n-n/2);
+    }
+    return e;
+  }
+  l = a[0];
+  for(i=1; i<n; i++){
+    CypherExpr *e = newExpr(p, eOp);
+    if( e ){ e->pLeft = l; e->pRight = a[i]; }
+    l = e;
+  }
+  return l;
+}
+
 /* a < b <= c means a < b AND b <= c. */
 static CypherExpr *parseComparison(CypherParse *p){
-  CypherExpr *l = parsePredicate(p);
-  CypherExpr *pResult = l;
-  CypherExpr *pPrev = l;
+  CypherExpr *pPrev = parsePredicate(p);
+  CypherExprList *pList = 0;
   int op;
   while( (op = comparisonOp(peek(p).e))!=0 ){
     CypherExpr *r, *e;
     next(p);
     r = parsePredicate(p);
     e = newExpr(p, CYPH_EXPR_BINOP);
-    if( e==0 ) return pResult;
+    if( e==0 ) break;
     e->iOp = op;
     e->pLeft = pPrev;
     e->pRight = r;
-    if( pResult==l ){
-      pResult = e;
-    }else{
-      CypherExpr *a = newExpr(p, CYPH_EXPR_AND);
-      if( a==0 ) return pResult;
-      a->pLeft = pResult;
-      a->pRight = e;
-      pResult = a;
-    }
+    if( pList==0 && (pList = newExprList(p))==0 ) return e;
+    exprListAppend(p, pList, e);
     pPrev = r;
   }
-  return pResult;
+  if( pList==0 ) return pPrev;
+  return joinTerms(p, CYPH_EXPR_AND, pList->apExpr, pList->nExpr);
 }
 
 static CypherExpr *parseNot(CypherParse *p){
   if( peek(p).e == CYPH_KW_NOT ){
     next(p);
     CypherExpr *e = newExpr(p, CYPH_EXPR_NOT);
-    if( e ) e->pLeft = parseNot(p);
+    if( parseEnter(p) && e ) e->pLeft = parseNot(p);
+    p->nDepth--;
     return e;
   }
   return parseComparison(p);
 }
 
-static CypherExpr *parseAnd(CypherParse *p){
-  CypherExpr *l = parseNot(p);
-  while( peek(p).e == CYPH_KW_AND ){
+/* x op y op ...: a run of the operator token eTok (AND, XOR, OR) between
+** operands read with xOperand, joined into a tree of eOp nodes. */
+static CypherExpr *parseRun(CypherParse *p, int eTok, int eOp,
+                            CypherExpr *(*xOperand)(CypherParse*)){
+  CypherExpr *l = xOperand(p);
+  CypherExprList *pList;
+  if( peek(p).e!=eTok ) return l;
+  pList = newExprList(p);
+  if( pList==0 ) return l;
+  exprListAppend(p, pList, l);
+  while( peek(p).e==eTok ){
     next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_AND);
-    if( e ){ e->pLeft = l; e->pRight = parseNot(p); }
-    l = e;
+    exprListAppend(p, pList, xOperand(p));
   }
-  return l;
+  return joinTerms(p, eOp, pList->apExpr, pList->nExpr);
+}
+
+static CypherExpr *parseAnd(CypherParse *p){
+  return parseRun(p, CYPH_KW_AND, CYPH_EXPR_AND, parseNot);
 }
 
 static CypherExpr *parseXor(CypherParse *p){
-  CypherExpr *l = parseAnd(p);
-  while( peek(p).e == CYPH_KW_XOR ){
-    next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_XOR);
-    if( e ){ e->pLeft = l; e->pRight = parseAnd(p); }
-    l = e;
-  }
-  return l;
+  return parseRun(p, CYPH_KW_XOR, CYPH_EXPR_XOR, parseAnd);
 }
 
 static CypherExpr *parseOr(CypherParse *p){
-  CypherExpr *l = parseXor(p);
-  while( peek(p).e == CYPH_KW_OR ){
-    next(p);
-    CypherExpr *e = newExpr(p, CYPH_EXPR_OR);
-    if( e ){ e->pLeft = l; e->pRight = parseXor(p); }
-    l = e;
-  }
-  return l;
+  return parseRun(p, CYPH_KW_OR, CYPH_EXPR_OR, parseXor);
 }
 
 static CypherExpr *parseExpr(CypherParse *p){
-  return parseOr(p);
+  CypherExpr *e = 0;
+  if( parseEnter(p) ) e = parseOr(p);
+  p->nDepth--;
+  return e;
 }
 
 static CypherExprList *parseExprList(CypherParse *p){
@@ -1204,7 +1387,7 @@ static CypherNodePat *parseNodePattern(CypherParse *p){
   if( accept(p, CYPH_TK_COLON) ){
     CypherExpr *pTree = parseLabelOr(p, 0);
     if( pTree==0 ) return n;
-    if( !labelConjunction(p, pTree, n) ) n->pLabelExpr = pTree;
+    if( !labelConjunction(p, pTree, n, 1) ) n->pLabelExpr = pTree;
   }
   if( peek(p).e == CYPH_TK_LC || peek(p).e == CYPH_TK_PARAM ){
     n->pProps = parseAtom(p); /* map literal or $parameter */
@@ -1333,7 +1516,8 @@ static CypherPattern *parsePattern(CypherParse *p){
       return pat;
     }
     if( !expect(p, CYPH_TK_LP, "'('") ) return pat;
-    inner = parsePattern(p);
+    inner = parseEnter(p) ? parsePattern(p) : 0;
+    p->nDepth--;
     expect(p, CYPH_TK_RP, "')'");
     if( inner ){
       inner->zPathVar = pat->zPathVar;
@@ -1602,6 +1786,57 @@ static CypherClause *parseUnwind(CypherParse *p){
   c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
   return c;
 }
+/*
+** LOAD CSV [WITH HEADERS] FROM url AS row [FIELDTERMINATOR 'c'], after
+** LOAD. LOAD, CSV, HEADERS and FIELDTERMINATOR are not reserved words, so
+** variables with these names keep working.
+*/
+static CypherClause *parseLoadCsv(CypherParse *p){
+  CypherClause *c = newClause(p, CYPH_CLAUSE_LOAD_CSV);
+  Tok a;
+  if( c==0 ) return 0;
+  c->cCsvDelim = ',';
+  if( !acceptWord(p, "CSV") ){
+    cypherParseError(p, "expected CSV after LOAD");
+    return c;
+  }
+  if( accept(p, CYPH_KW_WITH) ){
+    if( !acceptWord(p, "HEADERS") ){
+      cypherParseError(p, "expected HEADERS after LOAD CSV WITH");
+      return c;
+    }
+    c->bCsvHeaders = 1;
+  }
+  if( !acceptWord(p, "FROM") ){
+    cypherParseError(p, "expected FROM after LOAD CSV");
+    return c;
+  }
+  c->pUnwindExpr = parseExpr(p);
+  if( !expect(p, CYPH_KW_AS, "AS") ) return c;
+  a = next(p);
+  if( !isName(a) ){
+    cypherParseError(p, "expected a variable after LOAD CSV ... AS");
+    return c;
+  }
+  c->zUnwindAlias = cypherStrDup(p, a.t.z, a.t.n);
+  if( acceptWord(p, "FIELDTERMINATOR") ){
+    CypherExpr *e = peek(p).e==CYPH_TK_STRING ? parseExpr(p) : 0;
+    /* One byte: the reader splits bytes, and a quote or line break cannot
+    ** separate fields. */
+    if( e==0 || e->eOp!=CYPH_EXPR_STRING || e->zStr==0 || strlen(e->zStr)!=1
+     || e->zStr[0]=='"' || e->zStr[0]=='\n' || e->zStr[0]=='\r'
+     || (e->zStr[0] & 0x80)!=0 ){
+      if( p->rc==0 ){
+        cypherParseError(p, "FIELDTERMINATOR must be a single ASCII character other"
+                            " than a quote or a line break");
+      }
+      return c;
+    }
+    c->cCsvDelim = e->zStr[0];
+  }
+  return c;
+}
+
 static CypherClause *parseCreate(CypherParse *p){
   CypherClause *c = newClause(p, CYPH_CLAUSE_CREATE);
   int i;
@@ -1651,12 +1886,26 @@ static void setItemAppend(CypherParse *p, CypherSetItem ***pa, int *pn, CypherSe
 static void parseSetItems(CypherParse *p, int bRemove, CypherSetItem ***pa, int *pn){
   const char *zWhat = bRemove ? "REMOVE" : "SET";
   for(;;){
+    int nParen = 0, i;
+    while( accept(p, CYPH_TK_LP) ){
+      if( ++nParen > CYPHER_MAX_DEPTH-p->nDepth ){
+        cypherParseError(p, "expression nested too deeply");
+        return;
+      }
+    }
     Tok v = next(p);
     if( v.e != CYPH_TK_ID || !nameOk(v) ){
       cypherParseError(p, "expected variable in %s", zWhat);
       return;
     }
     char *zVar = cypherStrDup(p, v.t.z, v.t.n);
+    for(i=0; i<nParen; i++){
+      if( !expect(p, CYPH_TK_RP, "')'") ) return;
+    }
+    if( nParen && peek(p).e!=CYPH_TK_DOT ){
+      cypherParseError(p, "expected property after parenthesized variable in %s", zWhat);
+      return;
+    }
     Tok op = peek(p);
     if( op.e == CYPH_TK_DOT ){
       next(p);
@@ -1743,17 +1992,32 @@ static CypherClause *parseDelete(CypherParse *p, int bDetach){
 /* Clauses up to (not including) the token eEnd. */
 static CypherClause *parseClauseList(CypherParse *p, int eEnd){
   CypherClause *pFirst = 0, *pLast = 0;
+  if( !parseEnter(p) ){
+    p->nDepth--;
+    return 0;
+  }
   while( peek(p).e!=eEnd && peek(p).e!=CYPH_TK_EOF && p->rc==0 ){
     CypherClause *c = parseClause(p);
     if( c==0 ) break;
     if( pLast ) pLast->pNext = c; else pFirst = c;
     pLast = c;
   }
+  p->nDepth--;
   if( pFirst==0 && p->rc==0 ) cypherParseError(p, "expected clauses");
   return pFirst;
 }
 
+static CypherClause *parseClauseBody(CypherParse *p);
+
+/* One clause, remembering where it starts in the query text. */
 static CypherClause *parseClause(CypherParse *p){
+  const char *z = peek(p).t.z;
+  CypherClause *c = parseClauseBody(p);
+  if( c && c->zSrc==0 ) c->zSrc = z;
+  return c;
+}
+
+static CypherClause *parseClauseBody(CypherParse *p){
   Tok r = peek(p);
   switch( r.e ){
     case CYPH_KW_MATCH:    next(p); return parseMatch(p, 0);
@@ -1779,6 +2043,7 @@ static CypherClause *parseClause(CypherParse *p){
         return c;
       }
       if( isWord(r, "INSERT") ){ next(p); return parseCreate(p); }
+      if( isWord(r, "LOAD") ){ next(p); return parseLoadCsv(p); }
       if( isWord(r, "MANDATORY") ){
         CypherClause *c;
         next(p);
@@ -1967,9 +2232,10 @@ static void schemaName(CypherParse *p, char **pzName, int *pbIfNotExists){
   }
 }
 
-/* (v:Label) or ()-[v:TYPE]-(): sets *pbRel, the variable and the label/type */
-static void schemaTarget(CypherParse *p, int *pbRel, char **pzVar, char **pzName){
+/* (v:Label) or ()-[v:TYPE]-(): sets *pbRel, *peDir (0/-1/1), the variable and the label/type */
+static void schemaTarget(CypherParse *p, int *pbRel, int *peDir, char **pzVar, char **pzName){
   CypherPattern *pat = parsePattern(p);
+  *peDir = 0;
   if( p->rc ) return;
   if( pat->nNode==1 && pat->apNode[0]->nLabel==1 && pat->apNode[0]->zVar ){
     *pbRel = 0;
@@ -1977,6 +2243,7 @@ static void schemaTarget(CypherParse *p, int *pbRel, char **pzVar, char **pzName
     *pzName = pat->apNode[0]->azLabels[0];
   }else if( pat->nNode==2 && pat->apRel[0]->nType==1 && pat->apRel[0]->zVar ){
     *pbRel = 1;
+    *peDir = pat->apRel[0]->eDir;
     *pzVar = pat->apRel[0]->zVar;
     *pzName = pat->apRel[0]->azTypes[0];
   }else{
@@ -2003,13 +2270,16 @@ static int schemaHasColumn(sqlite3 *db, CypherStr *zSuffix, Tok k){
   return bFound;
 }
 
-/* v.p or (v.p, v.q, ...): appends cypher_get(properties,'p'),... to o and
-** "_p_q" to zSuffix */
-static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o, CypherStr *zSuffix){
+/* v.p or (v.p, v.q, ...): appends cypher_get(properties,'p'),... to o,
+** coalesce(cypher_orderkey(...),X'7f'),... to pOrd (if non-NULL), and "_p_q"
+** to zSuffix */
+static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o,
+                        CypherStr *pOrd, CypherStr *zSuffix){
   int bParen = accept(p, CYPH_TK_LP);
   int n = 0;
   for(;;){
     Tok v = next(p), k;
+    int bCol;
     if( v.e!=CYPH_TK_ID || (int)strlen(zVar)!=v.t.n || strncmp(v.t.z, zVar, v.t.n)!=0 ){
       cypherParseError(p, "expected %s.property", zVar);
       return;
@@ -2020,11 +2290,20 @@ static void schemaProps(CypherParse *p, const char *zVar, CypherStr *o, CypherSt
       cypherParseError(p, "expected a property name");
       return;
     }
-    if( p->db && schemaHasColumn(p->db, zSuffix, k) ){
-      cypherStrAppendf(o, "%s\"prop_%.*s\"", n++ ? "," : "", k.t.n, k.t.z);
+    bCol = p->db && schemaHasColumn(p->db, zSuffix, k);
+    if( bCol ){
+      cypherStrAppendf(o, "%s\"prop_%.*s\"", n ? "," : "", k.t.n, k.t.z);
+      if( pOrd ){
+        cypherStrAppendf(pOrd, "%scoalesce(cypher_orderkey(\"prop_%.*s\"),X'7f')", n ? "," : "", k.t.n, k.t.z);
+      }
     }else{
-      cypherStrAppendf(o, "%scypher_get(properties,'%.*s')", n++ ? "," : "", k.t.n, k.t.z);
+      cypherStrAppendf(o, "%scypher_get(properties,'%.*s')", n ? "," : "", k.t.n, k.t.z);
+      if( pOrd ){
+        cypherStrAppendf(pOrd, "%scoalesce(cypher_orderkey(cypher_get(properties,'%.*s')),X'7f')",
+                         n ? "," : "", k.t.n, k.t.z);
+      }
     }
+    n++;
     cypherStrAppendf(zSuffix, "_%.*s", k.t.n, k.t.z);
     if( !bParen || !accept(p, CYPH_TK_COMMA) ) break;
   }
@@ -2102,8 +2381,8 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
     bIndex = acceptWord(p, "INDEX");
     int bConstraint = !bIndex && acceptWord(p, "CONSTRAINT");
     char *zName = 0, *zVar = 0, *zLabel = 0;
-    int bIfNot = 0, bRel = 0, bOld = 0;
-    CypherStr cols, suffix;
+    int bIfNot = 0, bRel = 0, eDir = 0, bOld = 0;
+    CypherStr cols, ordCols, suffix;
     if( !bIndex && !bConstraint ){ rewindPos(p, m); return 0; }
     schemaName(p, &zName, &bIfNot);
     if( acceptWord(p, "FOR") ){
@@ -2115,9 +2394,10 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
       cypherParseError(p, "expected FOR after CREATE CONSTRAINT");
     }
     if( p->rc ) return 1;
-    schemaTarget(p, &bRel, &zVar, &zLabel);
+    schemaTarget(p, &bRel, &eDir, &zVar, &zLabel);
     if( p->rc ) return 1;
     cypherStrInit(&cols);
+    cypherStrInit(&ordCols);
     cypherStrInit(&suffix);
     cypherStrAppend(&suffix, bRel ? "r" : "n", 1);   /* table marker, removed below */
     if( bIndex ){
@@ -2125,7 +2405,9 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
     }else if( !acceptWord(p, bOld ? "ASSERT" : "REQUIRE") ){
       cypherParseError(p, "expected %s", bOld ? "ASSERT" : "REQUIRE");
     }
-    if( p->rc==0 ) schemaProps(p, zVar, &cols, &suffix);
+    if( p->rc==0 ){
+      schemaProps(p, zVar, &cols, (bIndex && bRel && eDir!=0) ? &ordCols : 0, &suffix);
+    }
     if( p->rc==0 && bConstraint ){
       if( !acceptWord(p, "IS") || !acceptWord(p, "UNIQUE") ){
         cypherParseError(p, "only IS UNIQUE constraints are supported");
@@ -2142,15 +2424,33 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
     if( p->rc==0 ){
       char *zQ;
       if( zName==0 ){
-        zName = sqlite3_mprintf("%s_%s%s", bIndex ? "index" : "constraint", zLabel, strZ0(&suffix)+1);
+        /* a directed relationship index is a different index from the
+        ** undirected one, and from the other direction's */
+        zName = sqlite3_mprintf("%s_%s%s%s", bIndex ? "index" : "constraint", zLabel,
+                                strZ0(&suffix)+1,
+                                !bIndex || !bRel || eDir==0 ? "" : eDir>0 ? "_out" : "_in");
       }else{
         zName = sqlite3_mprintf("%s", zName);
       }
       zQ = sqlite3_mprintf("%w", zName ? zName : "");
-      cypherStrAppendf(pOut, "CREATE %sINDEX %s\"%s\" ON %s(%s)", bConstraint ? "UNIQUE " : "",
-          bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "", bRel ? "cypher_edges" : "cypher_nodes",
-          strZ0(&cols));
-      if( bConstraint ){
+      if( bIndex && bRel && eDir!=0 ){
+        /* Directed relationship index: a covering index keyed by (start
+        ** node, sort key of each property, other node, properties), for the
+        ** relationship type only. It serves ORDER BY on the property for the
+        ** relationships of one node in index order, without sorting them.
+        ** The sort key is the one ORDER BY uses, coalesce(cypher_orderkey(p),
+        ** X'7f'): null-safe outside cypher_orderkey() so that every release
+        ** computes the same key for a missing property. */
+        const char *zA = eDir>0 ? "src" : "dst";
+        const char *zB = eDir>0 ? "dst" : "src";
+        cypherStrAppendf(pOut,
+            "CREATE INDEX %s\"%s\" ON cypher_edges(%s,%s,%s,%s) WHERE type = '%q'",
+            bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "",
+            zA, strZ0(&ordCols), zB, strZ0(&cols), zLabel);
+      }else{
+        cypherStrAppendf(pOut, "CREATE %sINDEX %s\"%s\" ON %s(%s)", bConstraint ? "UNIQUE " : "",
+            bIfNot ? "IF NOT EXISTS " : "", zQ ? zQ : "", bRel ? "cypher_edges" : "cypher_nodes",
+            strZ0(&cols));
         if( bRel ){
           cypherStrAppendf(pOut, " WHERE type = '%q'", zLabel);
         }else{
@@ -2161,6 +2461,7 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
       sqlite3_free(zName);
     }
     cypherStrFree(&cols);
+    cypherStrFree(&ordCols);
     cypherStrFree(&suffix);
     return 1;
   }
@@ -2190,6 +2491,86 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut){
   }
   rewindPos(p, m);
   return 0;
+}
+
+/* ---- nesting limit ---- */
+
+/* Is any expression under pat, e, pList, pProj or c nested deeper than
+** CYPHER_MAX_EXPR_DEPTH? Loops such as 1+1+...+1 and n:A&B&... build
+** trees deeper than the parser's own recursion, and the translator walks
+** those trees recursively, so they are measured once after parsing. The
+** walk stops at the limit, so it recurses at most that many times. A
+** CALL { } or FOREACH body, and x IS [NOT] NULL, count as two levels:
+** SQLite compiles them to a nested subquery or two levels of SQL, which
+** cost it about twice the stack of other levels. */
+static int exprTooDeep(CypherExpr *e, int iDepth);
+static int patternTooDeep(CypherPattern *pat, int iDepth){
+  int i;
+  if( pat==0 ) return 0;
+  for(i=0; i<pat->nNode; i++){
+    CypherNodePat *n = pat->apNode[i];
+    CypherRelPat *r = i<pat->nNode-1 ? pat->apRel[i] : 0;
+    if( n && (exprTooDeep(n->pProps, iDepth) || exprTooDeep(n->pLabelExpr, iDepth)
+           || exprTooDeep(n->pWhere, iDepth)) ) return 1;
+    if( r && (exprTooDeep(r->pProps, iDepth) || exprTooDeep(r->pWhere, iDepth)) ) return 1;
+  }
+  return 0;
+}
+static int listTooDeep(CypherExprList *pList, int iDepth){
+  int i;
+  for(i=0; pList && i<pList->nExpr; i++){
+    if( exprTooDeep(pList->apExpr[i], iDepth) ) return 1;
+  }
+  return 0;
+}
+static int clauseTooDeep(CypherClause *c, int iDepth);
+static int exprTooDeep(CypherExpr *e, int iDepth){
+  if( e==0 ) return 0;
+  if( e->eOp==CYPH_EXPR_IS_NULL || e->eOp==CYPH_EXPR_IS_NOT_NULL ){
+    iDepth++;   /* compiled to two levels of SQL, see emitPred() */
+  }
+  if( iDepth>CYPHER_MAX_EXPR_DEPTH ) return 1;
+  return exprTooDeep(e->pLeft, iDepth+1) || exprTooDeep(e->pRight, iDepth+1)
+      || listTooDeep(e->pList, iDepth+1) || patternTooDeep(e->pPattern, iDepth+1)
+      || clauseTooDeep(e->pSub, iDepth+2);
+}
+static int projTooDeep(CypherProjList *pj, int iDepth){
+  int i;
+  if( pj==0 ) return 0;
+  for(i=0; i<pj->nItem; i++){
+    if( pj->apItem[i] && exprTooDeep(pj->apItem[i]->pExpr, iDepth) ) return 1;
+  }
+  return listTooDeep(pj->pOrderBy, iDepth) || exprTooDeep(pj->pSkip, iDepth)
+      || exprTooDeep(pj->pLimit, iDepth) || exprTooDeep(pj->pWhere, iDepth);
+}
+static int setTooDeep(CypherSetItem **a, int n, int iDepth){
+  int i;
+  for(i=0; i<n; i++){
+    if( a[i] && exprTooDeep(a[i]->pValue, iDepth) ) return 1;
+  }
+  return 0;
+}
+static int clauseTooDeep(CypherClause *c, int iDepth){
+  for(; c; c=c->pNext){
+    int i;
+    if( iDepth>CYPHER_MAX_EXPR_DEPTH ) return 1;
+    for(i=0; i<c->nPattern; i++){
+      if( patternTooDeep(c->apPattern[i], iDepth) ) return 1;
+    }
+    if( exprTooDeep(c->pWhere, iDepth) || exprTooDeep(c->pUnwindExpr, iDepth)
+     || projTooDeep(c->pProj, iDepth)
+     || setTooDeep(c->apSet, c->nSet, iDepth)
+     || setTooDeep(c->apOnCreate, c->nOnCreate, iDepth)
+     || setTooDeep(c->apOnMatch, c->nOnMatch, iDepth)
+     || listTooDeep(c->pProcArgs, iDepth) || listTooDeep(c->pDelTargets, iDepth)
+     || clauseTooDeep(c->pSub, iDepth+2) ) return 1;
+  }
+  return 0;
+}
+static void checkDepth(CypherParse *p){
+  if( clauseTooDeep(p->pAst->pFirst, 1) ){
+    cypherParseError(p, "expression nested too deeply");
+  }
 }
 
 int cypherParse(CypherParse *p){
@@ -2233,5 +2614,6 @@ int cypherParse(CypherParse *p){
     cypherParseError(p, "empty Cypher statement");
     return SQLITE_ERROR;
   }
+  if( p->rc==0 ) checkDepth(p);
   return p->rc ? p->rc : SQLITE_OK;
 }

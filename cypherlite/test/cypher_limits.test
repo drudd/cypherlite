@@ -1,0 +1,319 @@
+# 2026 December 5
+#
+# Tests for the limits that keep hostile input from crashing the process:
+# deeply nested queries, deeply nested stored values and durations that
+# do not fit in 64 bits. Each must fail with an error (or give a defined
+# result), never overflow the stack or wrap around.
+#
+# The nested inputs are generated here; the tests that store values run
+# in an in-memory database so they leave test.db as it was.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# Return OPEN repeated n times, then MIDDLE, then CLOSE repeated n times.
+proc nest {open middle close n} {
+  return "[string repeat $open $n]$middle[string repeat $close $n]"
+}
+
+# Return n copies of ITEM joined by SEP.
+proc chain {item sep n} {
+  return [join [lrepeat $n $item] $sep]
+}
+
+set toodeep {1 {SyntaxError: expression nested too deeply}}
+
+# --- Nesting in the parser (CYPHER_MAX_DEPTH = 200) ----------------------------
+# The projection is one level, so 199 parentheses are the most it takes.
+do_execsql_test limits-1.0 "RETURN [nest ( 1 ) 199] AS x" {1}
+do_catchsql_test limits-1.1 "RETURN [nest ( 1 ) 200] AS x" $toodeep
+do_catchsql_test limits-1.2 "RETURN [nest ( 1 ) 100000] AS x" $toodeep
+
+do_execsql_test limits-1.3 "RETURN size([nest {[} 1 {]} 198]) AS x" {1}
+do_catchsql_test limits-1.4 "RETURN [nest {[} 1 {]} 100000] AS x" $toodeep
+do_catchsql_test limits-1.5 "RETURN [nest "\{a: " 1 "\}" 100000] AS x" $toodeep
+do_catchsql_test limits-1.6 "RETURN [nest abs( 1 ) 100000] AS x" $toodeep
+do_catchsql_test limits-1.7 \
+  "RETURN [nest {CASE WHEN true THEN } 1 { END} 100000] AS x" $toodeep
+
+do_execsql_test limits-1.8 "RETURN [string repeat {NOT } 199]true AS x" {false}
+do_catchsql_test limits-1.9 "RETURN [string repeat {NOT } 100000]true AS x" $toodeep
+do_catchsql_test limits-1.10 "RETURN [string repeat {- } 100000]1 AS x" $toodeep
+
+do_catchsql_test limits-1.11 \
+  "[nest "CALL \{ " {RETURN 1 AS x} " \}" 100000] RETURN x" $toodeep
+do_catchsql_test limits-1.12 \
+  "MATCH (n) WHERE n:[nest ( A ) 100000] RETURN n" $toodeep
+do_catchsql_test limits-1.13 \
+  "RETURN 1 IS :: [nest LIST< INTEGER > 100000] AS x" $toodeep
+do_catchsql_test limits-1.14 \
+  "MATCH p = [nest shortestPath( (a)-\[*\]-(b) ) 100000] RETURN p" $toodeep
+
+# --- Depth of the expression tree (CYPHER_MAX_EXPR_DEPTH = 500) ----------------
+# Operator chains parse in a loop but nest in the tree that the translator
+# walks recursively.
+do_execsql_test limits-2.0 "RETURN [chain 1 + 500] AS x" {500}
+do_catchsql_test limits-2.1 "RETURN [chain 1 + 501] AS x" $toodeep
+do_catchsql_test limits-2.2 "RETURN [chain 1 + 100000] AS x" $toodeep
+# IS NULL compiles to two levels of SQL, so it counts as two levels.
+do_execsql_test limits-2.3 "RETURN 1[string repeat { IS NULL} 249] AS x" {false}
+do_catchsql_test limits-2.4 "RETURN 1[string repeat { IS NULL} 250] AS x" $toodeep
+do_catchsql_test limits-2.5 "RETURN 1[string repeat { IS NULL} 100000] AS x" $toodeep
+do_catchsql_test limits-2.6 "WITH \[1\] AS x RETURN x[string repeat {[0]} 100000] AS y" $toodeep
+do_catchsql_test limits-2.7 "WITH {a: 1} AS x RETURN x[string repeat .a 100000] AS y" $toodeep
+do_catchsql_test limits-2.8 "MATCH (n:[chain A & 100000]) RETURN n" $toodeep
+do_catchsql_test limits-2.9 "MATCH (n) WHERE n:[chain A | 100000] RETURN n" $toodeep
+
+# Runs of AND, OR and XOR, and comparison chains (a < b < c is a < b AND
+# b < c), are built as balanced trees, so long ones such as generated OR
+# lists keep working, with the same results.
+foreach n {900 2000 100000} {
+  do_execsql_test limits-2.10.$n "
+    RETURN [chain false { OR } [expr {$n-1}]] OR true AS a,
+           [chain false { OR } [expr {$n-1}]] OR null AS b,
+           [chain true { AND } [expr {$n-1}]] AND null AS c,
+           [chain true { AND } [expr {$n-1}]] AND false AS d,
+           [chain true { XOR } $n] AS e,
+           [chain 1 { < } $n] AS f, [chain 1 { <= } $n] AS g;
+  " [list true {} {} false [expr {$n%2 ? "true" : "false"}] false true]
+}
+set ors {}
+for {set i 0} {$i<900} {incr i} { lappend ors "i = [expr {$i*7}]" }
+do_execsql_test limits-2.11 "
+  UNWIND range(1, 20) AS i WITH i WHERE [join $ors { OR }] RETURN sum(i) AS s;
+" {21}
+
+# A CALL { } body counts as two levels of the tree too.
+proc calls {k inner} {
+  return "[string repeat "CALL \{ " $k]$inner[string repeat " \} RETURN x" $k]"
+}
+do_execsql_test limits-2.12 "[calls 199 {RETURN 1 AS x}]" {1}
+do_execsql_test limits-2.13 "[calls 100 "RETURN 1[string repeat { IS NULL} 149] AS x"]" {false}
+do_catchsql_test limits-2.14 "[calls 100 "RETURN 1[string repeat { IS NULL} 150] AS x"]" $toodeep
+do_execsql_test limits-2.16 "[calls 150 "RETURN [chain 1 + 200] AS x"]" {200}
+do_catchsql_test limits-2.17 "[calls 150 "RETURN [chain 1 + 201] AS x"]" $toodeep
+do_execsql_test limits-2.15 "[calls 50 "RETURN size([nest {[} 1 {]} 148]) AS x"]" {1}
+
+# --- Deeply nested stored values (1000 levels, as SQLite's JSON) -------------
+# Values written with SQL may nest without limit. A list or map nested more
+# than 1000 levels down is not looked into: = and < give null, ORDER BY and
+# min() treat such lists as equal, and valueType() calls them LIST<ANY>.
+set deep [nest {[} {} {]} 100000]
+set deepmap [nest "\{\"a\":" 1 "\}" 100000]
+set setup "
+  .open :memory:
+  CREATE (:D), (:D), (:S), (:E), (:F);
+  UPDATE cypher_nodes SET properties = '{\"p\":$deep,\"m\":$deepmap}'
+    WHERE id IN (1, 2);
+  UPDATE cypher_nodes SET properties = '{\"p\":[nest {[} 1 {]} 500]}' WHERE id = 3;
+  UPDATE cypher_nodes SET properties = '{\"p\":[nest {[} 1 {]} 1000]}' WHERE id = 4;
+  UPDATE cypher_nodes SET properties = '{\"p\":[nest {[} 1 {]} 1001]}' WHERE id = 5;
+"
+do_execsql_test limits-3.0 "$setup
+  MATCH (n:D) RETURN n.p = n.p AS eq, n.p <> n.p AS ne, n.p < n.p AS lt,
+                     n.p IN \[n.p\] AS isin, n.m = n.m AS meq LIMIT 1;
+" {{} {} {} {} {}}
+do_execsql_test limits-3.1 "$setup
+  MATCH (n:D) WITH valueType(n.p) AS t
+  RETURN size(t) - size(replace(t, 'LIST<', 'LIST')) AS lists,
+         t CONTAINS 'LIST<ANY>' AS b LIMIT 1;
+" {1001 true}
+do_execsql_test limits-3.2 "$setup
+  MATCH (n:D) WITH n ORDER BY n.p RETURN count(*) AS c;
+" {2}
+do_execsql_test limits-3.3 "$setup
+  MATCH (n:D) RETURN min(n.p) IS NULL AS a, n.p = \[\[1\]\] AS b LIMIT 1;
+" {false false}
+do_execsql_test limits-3.4 "$setup
+  MATCH (n:D) RETURN n.p IS :: LIST<LIST<ANY>> AS a,
+                     n.p IS :: PROPERTY VALUE AS b LIMIT 1;
+" {true false}
+
+# Within the limit, values compare and are typed as before.
+do_execsql_test limits-3.5 "$setup
+  MATCH (n:S) WITH n, valueType(n.p) AS t
+  RETURN n.p = n.p AS eq, n.p < n.p AS lt, t CONTAINS 'ANY' AS a,
+         t CONTAINS 'LIST<INTEGER NOT NULL>' AS b;
+" {true false false true}
+
+# A list 1000 levels deep is compared in full; at 1001 levels it is not.
+do_execsql_test limits-3.6 "$setup
+  MATCH (e:E), (f:F)
+  RETURN e.p = e.p AS e1, e.p <= e.p AS e2, valueType(e.p) CONTAINS 'ANY' AS e3,
+         f.p = f.p AS f1, f.p <= f.p AS f2, valueType(f.p) CONTAINS 'ANY' AS f3;
+" {true true false {} {} true}
+
+# --- Durations that do not fit in 64 bits -------------------------------------
+foreach {n expr} {
+  1 {duration('P1e300Y')}
+  2 {duration('PnanY')}
+  3 {duration('PinfD')}
+  4 {duration('PT1e30S')}
+} {
+  do_catchsql_test limits-4.$n "RETURN $expr AS d" \
+    {1 {ArgumentError: invalid duration}}
+}
+foreach {n expr} {
+  5 {duration({days: 1e300})}
+  6 {duration({years: 9223372036854775807})}
+  7 {duration({milliseconds: 1e300})}
+  8 {duration({nanoseconds: 1e300})}
+} {
+  do_catchsql_test limits-4.$n "RETURN $expr AS d" \
+    {1 {ArgumentError: duration out of range}}
+}
+foreach {n expr} {
+  9  {duration('PT-9223372036854775000S') - duration('PT10000S')}
+  10 {duration('PT9223372036854775000S') + duration('PT10000S')}
+  11 {duration('P1D') * 1e300}
+  12 {duration('PT0.1S') * 1e300}
+  13 {duration('P1D') / 1e-300}
+  14 {duration('P1D') * 9223372036854775807}
+  15 {date('2020-01-01') + duration('P200000000000Y')}
+  16 {date('2020-01-01') - duration('P5000000000000000D')}
+  17 {localdatetime('2020-01-01T00:00') + duration('PT5000000000000000000S')}
+} {
+  do_catchsql_test limits-4.$n "RETURN $expr AS d" \
+    {1 {ArithmeticError: duration overflow}}
+}
+
+# In range, durations are unchanged.
+do_execsql_test limits-4.20 {
+  RETURN duration('P1Y2M3DT4H5M6.789S') AS a,
+         duration('-P1Y2M3DT4H5M6.789S') * 2.5 AS b,
+         duration({years: 1.5, days: 2.25, hours: 3, milliseconds: 1}) AS c,
+         duration('PT9223372036854775000S') + duration('PT0.999999999S') AS d,
+         date('2020-01-31') + duration('P1M') AS e,
+         date('2020-01-01') + duration('P10000000000Y') AS f;
+} {P1Y2M3DT4H5M6.789S P-2Y-11M-7DT-22H-12M-46.9725S P1Y6M2DT9H0.001S PT2562047788015215H13M4.999999999S 2020-02-29 +10000002020-01-01}
+
+# A time without a date uses only the seconds of a duration modulo a day,
+# and fractions of a second carry into whole seconds, so these fit.
+do_execsql_test limits-4.21 {
+  RETURN localtime('12:00') + duration({years: 100000000000}) AS a,
+         localtime('12:00') + duration('PT2000000000000000000S') AS b,
+         time('12:00+01:00') + duration({months: 2000000000000}) AS c,
+         duration('PT0.5S') * 2e10 AS d,
+         duration('PT0.001S') * 1e13 AS e,
+         duration({milliseconds: 1e13}) AS f,
+         duration({microseconds: 1e16}) AS g;
+} {12:00 15:33:20 12:00+01:00 PT2777777H46M40S PT2777777H46M40S PT2777777H46M40S PT2777777H46M40S}
+
+# --- Linear SQL translation & SQLITE_LIMIT_SQL_LENGTH -------------------------
+# Repeated operands in comprehensions, quantifiers, list conversions, reduce(),
+# CASE, map projections, comparisons, regex, properties(), right(), collect()
+# and ORDER BY are emitted once so generated SQL grows linearly, not 2^n / 3^n.
+
+set q_listcomp "RETURN [nest {[x IN } {[1]} { | x]} 22] AS r"
+do_execsql_test limits-5.0 "
+  SELECT length(cypher_sql('$q_listcomp')) < 8192;
+  $q_listcomp;
+" {1 {[1]}}
+
+set q_quant16 "RETURN [nest {any(x IN [1] WHERE } {x=1} {)} 16] AS r"
+set q_quant12 "RETURN [nest {any(x IN [1] WHERE } {x=1} {)} 12] AS r"
+set q_quant2_16 "RETURN [nest {any(x IN [1, 2] WHERE } {x=1} {)} 16] AS r"
+set q_quant_dup16 "RETURN [nest {any(x IN [} {1} {] WHERE x = 1 AND x = 1)} 16] AS r"
+do_execsql_test limits-5.1 "
+  SELECT length(cypher_sql('$q_quant16')) < 4096,
+         length(cypher_sql('$q_quant2_16')) < 8192,
+         length(cypher_sql('$q_quant_dup16')) < 8192;
+  $q_quant12;
+" {1 1 1 true}
+
+set q_toint "RETURN [nest {toIntegerList(} {[1]} {)} 22] AS r"
+set q_right "RETURN [nest {right(} {'a'} {,1)} 22] AS r"
+set q_props "RETURN [nest {properties(} {{a:1}} {)} 22] AS r"
+set q_cmp   "RETURN [nest {(} 1 { < 2)} 22] AS r"
+set q_regex "RETURN [nest {(} {'a'} { =~ 'a')} 22] AS r"
+set q_red   "RETURN [nest {reduce(a=[1], x IN } {[1]} { | [1])} 22] AS r"
+set q_case  "RETURN [nest {CASE } 1 { WHEN 1 THEN 1 WHEN 2 THEN 2 END} 22] AS r"
+do_execsql_test limits-5.2 "
+  SELECT length(cypher_sql('$q_toint')) < 8192,
+         length(cypher_sql('[string map {' ''} $q_right]')) < 1024,
+         length(cypher_sql('$q_props')) < 1024,
+         length(cypher_sql('$q_cmp')) < 1024,
+         length(cypher_sql('[string map {' ''} $q_regex]')) < 1024,
+         length(cypher_sql('$q_red')) < 10000,
+         length(cypher_sql('$q_case')) < 8192;
+" {1 1 1 1 1 1 1}
+
+do_execsql_test limits-5.3 "
+  $q_toint;
+  $q_right;
+  $q_props;
+  $q_red;
+  $q_case;
+" {{[1]} a {{"a":1}} {[1]} 1}
+
+set q_mapproj "WITH {a: 1} AS m RETURN [nest {properties(} {m {.*, a: 1}} {)} 16] AS r"
+do_execsql_test limits-5.4 "
+  SELECT length(cypher_sql('$q_mapproj')) < 2048;
+  $q_mapproj;
+" {1 {{"a":1}}}
+
+# Translating a query whose SQL would exceed SQLITE_LIMIT_SQL_LENGTH fails
+# during translation with SQLITE_TOOBIG instead of allocating unbounded memory.
+do_catchsql_test limits-5.5 "
+  .open :memory:
+  .limit sql_length 500
+  RETURN [nest {[x IN } {[1]} { | x]} 4] AS r;
+" {1 {SyntaxError: statement too long (18)}}
+
+do_catchsql_test limits-5.6 "
+  .open :memory:
+  .limit sql_length 500
+  SELECT cypher_sql('RETURN [nest {[x IN } {[1]} { | x]} 4] AS r');
+" {1 {SyntaxError: statement too long}}
+
+do_catchsql_test limits-5.7 "
+  .open :memory:
+  .limit sql_length 500
+  CREATE (:N {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8}) RETURN 1;
+" {1 {SyntaxError: statement too long (18)}}
+
+# Non-indexed and indexed comparisons, regex, properties(), right(), collect()
+# and complex ORDER BY keep exact openCypher semantics.
+do_execsql_test limits-5.8 {
+  RETURN right('héllo', 3), right('abc', 0), right('abc', -2), right('abc', 99),
+         right(null, 2), right('abc', null),
+         'abc' =~ 'a.c', 'abc' =~ 'a.', 123 =~ '123', 'a' =~ 123,
+         properties({a: 1, b: null}), properties(null),
+         CASE 2 WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END,
+         CASE 0.0 / 0.0 WHEN 1 THEN 'a' WHEN 0.0 / 0.0 THEN 'b' ELSE 'c' END;
+} {llo {} {} abc {} {} true false {} {} {{"a":1,"b":null}} {} b c}
+
+do_execsql_test limits-5.9 {
+  UNWIND [3, null, 1, 0.0 / 0.0, 2] AS x
+  RETURN collect(x) AS all_vals, collect(DISTINCT x) AS dist_vals;
+} {{[3,1,{"_nan":1},2]} {[3,1,{"_nan":1},2]}}
+
+do_execsql_test limits-5.10 {
+  UNWIND [3, null, 1, 0.0 / 0.0, -2, 'a', false] AS x
+  RETURN valueType(x) ORDER BY coalesce(x, null);
+} {{STRING NOT NULL} {BOOLEAN NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {FLOAT NOT NULL} NULL}
+
+# Nested expressions wrapping bare aggregates (count(*), sum(1)) stay linear
+# and keep exact outer-query aggregation semantics on both empty and non-empty
+# inputs.
+set q_agg_lc   "MATCH (n) RETURN [nest {[x IN } {[count(*)]} { | x]} 16] AS r"
+set q_agg_case "MATCH (n) RETURN [nest {CASE } {count(*)} { WHEN 0 THEN 0 WHEN 3 THEN 3 ELSE -1 END} 16] AS r"
+do_execsql_test limits-5.11 "
+  .open :memory:
+  SELECT length(cypher_sql('$q_agg_lc')) < 8192,
+         length(cypher_sql('$q_agg_case')) < 8192;
+  $q_agg_lc;
+  $q_agg_case;
+  CREATE (:A), (:A), (:A);
+  $q_agg_lc;
+  $q_agg_case;
+" {1 1 {[0]} 0 {[3]} 3}
+
+do_execsql_test limits-5.12 {
+  .open :memory:
+  MATCH (n) RETURN reduce(s = 0, x IN [count(*), sum(1)] | s + x);
+  CREATE (:A), (:A);
+  MATCH (n) RETURN reduce(s = 0, x IN [count(*), sum(1)] | s + x);
+} {0 4}
+
+finish_test

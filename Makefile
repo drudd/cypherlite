@@ -54,7 +54,8 @@ CYPHERLITE_OPTS ?= -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_TRIGGER_DEPTH=100 \
   -DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_STRICT_SUBTYPE=1
 
 CYPHER_NAMES := cypher_tokenize cypher_parse cypher_storage cypher_funcs \
-                cypher_translate cypher_main cypher_regexp cypher_values cypher_temporal
+                cypher_translate cypher_main cypher_regexp cypher_values cypher_temporal \
+                cypher_csv cypher_bfs
 CYPHER_OBJ   := $(addprefix $(CYPHER_BLD)/,$(addsuffix .o,$(CYPHER_NAMES)))
 CYPHER_PIC   := $(addprefix $(CYPHER_BLD)/,$(addsuffix .pic.o,$(CYPHER_NAMES)))
 CYPHER_HDR   := $(CYPHER_SRC)/cypher.h $(CYPHER_SRC)/cypherInt.h
@@ -96,8 +97,10 @@ $(CYPHER_BLD)/cypherlite.o: $(CYPHER_BLD)/cypherlite.c
 $(CYPHER_BLD)/cypherlite.pic.o: $(CYPHER_BLD)/cypherlite.c
 	$(CC_CYPHER) -fPIC -c $< -o $@
 
+# The shell calls cypherliteShellInit() (cypher_shell.c, linked into the
+# shell only) to start up.
 $(CYPHER_BLD)/shell.o: $(CYPHER_BLD)/cypherlite.c
-	$(CC_CYPHER) -c $(SQLITE_BLD)/shell.c -o $@
+	$(CC_CYPHER) -DSQLITE_SHELL_INIT_PROC=cypherliteShellInit -c $(SQLITE_BLD)/shell.c -o $@
 
 $(CYPHER_BLD)/cypher_temporal.o $(CYPHER_BLD)/cypher_temporal.pic.o: $(CYPHER_SRC)/cypher_tzdata.h
 
@@ -107,7 +110,7 @@ $(CYPHER_BLD)/%.o: $(CYPHER_SRC)/%.c $(CYPHER_HDR) $(CYPHER_BLD)/cypherlite.c
 $(CYPHER_BLD)/%.pic.o: $(CYPHER_SRC)/%.c $(CYPHER_HDR) $(CYPHER_BLD)/cypherlite.c
 	$(CC_CYPHER) -fPIC -c $< -o $@
 
-$(CYPHER_BLD)/cypherlite: $(CYPHER_BLD)/shell.o $(CYPHER_BLD)/cypherlite.o $(CYPHER_OBJ)
+$(CYPHER_BLD)/cypherlite: $(CYPHER_BLD)/shell.o $(CYPHER_BLD)/cypher_shell.o $(CYPHER_BLD)/cypherlite.o $(CYPHER_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 $(CYPHER_BLD)/libcypherlite.a: $(CYPHER_BLD)/cypherlite.o $(CYPHER_OBJ)

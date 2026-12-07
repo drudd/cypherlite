@@ -1,5 +1,6 @@
 """Tests for the Python binding: python3 bindings/python/test_cypherlite.py"""
 
+import math
 import os
 import sqlite3
 import sys
@@ -34,6 +35,44 @@ class CypherliteTest(unittest.TestCase):
         self.assertEqual(row["l"], [1, "a", None])
         self.assertEqual(row["m"], {"k": 1.5})
         self.assertIsNone(row["n"])
+
+    def test_nan(self):
+        row = self.db.execute(
+            "RETURN 0.0/0.0 AS x, [1.0, 0.0/0.0] AS xs, {v: sqrt(-1)} AS m, isNaN(0.0/0.0) AS ok")[0]
+        self.assertTrue(math.isnan(row["x"]))
+        self.assertEqual(row["xs"][0], 1.0)
+        self.assertTrue(math.isnan(row["xs"][1]))
+        self.assertTrue(math.isnan(row["m"]["v"]))
+        self.assertIs(row["ok"], True)
+        self.db.execute("CREATE (:Metric {v: 0.0/0.0})")
+        saved = self.db.execute("MATCH (m:Metric) RETURN m.v AS v, isNaN(m.v) AS ok")[0]
+        self.assertTrue(math.isnan(saved["v"]))
+        self.assertIs(saved["ok"], True)
+
+    def test_temporals_and_floats_in_properties(self):
+        # A stored temporal keeps its type and a float keeps every digit.
+        self.db.execute("CREATE (:E {d: date('2026-12-04'), f: 0.1 + 0.2, l: [date('2026-12-05')]})")
+        row = self.db.execute(
+            "MATCH (e:E) RETURN e.d = date('2026-12-04') AS same, e.f AS f, e.l AS l, e AS e")[0]
+        self.assertIs(row["same"], True)
+        self.assertEqual(row["f"], 0.1 + 0.2)
+        self.assertEqual(row["l"], ["2026-12-05"])
+        self.assertEqual(row["e"]["_props"]["d"], "2026-12-04")
+        # Plain SQL sees the stored JSON, whose temporal tags decode to text.
+        props = self.db.execute("SELECT properties FROM cypher_nodes")[0][0]
+        self.assertEqual(props["d"], "2026-12-04")
+        self.assertEqual(props["l"], ["2026-12-05"])
+        self.assertEqual(props["f"], 0.1 + 0.2)
+
+    def test_string_parameter_equality(self):
+        # A string parameter equals only a string, not a boolean or NaN.
+        self.db.execute("CREATE (:V {v: 'true'}), (:V {v: true}), (:V {v: 'NaN'}),"
+                        " (:V {v: 0.0/0.0}), (:V {v: 2}), (:V {v: 2.0})")
+        for p, eq, ne in (("true", 1, 5), ("NaN", 1, 5), (2, 2, 4)):
+            got = self.db.execute("MATCH (n:V) WHERE n.v = $p RETURN count(*)", {"p": p})[0][0]
+            self.assertEqual(got, eq, p)
+            got = self.db.execute("MATCH (n:V) WHERE n.v <> $p RETURN count(*)", {"p": p})[0][0]
+            self.assertEqual(got, ne, p)
 
     def test_nodes(self):
         rows = self.db.execute("CREATE (n:City {name: 'Rome'}) RETURN n")
@@ -101,6 +140,87 @@ class CypherliteTest(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             self.assertEqual(list(pool.map(write_and_read, range(36))), list(range(36)))
+
+
+class LoadCsvTest(unittest.TestCase):
+    """LOAD CSV reads files only from a directory the application names."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = os.path.join(self.tmp.name, "import")
+        os.mkdir(self.dir)
+        with open(os.path.join(self.dir, "people.csv"), "w", newline="") as f:
+            f.write("name,age\nAda,36\n")
+        self.secret = os.path.join(self.tmp.name, "secret.csv")
+        with open(self.secret, "w", newline="") as f:
+            f.write("secret\n")
+        self.saved = os.environ.pop("CYPHERLITE_IMPORT_DIR", None)
+        self.db = cypherlite.connect(":memory:")
+
+    def tearDown(self):
+        self.db.close()
+        if self.saved is not None:
+            os.environ["CYPHERLITE_IMPORT_DIR"] = self.saved
+        self.tmp.cleanup()
+
+    def load(self, url):
+        return [r[0] for r in self.db.execute("LOAD CSV FROM $url AS r RETURN r", {"url": url})]
+
+    def assertDisabled(self):
+        with self.assertRaisesRegex(cypherlite.Error, "^ExternalResourceFailed: LOAD CSV is disabled"):
+            self.load("file:///people.csv")
+
+    def test_set_import_dir(self):
+        self.assertDisabled()
+        self.db.set_import_dir(self.dir)
+        rows = self.db.execute("LOAD CSV WITH HEADERS FROM 'file:///people.csv' AS r RETURN r")
+        self.assertEqual(rows[0]["r"], {"name": "Ada", "age": "36"})
+        self.db.set_import_dir(None)
+        self.assertDisabled()
+        with self.assertRaisesRegex(cypherlite.Error, "not a directory"):
+            self.db.set_import_dir(self.secret)
+
+    def test_bad_directory_fails_closed(self):
+        self.db.set_import_dir(self.dir)
+        self.assertEqual(len(self.load("file:///people.csv")), 2)
+        with self.assertRaisesRegex(cypherlite.Error, "not a directory"):
+            self.db.set_import_dir(os.path.join(self.tmp.name, "missing"))
+        self.assertDisabled()
+
+    def test_closed_connection(self):
+        db = cypherlite.connect(":memory:")
+        db.close()
+        with self.assertRaisesRegex(cypherlite.Error, "connection is closed"):
+            db.set_import_dir(self.dir)
+        # The C function refuses a NULL connection rather than crash.
+        self.assertNotEqual(cypherlite._library().cypherlite_set_import_dir(None, None), 0)
+
+    def test_environment_variable_is_ignored(self):
+        # CYPHERLITE_IMPORT_DIR is for the cypherlite shell only: a program
+        # using the library is not affected by its environment.
+        os.environ["CYPHERLITE_IMPORT_DIR"] = self.dir
+        with cypherlite.connect(":memory:") as db:
+            with self.assertRaisesRegex(cypherlite.Error, "disabled"):
+                db.execute("LOAD CSV FROM 'file:///people.csv' AS r RETURN r")
+
+    def test_no_query_can_enable_it(self):
+        # SQL injected into query text, as by an application that pastes
+        # untrusted input into a query and runs every statement in it.
+        user = ("x'}) RETURN n; SELECT cypher_import_dir('/'); "
+                "LOAD CSV FROM 'file://" + self.secret + "' AS r RETURN r //")
+        with self.assertRaisesRegex(cypherlite.Error, "no such function: cypher_import_dir"):
+            self.db.execute("MATCH (n {name: '" + user + "'}) RETURN n")
+        # Cypher, directly or through the internal cypher_exec() with the
+        # token that EXPLAIN shows.
+        with self.assertRaisesRegex(cypherlite.Error, "Unknown function"):
+            self.db.execute("RETURN cypher_import_dir('/') AS d")
+        plan = self.db.execute("EXPLAIN CREATE (n)")
+        tokens = [r["p4"] for r in plan if r["opcode"] == "String8" and len(str(r["p4"])) == 32]
+        self.assertTrue(tokens, "EXPLAIN shows no cypher_exec token; update this test")
+        for tok in tokens:
+            with self.assertRaises(cypherlite.Error):
+                self.db.execute("RETURN cypher_exec('" + tok + "', \"SELECT cypher_import_dir('/')\") AS r")
+        self.assertDisabled()
 
 
 class SharedFileTest(unittest.TestCase):

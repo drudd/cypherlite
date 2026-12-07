@@ -87,6 +87,7 @@ def _library():
         "sqlite3_bind_text": (ci, [vp, ci, cp, ci, vp]),
         "sqlite3_bind_blob": (ci, [vp, ci, cp, ci, vp]),
         "sqlite3_libversion": (cp, []),
+        "cypherlite_set_import_dir": (ci, [vp, cp]),
     }
     for name, (res, args) in sigs.items():
         fn = getattr(lib, name)
@@ -95,13 +96,27 @@ def _library():
     return lib
 
 
+def _decode_json(obj):
+    if isinstance(obj, dict):
+        if len(obj) == 1 and "_nan" in obj:
+            return float("nan")
+        if len(obj) == 1 and isinstance(obj.get("_temporal"), str):
+            return obj["_temporal"]
+        return {k: _decode_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_decode_json(v) for v in obj]
+    return obj
+
+
 def _decode(text):
-    """JSON text from Cypherlite (lists, maps, nodes, booleans) as Python."""
+    """JSON text from Cypherlite (lists, maps, nodes, booleans, NaN) as Python."""
     if text in ("true", "false"):
         return text == "true"
+    if text == "NaN":
+        return float("nan")
     if text[:1] in ("[", "{"):
         try:
-            return json.loads(text)
+            return _decode_json(json.loads(text))
         except ValueError:
             return text
     return text
@@ -220,6 +235,19 @@ class Connection:
         ptr = lib.sqlite3_column_text(stmt, i)
         text = ctypes.string_at(ptr, lib.sqlite3_column_bytes(stmt, i)).decode("utf-8")
         return _decode(text)
+
+    def set_import_dir(self, path):
+        """Let LOAD CSV read the files in directory `path` on this connection
+        (as file:///name URLs), or turn LOAD CSV off with None. It is off on
+        a new connection, and no query can turn it on. If `path` is not a
+        directory, this raises Error and LOAD CSV is off, whatever directory
+        was set before. (CYPHERLITE_IMPORT_DIR applies to the cypherlite
+        shell only, not to this binding.)"""
+        if not self._db:
+            raise Error("connection is closed")
+        arg = None if path is None else os.fsencode(path)
+        if _library().cypherlite_set_import_dir(self._db, arg) != SQLITE_OK:
+            raise self._error()
 
     def close(self):
         if self._db:

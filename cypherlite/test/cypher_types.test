@@ -141,26 +141,69 @@ do_execsql_test types-6.0 {
   CREATE INDEX item_name FOR (i:Item) ON (i.name);
   CREATE INDEX IF NOT EXISTS item_name FOR (i:Item) ON (i.name);
   SELECT sql FROM sqlite_schema WHERE name = 'item_name';
-} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name'))}}
+} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name')) WHERE cypher_has_label(labels,'Item')}}
 
 do_test types-6.1 {
   set plan [execsql {
     .eqp on
     MATCH (i:Item {name: 'b'}) RETURN i.n;
   }]
-  list [string match {*USING INDEX item_name*} $plan] [lindex $plan end]
-} {1 2}
+  list [string match {*USING INDEX item_name*} $plan] [expr {![string match {*cypher_node_labels*} $plan]}] [lindex $plan end]
+} {1 1 2}
 
 do_execsql_test types-6.2 {
   CREATE INDEX FOR ()-[r:LINK]-() ON (r.weight, r.kind);
   SELECT sql FROM sqlite_schema WHERE name = 'index_LINK_weight_kind';
-} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind'))}}
+} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind')) WHERE type = 'LINK'}}
+
+# Covering type-first relationship lookup index, a node count that reads only
+# cypher_node_labels, and directed relationship indexes.
+do_test types-6.2.1 {
+  set pType [execsql {EXPLAIN QUERY PLAN MATCH (a)-[r:LINK]->(b) RETURN id(a), id(b);}]
+  set pCntN [execsql {EXPLAIN QUERY PLAN MATCH (i:Item) RETURN count(i);}]
+  list [string match {*COVERING INDEX cypher_edges_type*} $pType] \
+       [string match {*cypher_node_labels*} $pCntN] \
+       [string match {*cypher_nodes*} $pCntN]
+} {1 1 0}
+
+do_execsql_test types-6.2.2 {
+  CREATE INDEX vc_out FOR ()-[r:EVENT]->() ON (r.ts);
+  CREATE INDEX vc_in FOR ()<-[r:EVENT]-() ON (r.ts);
+  SELECT sql FROM sqlite_schema WHERE name IN ('vc_out','vc_in') ORDER BY name;
+} {{CREATE INDEX "vc_in" ON cypher_edges(dst,coalesce(cypher_orderkey(cypher_get(properties,'ts')),X'7f'),src,cypher_get(properties,'ts')) WHERE type = 'EVENT'} {CREATE INDEX "vc_out" ON cypher_edges(src,coalesce(cypher_orderkey(cypher_get(properties,'ts')),X'7f'),dst,cypher_get(properties,'ts')) WHERE type = 'EVENT'}}
+
+do_test types-6.2.3 {
+  execsql {
+    CREATE (h:Hub {k: 'h1'}), (a:Leaf {k: 'a'}), (b:Leaf {k: 'b'}), (c:Leaf {k: 'c'}),
+           (h)-[:EVENT {ts: 10}]->(a),
+           (h)-[:EVENT {ts: 30}]->(b),
+           (h)-[:EVENT {ts: 20}]->(c);
+  }
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH (h:Hub)-[r:EVENT]->(x) WHERE id(h) = 1
+    RETURN x.k, r.ts ORDER BY r.ts DESC LIMIT 2;
+  }]
+  set res [execsql {
+    MATCH (h:Hub {k: 'h1'})-[r:EVENT]->(x)
+    RETURN x.k, r.ts ORDER BY r.ts DESC LIMIT 2;
+  }]
+  list [string match {*USING INDEX vc_out*} $plan] [expr {![string match {*TEMP B-TREE*} $plan]}] $res
+} {1 1 {b 30 c 20}}
 
 do_execsql_test types-6.3 {
   CREATE CONSTRAINT item_code FOR (i:Item) REQUIRE i.code IS UNIQUE;
   CREATE (:Item {code: 'X1'});
   CREATE (:Other {code: 'X1'});
 } {}
+
+do_test types-6.3.1 {
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH (i:Item {code: 'X1'}) RETURN i.code;
+  }]
+  list [string match {*USING INDEX item_code*} $plan] [expr {![string match {*cypher_node_labels*} $plan]}]
+} {1 1}
 
 do_catchsql_test types-6.4 {
   CREATE (:Item {code: 'X1'});
@@ -387,5 +430,434 @@ do_execsql_test types-12.7 {
          cypher_cmp(json('[1,20,3.0]'),json('[1,20,3]')),
          cypher_eq(json('[1,-20,30]'),json('[1,-20,3]'));
 } {1 0 0}
+
+# --- Compile-time type errors in quantifiers and list comprehensions -------------
+# % on a variable that iterates over a literal list of strings and booleans
+# fails at translation, so cypher_sql() raises it too.
+do_catchsql_test types-13.0 {
+  RETURN none(x IN ['Clara'] WHERE x % 2 = 0) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.1 {
+  RETURN single(x IN [false, true] WHERE x % 2 = 0) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.2 {
+  RETURN any(x IN ['Clara', 'Bob', 'Dave', 'Alice'] WHERE x % 2 = 0) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.3 {
+  RETURN all(x IN ['a', true] WHERE 2 % x = 1) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.4 {
+  RETURN [x IN ['a'] WHERE x % 2 = 1] AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.5 {
+  RETURN [x IN ['a'] | x % 2] AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.6 {
+  RETURN any(x IN ['a'] WHERE any(y IN [2] WHERE y % x = 1)) AS r;
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+do_catchsql_test types-13.7 {
+  SELECT cypher_sql('RETURN any(x IN [''a''] WHERE x % 2 = 0)');
+} {1 {SyntaxError: InvalidArgumentType: % expects numbers, but `x` is a string or boolean}}
+
+# A list that may hold a number (a number, null or a non-literal element, a
+# parameter, a property) leaves the check to run time.
+do_execsql_test types-13.8 {
+  RETURN any(x IN [1, 2] WHERE x % 2 = 0), [x IN [1.5] | x * 2], none(x IN [] WHERE x % 2 = 0);
+} {true {[3.0]} true}
+
+do_catchsql_test types-13.9 {
+  RETURN any(x IN ['a', 2] WHERE x % 2 = 0) AS r;
+} {1 {TypeError: % expects numbers}}
+
+do_catchsql_test types-13.10 {
+  RETURN any(x IN ['a', null] WHERE x % 2 = 0) AS r;
+} {1 {TypeError: % expects numbers}}
+
+do_catchsql_test types-13.11 {
+  MATCH (i:Item {name: 'a'}) RETURN any(x IN i.tags WHERE x % 2 = 0) AS r;
+} {1 {TypeError: % expects numbers}}
+
+do_execsql_test types-13.12 {
+  SELECT cypher_sql('RETURN any(x IN $p WHERE x % 2 = 0)') IS NOT NULL;
+} {1}
+
+# + concatenates strings; arithmetic on something other than the variable,
+# or on a nested variable that shadows it, is not checked.
+do_execsql_test types-13.13 {
+  RETURN any(x IN ['a'] WHERE x + 'b' = 'ab'),
+         all(x IN ['ab', true] WHERE size(toString(x)) % 2 = 0),
+         any(x IN ['a'] WHERE any(x IN [2] WHERE x % 2 = 0)),
+         [x IN ['a'] | [x IN [3] | x * 2]],
+         [x IN ['a'] | reduce(x = 1, y IN [2, 3] | x * y)];
+} {true true true {[[6]]} {[6]}}
+
+# -, * and / accept strings that hold dates, times and durations, and ^
+# gives null for a string: none of them is rejected.
+do_execsql_test types-13.14 {
+  RETURN any(x IN ['2020-01-01'] WHERE x - duration('P1D') = date('2019-12-31')),
+         [d IN ['P1D', 'P2D'] | d * 2],
+         [d IN ['P2D'] | d / 2],
+         any(x IN ['a', true] WHERE x ^ 2 IS NULL);
+} {true {["P2D","P4D"]} {["P1D"]} true}
+
+# --- Direct list slicing and tail() -----------------------------------------
+# Slicing and tail() call cypher_slice() directly without re-parsing the
+# entire array through json(cypher_list(...)).
+do_execsql_test types-14.0 {
+  SELECT cypher_sql('WITH $xs AS xs RETURN xs[1..4]') NOT LIKE '%json(cypher_list(%',
+         cypher_sql('WITH $xs AS xs RETURN tail(xs)') NOT LIKE '%json(cypher_list(%';
+} {1 1}
+
+do_execsql_test types-14.1 {
+  WITH [10, 20, 30, 40] AS xs
+  RETURN xs[1..3], xs[..2], xs[2..], xs[..], tail(xs), tail(tail(xs)),
+         xs[-3..-1], xs[-10..2], xs[-2..], xs[3..1], xs[0..0], xs[5..10],
+         [][0..2], tail([]);
+} {{[20,30]} {[10,20]} {[30,40]} {[10,20,30,40]} {[20,30,40]} {[30,40]} {[20,30]} {[10,20]} {[30,40]} {[]} {[]} {[]} {[]} {[]}}
+
+do_execsql_test types-14.2 {
+  WITH range(0, 9999) AS xs
+  RETURN xs[5..8], size(tail(xs)), head(tail(xs)), last(tail(xs)),
+         size(xs[9997..]), xs[-2..];
+} {{[5,6,7]} 9999 1 9999 3 {[9998,9999]}}
+
+# Parameterized JSON-array text (compact and with whitespace) slices cleanly
+# and emits compact JSON arrays.
+do_execsql_test types-14.3 {
+  .parameter init
+  REPLACE INTO temp.sqlite_parameters(key, value) VALUES('$xs', ' [ 10 , 20 , 30 , 40 ] ');
+  WITH $xs AS xs
+  RETURN xs[1..3], xs[2..], tail(xs), xs[-3..-1], xs[-2..], xs[0..1];
+} {{[20,30]} {[30,40]} {[20,30,40]} {[20,30]} {[30,40]} {[10]}}
+
+do_execsql_test types-14.4 {
+  .parameter init
+  REPLACE INTO temp.sqlite_parameters(key, value)
+    VALUES('$xs', ' [ {"a": 1, "b": [true, false, null]}, "x\n\u0041", -1.5e+2 ] ');
+  WITH $xs AS xs
+  RETURN size(xs[0..2]), xs[1..3][1], xs[0..1][0].b[1];
+} {2 -150.0 false}
+
+do_execsql_test types-14.5 {
+  WITH [1, 2, 3] AS xs
+  RETURN null[0..2], tail(null), xs[null..2], xs[0..null], xs[null..null],
+         xs[..null], xs[null..];
+} {{} {} {} {} {} {} {}}
+
+# Non-list values and non-integer bounds raise TypeError.
+do_catchsql_test types-14.6 {
+  WITH 123 AS x RETURN x[0..1];
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.7 {
+  WITH 'hello' AS x RETURN x[0..1];
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.8 {
+  WITH {a: 1} AS x RETURN tail(x);
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.9 {
+  WITH true AS x RETURN tail(x);
+} {1 {TypeError: list slicing expects a list}}
+
+do_catchsql_test types-14.10 {
+  WITH [1, 2, 3] AS xs RETURN xs[1.5..2];
+} {1 {TypeError: list slice bounds must be integers}}
+
+do_catchsql_test types-14.11 {
+  WITH [1, 2, 3] AS xs RETURN xs[0..'2'];
+} {1 {TypeError: list slice bounds must be integers}}
+
+# Malformed JSON text that happens to start with '[' is rejected instead of
+# producing invalid JSON with the JSON subtype.
+foreach {id bad} {
+  a {[not json}
+  b {[foo]}
+  c {[1, 2}
+  d {[1, 2,]}
+  e {[1, 2] [3]}
+  f {[01]}
+  g {["\x"]}
+  h {[1,2]extra}
+} {
+  do_catchsql_test types-14.12.$id "
+    SELECT cypher_slice('$bad', 0, 2);
+  " {1 {TypeError: list slicing expects a list}}
+}
+
+do_catchsql_test types-14.13 {
+  SELECT cypher_slice('[bad]', 1);
+} {1 {TypeError: list slicing expects a list}}
+
+# Deeply nested untrusted JSON text stays within CYPHER_JSON_MAX_DEPTH.
+do_catchsql_test types-14.14 "
+  SELECT cypher_slice('[string repeat {[} 1005][string repeat {]} 1005]', 0, 1);
+" {1 {TypeError: list slicing expects a list}}
+
+# --- IEEE-754 NaN support (tagged NaN) --------------------------------------
+# SQLite converts raw IEEE-754 NaN floats to NULL; Cypherlite tags NaN values
+# at runtime and uses {"_nan":1} inside JSON lists, maps and properties.
+
+do_execsql_test types-15.0 {
+  RETURN isNaN(0.0 / 0.0), isNaN(0 / 0.0), isNaN(1.0 % 0.0),
+         isNaN(sqrt(-1)), isNaN(log(-1)), isNaN(acos(2)),
+         isNaN((-1.0) ^ 0.5), isNaN(toFloat('NaN')),
+         isNaN(0.0 / 0.0 + 1), isNaN(1 - 0.0 / 0.0),
+         isNaN((0.0 / 0.0) * 0), isNaN(-(0.0 / 0.0)),
+         isNaN(abs(0.0 / 0.0)), isNaN(sign(0.0 / 0.0)),
+         isNaN(round(0.0 / 0.0)), isNaN(ceil(0.0 / 0.0)),
+         isNaN(floor(0.0 / 0.0)), isNaN(cot(0.0 / 0.0)),
+         isNaN(1.0), isNaN(0), isNaN(null);
+} {true true true true true true true true true true true true true true true true true true false false {}}
+
+do_execsql_test types-15.1 {
+  WITH 0.0 / 0.0 AS n
+  RETURN valueType(n),
+         n IS :: FLOAT,
+         n IS :: FLOAT NOT NULL,
+         n IS :: STRING,
+         n IS :: PROPERTY VALUE,
+         valueType([1.5, n]),
+         [1.5, n] IS :: LIST<FLOAT NOT NULL>,
+         toString(n),
+         toInteger(n),
+         toBooleanOrNull(n),
+         toFloat(n);
+} {{FLOAT NOT NULL} true true false true {LIST<FLOAT NOT NULL> NOT NULL} true NaN {} {} NaN}
+
+do_execsql_test types-15.2 {
+  WITH 0.0 / 0.0 AS n
+  RETURN n = 1, n <> 1,
+         n = 1.0, n <> 1.0,
+         n = n, n <> n,
+         n = 'NaN', n <> 'NaN',
+         n = 'a', n <> 'a',
+         n = null, n <> null,
+         n IN [1, 2], n IN ['NaN'], 'NaN' IN ['NaN'], n IN [n, 1];
+} {false true false true false true false true false true {} {} false false true false}
+
+do_execsql_test types-15.3 {
+  WITH 0.0 / 0.0 AS n
+  RETURN n > 1, n >= 1, n < 1, n <= 1,
+         n > 1.0, n >= 1.0, n < 1.0, n <= 1.0,
+         n > n, n >= n, n < n, n <= n,
+         n > 'a', n >= 'a', n < 'a', n <= 'a',
+         n > null, n < null;
+} {false false false false false false false false false false false false {} {} {} {} {} {}}
+
+do_execsql_test types-15.4 {
+  WITH 0.0 / 0.0 AS n
+  RETURN n STARTS WITH 'N', n ENDS WITH 'N', n CONTAINS 'a',
+         n =~ 'NaN', 'x' + n;
+} {{} {} {} {} xNaN}
+
+do_catchsql_test types-15.5 {
+  RETURN size(0.0 / 0.0);
+} {1 {TypeError: size() expects a string or a list}}
+
+do_catchsql_test types-15.6 {
+  RETURN toBoolean(0.0 / 0.0);
+} {1 {TypeError: toBoolean() cannot convert a float}}
+
+do_catchsql_test types-15.7 {
+  RETURN isEmpty(0.0 / 0.0);
+} {1 {TypeError: isEmpty() expects a list, a map or a string}}
+
+do_execsql_test types-15.8 {
+  UNWIND [1.5, null, 0.0 / 0.0, -2, 'NaN', false] AS x
+  RETURN x ORDER BY x;
+} {NaN false -2 1.5 NaN {}}
+
+do_execsql_test types-15.9 {
+  UNWIND [1.5, null, 0.0 / 0.0, -2, 'NaN', false] AS x
+  RETURN valueType(x) ORDER BY x DESC;
+} {NULL {FLOAT NOT NULL} {FLOAT NOT NULL} {INTEGER NOT NULL} {BOOLEAN NOT NULL} {STRING NOT NULL}}
+
+do_execsql_test types-15.10 {
+  UNWIND [1.0, 0.0 / 0.0, 3.0] AS x
+  RETURN min(x), max(x), isNaN(max(x)), isNaN(stDev(x)), isNaN(stDevP(x)),
+         isNaN(percentileDisc(x, 1.0)), percentileDisc(x, 0.5);
+} {1.0 NaN true true true true 3.0}
+
+do_execsql_test types-15.11 {
+  CREATE (n:NaNBox {x: 0.0 / 0.0, label: 'NaN', xs: [1.0, 0.0 / 0.0]})
+  RETURN isNaN(n.x), valueType(n.x), n.x = 'NaN', n.label = 'NaN',
+         isNaN(n.xs[1]), valueType(n.xs);
+} {true {FLOAT NOT NULL} false true true {LIST<FLOAT NOT NULL> NOT NULL}}
+
+do_execsql_test types-15.12 {
+  MATCH (n:NaNBox)
+  SET n.y = sqrt(-1)
+  RETURN isNaN(n.y), n.y > 0, n.y < 0, n.y = n.x;
+} {true false false false}
+
+do_execsql_test types-15.13 {
+  MATCH (n:NaNBox) WHERE n.x > 0 OR n.x < 0 OR n.x = 0 OR n.x = 'NaN'
+  RETURN count(n);
+} {0}
+
+do_execsql_test types-15.14 {
+  WITH [0.0 / 0.0, 'NaN', 2.0] AS xs
+  WITH [x IN xs | x] AS copy, {a: 0.0 / 0.0, b: 'NaN'} AS m,
+       toFloatList(['1.5', 'NaN', 'bad']) AS fl
+  RETURN isNaN(copy[0]), isNaN(m.a), m.b = 'NaN',
+         isNaN(fl[1]), fl[0], fl[2];
+} {true true true true 1.5 {}}
+
+do_execsql_test types-15.15 {
+  UNWIND [0.0 / 0.0, 1.0, 'NaN'] AS x
+  WITH collect(x) AS c
+  RETURN isNaN(c[0]), c[1], c[2] = 'NaN', valueType(c[0]), valueType(c[2]);
+} {true 1.0 true {FLOAT NOT NULL} {STRING NOT NULL}}
+
+do_catchsql_test types-15.16 {
+  WITH 0.0 / 0.0 AS x DELETE x;
+} {1 {TypeError: DELETE expects a node, relationship or path, but got FLOAT NOT NULL}}
+
+do_execsql_test types-15.17 {
+  MATCH (n:NaNBox) DELETE n;
+} {}
+
+# sum(), avg() and percentileCont() give NaN for a NaN input, and otherwise
+# what SQLite's sum(), avg() and percentile_cont() give.
+do_execsql_test types-16.0 {
+  UNWIND [1.0, 0.0 / 0.0, 3.0] AS x
+  RETURN isNaN(sum(x)), isNaN(avg(x)), percentileCont(x, 0.5),
+         isNaN(percentileCont(x, 1.0)), percentileCont(x, 0.0);
+} {true true 3.0 true 1.0}
+
+do_execsql_test types-16.1 {
+  UNWIND [1, 2, 3, null] AS x
+  RETURN sum(x), avg(x), sum(DISTINCT x % 2), percentileCont(x, 0.25);
+} {6 2.0 1 1.5}
+
+do_execsql_test types-16.2 {
+  MATCH (n:Nothing) RETURN sum(n.v), avg(n.v);
+} {0 {}}
+
+do_catchsql_test types-16.3 {
+  UNWIND [9223372036854775807, 1] AS x RETURN sum(x);
+} {1 {integer overflow}}
+
+# MERGE refuses NaN as it refuses null: the pattern could never match.
+do_catchsql_test types-16.4 {
+  UNWIND [0.0 / 0.0] AS x MERGE (:M {v: x});
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge node using NaN property value for 'v'}}
+
+do_catchsql_test types-16.5 {
+  MERGE (a:A) WITH a, 0.0 / 0.0 AS x MERGE (a)-[:R {w: x}]->(:B);
+} {1 {SemanticError: MergeReadOwnWrites: Cannot merge relationship using NaN property value for 'w'}}
+
+# Lists keep infinities as JSON numbers, as SQLite writes them.
+do_execsql_test types-16.6 {
+  UNWIND [1e308 * 10, -1e308 * 10] AS x
+  WITH collect(x) AS c
+  RETURN c, c[0] > 0, [1e308 * 10, 'a\tb'];
+} {{[9.0e+999,-9.0e+999]} true {[9.0e+999,"a\tb"]}}
+
+# An aggregate in a simple CASE, and reduce() over an aggregate.
+do_execsql_test types-16.7 {
+  UNWIND [1, 2, 3] AS x
+  RETURN CASE count(*) WHEN 3 THEN 'three' WHEN 2 THEN 'two' END,
+         CASE 1 WHEN 1 THEN count(*) WHEN 2 THEN 0 END,
+         reduce(a = 0, y IN collect(x) | a + y);
+} {three 3 6}
+
+# --- Lists, maps and properties keep temporals and floats as they were -----
+# A temporal is stored as {"_temporal":"text"}; a query's result shows it
+# as its text, as before.
+do_execsql_test types-17.0 {
+  CREATE (n:TT {d: date('2020-01-01'), l: [date('2020-01-02'), duration('PT1H')]})
+  RETURN n.d = date('2020-01-01'), n.l[0] = date('2020-01-02'), n.d.year,
+         valueType(n.l[0]), n.l[1] + n.l[1], n.l, properties(n);
+} {true true 2020 {DATE NOT NULL} PT2H {["2020-01-02","PT1H"]} {{"d":"2020-01-01","l":["2020-01-02","PT1H"]}}}
+
+do_execsql_test types-17.0.1 {
+  MATCH (n:TT) RETURN n;
+} {/"_props":\{"d":"2020-01-01","l":\["2020-01-02","PT1H"\]\}/}
+
+do_execsql_test types-17.1 {
+  SELECT properties FROM cypher_nodes WHERE labels = '["TT"]';
+} {{{"d":{"_temporal":"2020-01-01"},"l":[{"_temporal":"2020-01-02"},{"_temporal":"PT1H"}]}}}
+
+# Filtering and sorting temporal properties: by instant, not by text.
+do_execsql_test types-17.2 {
+  CREATE (:TZ {t: time('12:00+01:00'), d: date('2020-01-03')}),
+         (:TZ {t: time('11:30Z'), d: date('2020-01-01')}),
+         (:TZ {t: time('10:00-02:00'), d: '2020-01-02'});
+  MATCH (n:TZ) WITH n ORDER BY n.t RETURN collect(toString(n.t));
+  MATCH (n:TZ) WHERE n.d > date('2020-01-01') RETURN n.d;
+} {{["12:00+01:00","11:30Z","10:00-02:00"]} 2020-01-03}
+
+# A string equals only a string, also through an index on the property.
+do_execsql_test types-17.3 {
+  CREATE (:TS {d: date('2020-01-01'), b: true, n: 1}), (:TS {d: '2020-01-01', b: 'true', n: 2});
+  MATCH (n:TS {d: '2020-01-01'}) RETURN n.n;
+  MATCH (n:TS {b: 'true'}) RETURN n.n;
+  CREATE PROPERTY COLUMN FOR (n) ON (n.d);
+  CREATE INDEX FOR (n:TS) ON (n.d);
+  MATCH (n:TS) WHERE n.d = '2020-01-01' RETURN n.n;
+  MATCH (n:TS) WHERE n.d = date('2020-01-01') RETURN n.n;
+} {2 2 2 1}
+
+# A float keeps every digit, written with the fewest that read back as it.
+do_execsql_test types-17.4 {
+  WITH 0.1 + 0.2 AS f
+  RETURN [f][0] = f, {v: f}.v = f, [f, 0.1, 1.0 / 3, -0.0, 1e21];
+} {true true {[0.30000000000000004,0.1,0.3333333333333333,-0.0,1.0e+21]}}
+
+do_execsql_test types-17.5 {
+  CREATE (n:TF {f: 0.1 + 0.2}) SET n.g = 1.0 / 3
+  RETURN n.f = 0.1 + 0.2, n.g = 1.0 / 3, n.f;
+} {true true 0.30000000000000004}
+
+# Temporals in lists keep their type through list functions.
+do_execsql_test types-17.6 {
+  WITH [date('2020-01-03'), date('2020-01-01')] AS l
+  RETURN head(l) = date('2020-01-03'), last(reverse(l)) = date('2020-01-03'),
+         date('2020-01-01') IN l, '2020-01-01' IN l,
+         [x IN l WHERE x > date('2020-01-02')];
+  UNWIND [date('2020-01-03'), date('2020-01-01')] AS d RETURN min(d) = date('2020-01-01');
+} {true true true false {["2020-01-03"]} true}
+
+# A map with other keys besides _temporal stays a map.
+do_execsql_test types-17.7 {
+  RETURN {_temporal: '2020-01-01', x: 1} AS m, valueType({_temporal: 'x', y: 2}) AS t;
+} {{{"_temporal":"2020-01-01","x":1}} {MAP NOT NULL}}
+
+# Counts stay exact across Cypher and raw SQL writes.
+do_execsql_test types-18.0 {
+  .open :memory:
+  MATCH (n) RETURN count(n);
+  MATCH (n:Doc) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  CREATE (a:Doc {k:1}), (b:Doc:Extra {k:2}), (a)-[:CITES]->(b), (b)-[:LINKS]->(a);
+  MATCH (n) RETURN count(*);
+  MATCH (n:Doc) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(*);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  MATCH (a:Doc {k:1}) SET a:Extra;
+  MATCH (b:Doc {k:2}) REMOVE b:Doc;
+  MATCH (n:Doc) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  UPDATE cypher_edges SET type = 'CITES' WHERE type = 'LINKS';
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  MATCH ()-[r:LINKS]->() RETURN count(r);
+  MATCH (a {k:1}) DETACH DELETE a;
+  MATCH (n) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+} {0 0 0 0 2 2 1 2 1 1 2 2 0 1 1 0 0}
 
 finish_test

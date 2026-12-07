@@ -6,6 +6,7 @@
 #include "sqlite3.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,31 +126,50 @@ void cypherStrInit(CypherStr *p){
 }
 
 static int cypherStrGrow(CypherStr *p, int need){
+  size_t req, nNew, cap;
+  char *zNew;
   if( p->oom ) return 1;
-  if( p->n + need + 1 <= p->nAlloc ) return 0;
-  int nNew = p->nAlloc ? p->nAlloc*2 : 128;
-  while( nNew < p->n + need + 1 ) nNew *= 2;
-  char *zNew = (char*)sqlite3_realloc(p->z, nNew);
+  if( need<0 ) return 1;
+  if( p->nMax>0 && (need>p->nMax || p->n>p->nMax-need) ){
+    p->oom = 2;
+    return 1;
+  }
+  req = (size_t)p->n + (size_t)need + 1;
+  if( req<=(size_t)p->nAlloc ) return 0;
+  cap = p->nMax>0 ? (size_t)p->nMax + 1 : (size_t)INT_MAX;
+  if( req>cap ){ p->oom = p->nMax>0 ? 2 : 1; return 1; }
+  nNew = p->nAlloc ? (size_t)p->nAlloc : 128;
+  while( nNew<req ){
+    if( nNew >= cap/2 ){ nNew = cap; break; }
+    nNew *= 2;
+  }
+  zNew = (char*)sqlite3_realloc(p->z, (int)nNew);
   if( zNew==0 ){ p->oom = 1; return 1; }
   p->z = zNew;
-  p->nAlloc = nNew;
+  p->nAlloc = (int)nNew;
   return 0;
 }
 
 void cypherStrAppend(CypherStr *p, const char *z, int n){
-  if( z==0 ) return;
-  if( n<0 ) n = (int)strlen(z);
+  if( z==0 || p->oom ) return;
+  if( n<0 ){
+    size_t len = strlen(z);
+    if( len>(size_t)INT_MAX ){ p->oom = p->nMax>0 ? 2 : 1; return; }
+    n = (int)len;
+  }
   if( n==0 ) return;
   if( cypherStrGrow(p, n) ) return;
-  memcpy(p->z + p->n, z, n);
+  memcpy(p->z + p->n, z, (size_t)n);
   p->n += n;
   p->z[p->n] = 0;
 }
 
 void cypherStrAppendf(CypherStr *p, const char *zFmt, ...){
   va_list ap;
+  char *z;
+  if( p->oom ) return;
   va_start(ap, zFmt);
-  char *z = sqlite3_vmprintf(zFmt, ap);
+  z = sqlite3_vmprintf(zFmt, ap);
   va_end(ap);
   if( z==0 ){ p->oom = 1; return; }
   cypherStrAppend(p, z, -1);
@@ -181,6 +201,7 @@ void cypherStrFree(CypherStr *p){
   sqlite3_free(p->z);
   p->z = 0;
   p->n = p->nAlloc = 0;
+  p->oom = 0;
 }
 
 /* ----------------------------------------------------------------- */
@@ -255,6 +276,17 @@ static const char *readIdent(const char *z, int *pn){
   return zStart;
 }
 
+/* Like readIdent(), but a `quoted` name is read whole, backticks
+** included, so it never matches a keyword. */
+static const char *readName(const char *z, int *pn){
+  if( z[0]=='`' ){
+    const char *zEnd = strchr(z+1, '`');
+    *pn = zEnd ? (int)(zEnd + 1 - z) : 0;
+    return z;
+  }
+  return readIdent(z, pn);
+}
+
 /*
 ** z points just after a leading WITH. Return 1 if what follows is an SQL
 ** common table expression, "WITH [RECURSIVE] name [(columns)] AS
@@ -319,7 +351,7 @@ int sqlite3CypherSniffDialect(const char *zSql){
     if( n2>0 && icmp(id2,n2,"INDEX") ){
       const char *z3 = skipTriviaForward(z2 + n2);
       int n3;
-      const char *id3 = readIdent(z3, &n3);
+      const char *id3 = readName(z3, &n3);
       if( n3==0 || icmp(id3,n3,"IF") ) return 0;
       z3 = skipTriviaForward(z3 + n3);
       id3 = readIdent(z3, &n3);
@@ -347,6 +379,14 @@ int sqlite3CypherSniffDialect(const char *zSql){
     return 1;
   }
 
+  /* LOAD CSV. SQL has no LOAD statement. */
+  if( icmp(id,n,"LOAD") ){
+    const char *z2 = skipTriviaForward(z + n);
+    int n2;
+    const char *id2 = readIdent(z2, &n2);
+    return n2>0 && icmp(id2,n2,"CSV");
+  }
+
   /* SQL INSERT INTO and INSERT OR stay with SQLite. */
   if( icmp(id,n,"INSERT") ) return skipTriviaForward(z+n)[0]=='(';
 
@@ -364,7 +404,7 @@ int sqlite3CypherSniffDialect(const char *zSql){
         for(k=0; k<6; k++){
           const char *id3;
           z3 = skipTriviaForward(z3);
-          id3 = readIdent(z3, &n3);
+          id3 = readName(z3, &n3);
           if( n3==0 ) return 0;
           if( icmp(id3,n3,"FOR") ) return 1;
           if( icmp(id3,n3,"ON") ) return 0;
@@ -509,9 +549,25 @@ int cypherIsCypherKeyword(const char *z, int n){
 
 static const char zConnKey[] = "org.cypherlite.connection";
 
+void cypherConnClearIdx(CypherConn *pConn){
+  int i;
+  if( pConn==0 ) return;
+  for(i=0; i<pConn->nIdx; i++){
+    sqlite3_free(pConn->aIdx[i].zName);
+    sqlite3_free(pConn->aIdx[i].zScope);
+    sqlite3_free(pConn->aIdx[i].zProp);
+  }
+  sqlite3_free(pConn->aIdx);
+  pConn->aIdx = 0;
+  pConn->nIdx = 0;
+}
+
 static void freeConn(void *p){
   CypherConn *pConn = (CypherConn*)p;
   sqlite3_free(pConn->zPropCols);
+  sqlite3_free(pConn->zSchemaSig);
+  cypherConnClearIdx(pConn);
+  sqlite3_free(pConn->zImportDir);
   sqlite3_free(pConn);
 }
 
@@ -723,6 +779,6 @@ int sqlite3CypherParseOnly(sqlite3 *db, const char *zCypher, char **pzErrOut){
 
 int sqlite3CypherInit(sqlite3 *db){
   int rc = cypherFuncsRegister(db);
-  if( rc!=SQLITE_OK ) return rc;
-  return initConn(db);
+  if( rc==SQLITE_OK ) rc = initConn(db);
+  return rc;
 }

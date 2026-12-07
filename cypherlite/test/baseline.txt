@@ -1,35 +1,43 @@
 # Minimum passing counts per conformance suite. See all.tcl.
-# The TCK and Neo4j manual use randomized fixtures. Their release runs passed
-# 3784 and 778 respectively. Keep the existing margins of six and four.
+# The TCK and Neo4j manual use randomized fixtures. Their latest runs passed
+# 3878 and 804 respectively. Keep the existing margins of six and four.
 opencypher9 245
-tck 3778
+tck 3872
 corpus/antlr-grammars 42
 parse/antlr-grammars 51
-corpus/apache-age 2136
-parse/apache-age 2255
-corpus/cypher-dsl 239
-parse/cypher-dsl 272
-corpus/cypher-language-support 113
-parse/cypher-language-support 176
+# Apache AGE accepts a grouping key such as x.a + x.b reused inside an
+# expression that aggregates (expr.sql:2855) and reusing a relationship
+# variable twice in the same MATCH (cypher_match.sql:405, 564). openCypher
+# rejects them with AmbiguousAggregationExpression (TCK Return6-21) and
+# RelationshipUniquenessViolation (TCK Match3-29).
+corpus/apache-age 2140
+parse/apache-age 2257
+corpus/cypher-dsl 240
+parse/cypher-dsl 273
+corpus/cypher-language-support 117
+parse/cypher-language-support 181
 # Kuzu also accepts labels(relationship). Cypher requires a node for labels().
-corpus/kuzu 3536
-parse/kuzu 5278
-corpus/ldbc-snb-bi 15
-parse/ldbc-snb-bi 23
+corpus/kuzu 3541
+parse/kuzu 5280
+corpus/ldbc-snb-bi 46
+parse/ldbc-snb-bi 54
 corpus/ldbc-snb-interactive-v1 29
 parse/ldbc-snb-interactive-v1 29
 corpus/ldbc-snb-interactive-v2 36
 parse/ldbc-snb-interactive-v2 37
-corpus/libcypher-parser 52
-parse/libcypher-parser 89
-corpus/neo4j-manual 774
+corpus/libcypher-parser 53
+parse/libcypher-parser 90
+corpus/neo4j-manual 800
 corpus/opencypher-front-end 24
-parse/opencypher-front-end 61
-corpus/opencypher-transpiler 71
+parse/opencypher-front-end 62
+# Microsoft openCypherTranspiler binds the same relationship variable across
+# two patterns in one MATCH (LogicalPlannerTest.cs:475). openCypher rejects
+# that with RelationshipUniquenessViolation (TCK Match3-29).
+corpus/opencypher-transpiler 70
 parse/opencypher-transpiler 78
 corpus/pycypher 100
 parse/pycypher 109
 corpus/shopify-cypher-parser 87
 parse/shopify-cypher-parser 88
-corpus/text2cypher 4669
-parse/text2cypher 4674
+corpus/text2cypher 4670
+parse/text2cypher 4675

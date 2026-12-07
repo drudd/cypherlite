@@ -342,6 +342,13 @@ proc values::FromJson {jv} {
     obj {
       set d {}
       foreach {k v} [lindex $jv 1] { dict set d $k $v }
+      if {[dict size $d] == 1 && [dict exists $d _nan]} {
+        return {num NaN}
+      }
+      if {[dict size $d] == 1 && [dict exists $d _temporal]
+          && [lindex [dict get $d _temporal] 0] eq "str"} {
+        return [dict get $d _temporal]
+      }
       if {[dict exists $d _labels] && [dict exists $d _props]} {
         set labels {}
         set lv [dict get $d _labels]
@@ -389,9 +396,11 @@ proc values::FromJsonMap {jv} {
 proc values::equal {a b {unorderedLists 0}} {
   set ta [lindex $a 0]
   set tb [lindex $b 0]
-  # A boolean result column reaches us as the text true/false.
+  # A boolean or NaN result column reaches us as text in .mode json.
   if {$ta eq "bool" && $tb eq "str"} { return [expr {[lindex $b 1] eq ([lindex $a 1] ? "true" : "false")}] }
   if {$ta eq "str" && $tb eq "bool"} { return [expr {[lindex $a 1] eq ([lindex $b 1] ? "true" : "false")}] }
+  if {$ta eq "num" && [lindex $a 1] eq "NaN" && $tb eq "str"} { return [expr {[lindex $b 1] eq "NaN"}] }
+  if {$ta eq "str" && $tb eq "num" && [lindex $b 1] eq "NaN"} { return [expr {[lindex $a 1] eq "NaN"}] }
   if {$ta eq "raw" || $tb eq "raw"} {
     return [expr {[values::display $a] eq [values::display $b]}]
   }

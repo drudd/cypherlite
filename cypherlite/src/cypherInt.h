@@ -42,7 +42,8 @@ struct CypherStr {
   char *z;
   int n;
   int nAlloc;
-  int oom;
+  int nMax;           /* maximum byte length (0 = unlimited) */
+  int oom;            /* 1 = OOM, 2 = exceeded nMax */
 };
 
 void cypherStrInit(CypherStr*);
@@ -72,6 +73,7 @@ void cypherStrFree(CypherStr*);
 #define CYPH_CLAUSE_FOREACH       15  /* FOREACH (zUnwindAlias IN pUnwindExpr | pSub) */
 #define CYPH_CLAUSE_MANDATORY_MATCH 16 /* MANDATORY MATCH: MATCH that fails when a row has no match */
 #define CYPH_CLAUSE_FILTER       17  /* FILTER [WHERE] expression */
+#define CYPH_CLAUSE_LOAD_CSV     18  /* LOAD CSV [WITH HEADERS] FROM pUnwindExpr AS zUnwindAlias */
 
 /*
 ** Expression kinds.
@@ -130,6 +132,7 @@ struct CypherExpr {
   CypherExprList *pList;  /* function args, list elements, map values */
   char **azKeys;          /* for MAP: keys aligned with pList entries */
   CypherPattern *pPattern;/* for PATTERN */
+  CypherClause *pSub;     /* for full EXISTS / COUNT / COLLECT { ... } subqueries */
 };
 
 struct CypherExprList {
@@ -226,9 +229,12 @@ struct CypherClause {
   CypherExpr *pWhere;
   /* RETURN / WITH */
   CypherProjList *pProj;
-  /* UNWIND */
+  /* UNWIND (also FOREACH, and LOAD CSV: the URL and the row variable) */
   CypherExpr *pUnwindExpr;
   char *zUnwindAlias;
+  /* LOAD CSV */
+  int bCsvHeaders;    /* WITH HEADERS was given */
+  char cCsvDelim;     /* FIELDTERMINATOR, ',' by default */
   /* CREATE / MERGE */
   /* (reuses apPattern + nPattern) */
   /* SET */
@@ -248,6 +254,8 @@ struct CypherClause {
   int bProcArgs;      /* ( ) was given (else arguments come from parameters) */
   /* DELETE / DETACH DELETE */
   CypherExprList *pDelTargets;
+  /* where the clause starts in the query text, or NULL */
+  const char *zSrc;
   /* link */
   CypherClause *pNext;
 };
@@ -279,7 +287,38 @@ struct CypherParse {
   CypherToken sNext;       /* one-token lookahead from the lexer */
   int bHaveNext;
   const char *zPrevEnd;    /* end of the last token consumed */
+  int nDepth;              /* current nesting, limited to CYPHER_MAX_DEPTH */
+  int bTooDeep;            /* nDepth went past the limit */
+  int nMaxSql;             /* SQLITE_LIMIT_SQL_LENGTH cap for translated SQL */
 };
+
+/*
+** Nesting limits. The parser recurses once or more per level of nested
+** parentheses, lists, maps, function calls, CASE, label expressions,
+** types and subqueries, using about 1.5 KB of stack per level; past
+** CYPHER_MAX_DEPTH levels a query fails with "SyntaxError: expression
+** nested too deeply" instead of overflowing the stack.
+**
+** Loops such as 1+1+...+1, x IS NULL IS NULL ... and x[0][0]... nest the
+** expression tree without nesting the parser. (Runs of AND, OR and XOR,
+** and comparison chains, are built as balanced trees, so they stay
+** shallow however long they are.) The translator walks the tree
+** recursively and SQLite then compiles SQL nested about as deeply, so a
+** tree may be at most CYPHER_MAX_EXPR_DEPTH deep, a CALL { } or FOREACH
+** body or an IS [NOT] NULL test counting as two levels.
+**
+** Measured on arm64 at -O2, no query within these limits used more than
+** about 350 KB of stack to prepare (parse, translate and compile in
+** SQLite), within the 512 KB that macOS gives secondary threads. That
+** does not cover SQLite's own work on long chains of WITH clauses, which
+** it limits itself (to a few hundred) and which can need more.
+*/
+#ifndef CYPHER_MAX_DEPTH
+# define CYPHER_MAX_DEPTH 200
+#endif
+#ifndef CYPHER_MAX_EXPR_DEPTH
+# define CYPHER_MAX_EXPR_DEPTH 500
+#endif
 
 void *cypherAlloc(CypherParse*, size_t);
 char *cypherStrDup(CypherParse*, const char *z, int n);
@@ -382,6 +421,7 @@ int cypherIsCypherKeyword(const char *z, int n);
 ** success; on error sets p->zErrMsg and returns a non-zero code.
 */
 int cypherParse(CypherParse *p);
+int cypherIsAggName(const char *zName);
 int cypherFiniteFloatLiteral(const char *z);
 int cypherJsonNumber(const char *z, int n, sqlite3_int64 *pInt, double *pReal);
 int cypherIntFloatCompare(sqlite3_int64 i, double r);
@@ -399,11 +439,28 @@ int cypherParseSchema(CypherParse *p, CypherStr *pOut);
 */
 int cypherTranslate(CypherParse *p, CypherStr *pOut);
 int cypherEnsureSchema(sqlite3 *db);
-int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave);
+int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave, int bNeedDel);
 
 /* Most value columns (c0..) a write may use in temp.cypher_rows and
 ** temp.cypher_out; the tables grow as needed (SQLite allows 2000). */
 #define CYPHER_NSLOT 1900
+
+/*
+** Cached metadata for a user-defined index on cypher_nodes or cypher_edges.
+** Refreshed lazily whenever the graph tables' schema changes.
+*/
+#define CYPHER_IDX_NODE_PARTIAL 1  /* ON cypher_nodes(prop) WHERE cypher_has_label(labels,'L') */
+#define CYPHER_IDX_NODE_GLOBAL  2  /* ON cypher_nodes(prop) without WHERE */
+
+typedef struct CypherIdx CypherIdx;
+struct CypherIdx {
+  int eKind;
+  char *zName;
+  char *zScope;       /* label (node partial), or NULL */
+  char *zProp;        /* first indexed property key */
+  int bPropCol;       /* 1 if indexed expression is "prop_<zProp>" */
+  int bUnique;        /* 1 if UNIQUE index */
+};
 
 /*
 ** Per-connection state. Tracks whether the schema has already been
@@ -413,8 +470,12 @@ typedef struct CypherConn CypherConn;
 struct CypherConn {
   int bSchemaReady;
   int bLabelTable;    /* cypher_node_labels exists (see cypher_storage.c) */
-  int iSchemaCookie;  /* schema version that azPropCol was read at */
+  char *zSchemaSig;   /* the graph tables' schema that zPropCols and aIdx were
+                      ** read from (schema_version alone is not enough: a
+                      ** ROLLBACK moves it back, and the next change forward) */
   char *zPropCols;    /* ",n:key,r:key," for each prop_<key> generated column */
+  CypherIdx *aIdx;    /* cached indexes on cypher_nodes and cypher_edges */
+  int nIdx;
   /* Random per-connection token that cypher_exec() requires, so that only
   ** SQL generated by the translator can run a multi-statement write. */
   char zExecToken[33];
@@ -422,7 +483,12 @@ struct CypherConn {
   ** (Julian day milliseconds), so that every statement of the script reads
   ** the same clock, as one Cypher statement should. 0 otherwise. */
   sqlite3_int64 iExecTime;
+  /* The directory LOAD CSV may read files from, as a canonical absolute
+  ** path, or NULL while LOAD CSV is disabled (see cypher_csv.c). */
+  char *zImportDir;
 };
+
+void cypherConnClearIdx(CypherConn *pConn);
 
 /*
 ** Number of SQL statements in zSql, counting ';' terminators outside
@@ -435,14 +501,38 @@ CypherConn *cypherConnGet(sqlite3 *db);
 
 /* Temporal values (cypher_temporal.c). */
 #define CYPHER_TEMPORAL_SUBTYPE 84  /* 'T' */
+#define CYPHER_NAN_SUBTYPE      78  /* 'N' */
+int cypherIsNaN(sqlite3_value *v);
+void cypherResultNaN(sqlite3_context *ctx);
+void cypherResultDouble(sqlite3_context *ctx, double r);
+double cypherQuietNaN(void);
 int cypherTemporalRegister(sqlite3 *db);
 sqlite3_int64 cypherClockMillis(sqlite3_context *ctx, int realtime);
 int cypherIsTemporal(sqlite3_value *v);
 int cypherTemporalRank(sqlite3_value *v);
+int cypherTemporalTextRank(const char *z);
+int cypherTemporalTextRankN(const char *z, int n);
 int cypherTemporalCmp(sqlite3_value *a, sqlite3_value *b, int bEq);
+int cypherTemporalCmpText(const char *za, int na, const char *zb, int nb, int bEq);
 void cypherTemporalSortKey(sqlite3_value *v, sqlite3_str *s);
+void cypherTemporalSortKeyText(const char *z, int n, sqlite3_str *s);
 int cypherTemporalArith(sqlite3_context *ctx, int op, sqlite3_value *a, sqlite3_value *b);
 int cypherTemporalComponent(sqlite3_context *ctx, sqlite3_value *v, const char *zKey);
+
+/* JSON lists and maps keep every value as it was. A float is written with
+** the fewest digits that read back as the same double (cypher_hook.c), and
+** a temporal as {"_temporal":"text"}, as a NaN is {"_nan":1}
+** (cypher_values.c). */
+int cypherJsonReal(double r, char *buf, int nBuf);
+int cypherJsonIsTemporal(const char *z, int n, const char **pz, int *pn);
+char *cypherJsonOut(const char *z, int n, int *pn);
+
+/* LOAD CSV (cypher_csv.c). */
+int cypherCsvRegister(sqlite3 *db);
+int cypherCsvSetImportDir(sqlite3 *db, const char *zDir, char **pzErr);
+
+/* Native bidirectional BFS (cypher_bfs.c). */
+int cypherBfsRegister(sqlite3 *db);
 
 /*
 ** Identifier validator. Cypher allows letters, digits, and underscores

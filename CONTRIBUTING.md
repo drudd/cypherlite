@@ -1,7 +1,8 @@
 # Contributing to Cypherlite
 
 Thank you for helping. This guide covers building, testing, the rules the
-code follows, and how changes and releases are made.
+code follows, and how changes and releases are made. Coding agents: read
+[AGENTS.md](AGENTS.md) too.
 
 ## Building and testing
 
@@ -41,10 +42,13 @@ Pull requests report results without writing to the branch. If GitHub Pages
 publishes that branch's root README, CI requests a rebuild after updating it.
 
 Run `python cypherlite/tool/bench-query.py` to measure list reads and comparisons,
-`WITH DISTINCT`, path lengths, shortest paths and the first graph write on an
-in-memory database. The list comparisons use 32 pairs of 2,048-element lists
-that differ at the first or last element. The path benchmarks use a grid with
-an express edge and three cycles sharing a hub.
+`WITH DISTINCT`, path lengths, shortest paths, deleting nodes through a
+collected list and the first graph write on an in-memory database. The list
+comparisons use 32 pairs of 2,048-element lists that differ at the first or
+last element. The path benchmarks use a grid with an express edge and three
+cycles sharing a hub. The delete collects 2,000 nodes, unwinds the list and
+deletes each node. The relationship benchmarks merge 500 and 2,000 distinct
+edges between two existing nodes and check their count and property checksum.
 To compare builds on the same machine, set `CYPHERLITE_LIB` to each shared
 library's absolute path in turn. The script checks results and reports median
 query times after warm-up.
@@ -126,3 +130,16 @@ The [release workflow](.github/workflows/release.yml) then checks that the
 tag, `VERSION`, `cypher.h` and `CHANGELOG.md` agree, builds the Windows and
 Linux binaries, and publishes them as a GitHub release with the changelog's
 notes for that version and a `SHA256SUMS.txt`.
+
+The README's compliance chart is drawn from
+`docs/diagrams/opencypher-compliance.csv`. In the next pull request after a
+release, or one that changes the TCK result, add a row for it and run
+`python3 cypherlite/tool/plot-compliance.py`.
+
+The performance chart is drawn from `docs/diagrams/performance.csv`, the
+median times of `cypherlite/tool/bench-history.py` for each release, all
+measured on one machine. For a release, build it on that machine, run
+`bench-history.py` with the release's library in `CYPHERLITE_LIB` (three
+runs, taking the median of each workload), add its rows and run
+`python3 cypherlite/tool/plot-performance.py`. On another machine, measure
+every release again, since times from different machines do not compare.

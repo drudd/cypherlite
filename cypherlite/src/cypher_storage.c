@@ -25,8 +25,9 @@ static const char *const kBootstrap[] = {
     "properties TEXT NOT NULL DEFAULT '{}'"
   ")",
 
-  "CREATE INDEX IF NOT EXISTS cypher_edges_src ON cypher_edges(src, type)",
-  "CREATE INDEX IF NOT EXISTS cypher_edges_dst ON cypher_edges(dst, type)",
+  "CREATE INDEX IF NOT EXISTS cypher_edges_src ON cypher_edges(src, type, id, dst)",
+  "CREATE INDEX IF NOT EXISTS cypher_edges_dst ON cypher_edges(dst, type, id, src)",
+  "CREATE INDEX IF NOT EXISTS cypher_edges_type ON cypher_edges(type, src, id, dst)",
 
   "CREATE TABLE IF NOT EXISTS cypher_meta("
     "key TEXT PRIMARY KEY,"
@@ -34,7 +35,7 @@ static const char *const kBootstrap[] = {
   ")",
 
   "INSERT INTO cypher_meta(key,value) VALUES('schema_version','1')"
-  " ON CONFLICT(key) DO UPDATE SET value='1' WHERE CAST(value AS INTEGER)<=2",
+  " ON CONFLICT(key) DO UPDATE SET value='1' WHERE CAST(value AS INTEGER)<=3",
 
   0
 };
@@ -90,7 +91,7 @@ static int queryInt(sqlite3 *db, const char *zSql, int *pValue){
 int cypherEnsureSchema(sqlite3 *db){
   CypherConn *pConn = cypherConnGet(db);
   sqlite3_stmt *pStmt;
-  int rc, i, n, ready = 0, outerWrite = 0;
+  int rc, i, n, ready = 0, outerWrite = 0, bGraph, iOldVer = 0, bHaveLabels = 0;
   if( pConn==0 ) return SQLITE_ERROR;   /* not initialized: see sqlite3CypherTranslate() */
   if( pConn->bSchemaReady ) return SQLITE_OK;
   /* cypher_check() and cypher_sql() may be called by an INSERT or UPDATE.
@@ -108,56 +109,103 @@ int cypherEnsureSchema(sqlite3 *db){
   rc = queryInt(db,
         "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
         " ('cypher_nodes','cypher_edges','cypher_meta',"
-        "  'cypher_edges_src','cypher_edges_dst','cypher_node_labels',"
-        "  'cypher_node_labels_node','cypher_nodes_labels_ins',"
-        "  'cypher_nodes_labels_upd','cypher_nodes_labels_del')", &n);
+        "  'cypher_edges_src','cypher_edges_dst','cypher_edges_type',"
+        "  'cypher_node_labels','cypher_node_labels_node',"
+        "  'cypher_nodes_labels_ins','cypher_nodes_labels_upd',"
+        "  'cypher_nodes_labels_del')", &n);
   if( rc!=SQLITE_OK ) return rc;
-  if( n==10 ){
+  if( n==11 ){
     rc = queryInt(db, "SELECT EXISTS(SELECT 1 FROM cypher_meta"
-        " WHERE key='schema_version' AND CAST(value AS INTEGER)>=2)", &ready);
+        " WHERE key='schema_version' AND CAST(value AS INTEGER)>=3)", &ready);
     if( rc!=SQLITE_OK ) return rc;
   }
-  if( !ready ){
-    /* Publish the label index and its contents together. Older releases
-    ** could leave the table and triggers in place before the backfill. */
-    if( !outerWrite ){
-      rc = sqlite3_exec(db, "SAVEPOINT cypherlite_schema", 0, 0, 0);
-      if( rc!=SQLITE_OK ) return rc;
+  if( ready ){
+    pConn->bSchemaReady = sqlite3_get_autocommit(db) && !outerWrite;
+    pConn->bLabelTable = 1;
+    return SQLITE_OK;
+  }
+
+  rc = queryInt(db, "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
+      " ('cypher_nodes','cypher_edges')", &n);
+  if( rc!=SQLITE_OK ) return rc;
+  bGraph = n==2;
+  if( bGraph ){
+    if( queryInt(db, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='cypher_meta')",
+                 &iOldVer)==SQLITE_OK && iOldVer ){
+      iOldVer = 0;
+      queryInt(db, "SELECT CAST(value AS INTEGER) FROM cypher_meta WHERE key='schema_version'",
+               &iOldVer);
     }
-    for(i=0; rc==SQLITE_OK && kBootstrap[i]; i++){
-      rc = sqlite3_exec(db, kBootstrap[i], 0, 0, 0);
-    }
-    for(i=0; rc==SQLITE_OK && kLabels[i]; i++){
-      rc = sqlite3_exec(db, kLabels[i], 0, 0, 0);
-    }
-    if( rc==SQLITE_OK ){
-      rc = sqlite3_exec(db,
-        "DELETE FROM cypher_node_labels;"
-        "INSERT OR IGNORE INTO cypher_node_labels(label, node_id)"
-        " SELECT j.value, n.id FROM cypher_nodes n, json_each(n.labels) j;"
-        "UPDATE cypher_meta SET value='2' WHERE key='schema_version'"
-        " AND CAST(value AS INTEGER)<2", 0, 0, 0);
-    }
-    if( rc==SQLITE_OK && !outerWrite ){
-      rc = sqlite3_exec(db, "RELEASE cypherlite_schema", 0, 0, 0);
-    }
-    if( rc!=SQLITE_OK ){
-      if( !outerWrite ){
-        sqlite3_exec(db, "ROLLBACK TO cypherlite_schema; RELEASE cypherlite_schema", 0, 0, 0);
+    if( iOldVer>=2 ){
+      int nLblObj = 0;
+      if( queryInt(db,
+            "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
+            " ('cypher_node_labels','cypher_node_labels_node',"
+            "  'cypher_nodes_labels_ins','cypher_nodes_labels_upd',"
+            "  'cypher_nodes_labels_del')", &nLblObj)==SQLITE_OK && nLblObj==5 ){
+        bHaveLabels = 1;
       }
-      /* Read legacy graphs directly from the nodes when an upgrade is
-      ** impossible on this connection. */
-      if( (rc&0xff)!=SQLITE_READONLY ) return rc;
-      if( queryInt(db, "SELECT count(*) FROM main.sqlite_schema WHERE name IN"
-          " ('cypher_nodes','cypher_edges')", &n)!=SQLITE_OK || n!=2 ) return rc;
-    }else{
-      ready = 1;
+    }
+    /* A graph written by an older release reads and writes correctly with
+    ** the indexes it has; only the wider relationship indexes of version 3
+    ** are missing. Inside another statement's write the upgrade would
+    ** belong to that statement, so it waits for a later one. */
+    if( outerWrite ){
+      pConn->bLabelTable = bHaveLabels;
+      return SQLITE_OK;
     }
   }
-  /* An enclosing transaction can still roll back a newly created schema. */
+
+  /* Publish the schema objects and backfills together. */
+  if( !outerWrite ){
+    rc = sqlite3_exec(db, "SAVEPOINT cypherlite_schema", 0, 0, 0);
+    if( rc!=SQLITE_OK ) goto upgrade_failed;
+  }
+  if( rc==SQLITE_OK && bGraph && iOldVer<3 ){
+    /* Version 3 indexes end in id and the other endpoint, so that a scan
+    ** of a node's relationships needs no table lookup. */
+    rc = sqlite3_exec(db,
+      "DROP INDEX IF EXISTS cypher_edges_src;"
+      "DROP INDEX IF EXISTS cypher_edges_dst;", 0, 0, 0);
+  }
+  for(i=0; rc==SQLITE_OK && kBootstrap[i]; i++){
+    rc = sqlite3_exec(db, kBootstrap[i], 0, 0, 0);
+  }
+  for(i=0; rc==SQLITE_OK && kLabels[i]; i++){
+    rc = sqlite3_exec(db, kLabels[i], 0, 0, 0);
+  }
+  if( rc==SQLITE_OK && !bHaveLabels ){
+    rc = sqlite3_exec(db,
+      "DELETE FROM cypher_node_labels;"
+      "INSERT OR IGNORE INTO cypher_node_labels(label, node_id)"
+      " SELECT j.value, n.id FROM cypher_nodes n, json_each(n.labels) j;", 0, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_exec(db,
+      "UPDATE cypher_meta SET value='3' WHERE key='schema_version'"
+      " AND CAST(value AS INTEGER)<3", 0, 0, 0);
+  }
+  if( rc==SQLITE_OK && !outerWrite ){
+    rc = sqlite3_exec(db, "RELEASE cypherlite_schema", 0, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    pConn->bSchemaReady = sqlite3_get_autocommit(db) && !outerWrite;
+    pConn->bLabelTable = 1;
+    return SQLITE_OK;
+  }
+  if( !outerWrite ){
+    sqlite3_exec(db, "ROLLBACK TO cypherlite_schema; RELEASE cypherlite_schema", 0, 0, 0);
+  }
+upgrade_failed:
+  /* A new database must be created; an existing graph is used as it is
+  ** when the upgrade cannot run now: the database is read-only, another
+  ** statement on this connection is reading (SQLITE_LOCKED), or another
+  ** process holds the write lock (SQLITE_BUSY). The upgrade is tried
+  ** again by a later statement, except on a read-only database. */
+  if( !bGraph ) return rc;
+  pConn->bLabelTable = bHaveLabels;
   pConn->bSchemaReady = sqlite3_get_autocommit(db) && !outerWrite
-                     && (ready || sqlite3_db_readonly(db, "main")==1);
-  pConn->bLabelTable = ready;
+                     && sqlite3_db_readonly(db, "main")==1;
   return SQLITE_OK;
 }
 
@@ -203,12 +251,27 @@ static int ensureTable(sqlite3 *db, const char *zTable, const char *zKeyCols, in
   return rc;
 }
 
-int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave){
+int cypherEnsureScratch(sqlite3 *db, int nRowCols, int nOutCols, int nSave, int bNeedDel){
   int i;
   int rc = ensureTable(db, "cypher_rows", "rid INTEGER PRIMARY KEY, g INTEGER",
                        nRowCols<16 ? 16 : nRowCols);
   if( rc==SQLITE_OK ){
     rc = ensureTable(db, "cypher_out", "rid INTEGER PRIMARY KEY", nOutCols<16 ? 16 : nOutCols);
+  }
+  /* temp.cypher_keys: the stored row that sets each target of a SET item,
+  ** looked up by the target's id (see setItems in cypher_translate.c).
+  ** WITHOUT ROWID, so that the key is not the rowid: a slot can hold an id
+  ** that is not an integer (a map shaped like a node, {_labels: [], _id:
+  ** 'x'}), which must match no target rather than fail the query. */
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_exec(db, "CREATE TEMP TABLE IF NOT EXISTS cypher_keys("
+                          "id INTEGER PRIMARY KEY, rid INTEGER) WITHOUT ROWID", 0, 0, 0);
+  }
+  /* temp.cypher_del: distinct (kind, id) targets extracted in one pass for
+  ** DELETE / DETACH DELETE of value expressions (kind 1 = node, 2 = rel). */
+  if( rc==SQLITE_OK && bNeedDel ){
+    rc = sqlite3_exec(db, "CREATE TEMP TABLE IF NOT EXISTS cypher_del("
+                          "kind INTEGER, id INTEGER, PRIMARY KEY(kind, id)) WITHOUT ROWID", 0, 0, 0);
   }
   /* temp.cypher_save1, 2, ...: rows set aside by FOREACH and CALL { } */
   for(i=1; i<=nSave && rc==SQLITE_OK; i++){

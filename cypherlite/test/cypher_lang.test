@@ -171,7 +171,7 @@ do_execsql_test lang-8.0 {
   CREATE PROPERTY COLUMN FOR (n) ON (n.name);
   CREATE INDEX FOR (s:Stop) ON (s.name);
   SELECT sql FROM sqlite_schema WHERE name = 'index_Stop_name';
-} {{CREATE INDEX "index_Stop_name" ON cypher_nodes("prop_name")}}
+} {{CREATE INDEX "index_Stop_name" ON cypher_nodes("prop_name") WHERE cypher_has_label(labels,'Stop')}}
 
 do_test lang-8.1 {
   set plan [execsql {.eqp on

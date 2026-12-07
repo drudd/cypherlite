@@ -1066,8 +1066,9 @@ RETURN meeting.hour AS hour, date(meeting) AS day,
 ╰──────┴────────────┴────────────────────────╯
 ```
 
-Stored in a property, a temporal value is kept as its text, and the
-temporal functions and components still understand it (`n.joined.year`).
+Stored in a property, a list or a map, a temporal value keeps its type: it
+compares and sorts as a date or time, durations add to it, and it has its
+components (`n.joined.year`).
 Use a named zone when a date and time should follow local clock changes.
 For example, `datetime('2024-03-09T12:00[America/New_York]') + duration('P1D')`
 is noon the next day, after the switch to daylight saving time. Adding
@@ -1223,12 +1224,14 @@ MATCH (g:Genre) RETURN count(*) AS genres;
 ╰────────╯
 ```
 
-`MERGE` works on relationships too. File each book under its genre, once:
+`MERGE` files each book under its genre once. The path `p` refers to the
+book and its genre whether the relationship already exists or the query
+creates it. Counting these paths gives the number of books in each genre.
 
 ```cypher
 MATCH (b:Book), (g:Genre) WHERE b.genre = g.name
-MERGE (b)-[:IN_GENRE]->(g)
-RETURN g.name AS genre, count(b) AS books ORDER BY genre;
+MERGE p = (b)-[:IN_GENRE]->(g)
+RETURN g.name AS genre, count(p) AS books ORDER BY genre;
 ```
 
 ```text
@@ -1260,6 +1263,37 @@ RETURN p.name AS reader, average ORDER BY reader;
 │ Cleo   │     4.5 │
 │ Dev    │     3.5 │
 ╰────────┴─────────╯
+```
+
+`EXISTS { ... }`, `COUNT { ... }` and `COLLECT { ... }` evaluate full
+read subqueries (including `WITH`, `UNWIND`, `OPTIONAL MATCH`, `UNION`,
+`ORDER BY`, `LIMIT` and aggregation) as expressions:
+
+```cypher
+MATCH (p:Person)
+WHERE EXISTS {
+  MATCH (p)-[r:READ]->(b:Book)
+  WITH avg(r.rating) AS avg_rating
+  WHERE avg_rating >= 4.5
+  RETURN avg_rating
+}
+RETURN p.name AS reader,
+       COLLECT {
+         MATCH (p)-[r:READ]->(b:Book)
+         WITH b.title AS title, r.rating AS rating
+         ORDER BY rating DESC, title
+         RETURN title
+       } AS books
+ORDER BY reader;
+```
+
+```text
+╭────────┬────────────────────────╮
+│ reader │         books          │
+╞════════╪════════════════════════╡
+│ Ada    │ ["Dune"]               │
+│ Cleo   │ ["Neuromancer","Dune"] │
+╰────────┴────────────────────────╯
 ```
 
 `FOREACH` runs updates for each element of a list. Mark everyone on the
@@ -1593,9 +1627,7 @@ MATCH (p:Person) WHERE p.name = 'Ada' RETURN p.born AS born;
 
 ```text
 QUERY PLAN
-|--SEARCH n1 USING INDEX person_name (<expr>=? AND rowid=?)
-`--LIST SUBQUERY 1
-   `--SEARCH cypher_node_labels USING PRIMARY KEY (label=?)
+`--SEARCH n1 USING INDEX person_name (<expr>=?)
 ╭──────╮
 │ born │
 ╞══════╡
@@ -1607,7 +1639,9 @@ QUERY PLAN
 .eqp off
 ```
 
-The plan also shows how `(p:Person)` is found: through
+`CREATE INDEX FOR (p:Person) ON (p.name)` indexes only `:Person` nodes, so
+SQLite searches `person_name` without reading `cypher_node_labels` first.
+For queries without a property index, `(n:Label)` uses
 `cypher_node_labels`, a table of (label, node) pairs that Cypherlite keeps up
 to date, so that a label alone is enough to find nodes quickly.
 
@@ -1622,13 +1656,13 @@ SELECT cypher_sql('MATCH (b:Book) WHERE b.year < 1900 RETURN b.title') AS sql;
 
 ```text
 sql
-SELECT cypher_get(n1.properties,'title') AS "b.title" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Book')) AND ((cypher_get(n1.properties,'year') < 1900 AND cypher_isnum(cypher_get(n1.properties,'year'))))
+SELECT cypher_get(n1.properties,'title',1) AS "b.title" FROM cypher_nodes n1 WHERE 1 AND (n1.id IN (SELECT node_id FROM cypher_node_labels WHERE label='Book')) AND ((cypher_get(n1.properties,'year') < 1900 AND cypher_isnum(cypher_get(n1.properties,'year'))))
 ```
 
-`b.title` became `cypher_get(properties, 'title')`, `:Book` a lookup in
-`cypher_node_labels`, and `b.year < 1900` a comparison that also checks
-that the year is a number, because in Cypher values of different types
-are not ordered.
+`b.title` became `cypher_get(properties, 'title', 1)` (the `1` marks a
+value the query returns), `:Book` a lookup in `cypher_node_labels`, and
+`b.year < 1900` a comparison that also checks that the year is a number,
+because in Cypher values of different types are not ordered.
 
 A *uniqueness constraint* stops two nodes with the same label from having
 the same value for a property:
@@ -1652,13 +1686,46 @@ Error near line 1: ConstraintVerificationFailed: UNIQUE constraint failed: index
 DROP CONSTRAINT unique_title;
 ```
 
-The relationship table already has indexes on `(src, type)` and `(dst,
-type)`, so following relationships from a known node is fast.
+The relationship table already has indexes on `(src, type)`, `(dst, type)`
+and `(type, src)`, so following relationships from a known node, and finding
+the relationships of one type, is fast. To read a node's relationships in
+the order of a property, index them in one direction:
+
+```cypher
+CREATE INDEX read_rating FOR ()-[r:READ]->() ON (r.rating);
+MATCH (:Person {name: 'Ben'})-[r:READ]->(b)
+RETURN b.title AS book, r.rating AS stars ORDER BY r.rating DESC;
+```
+
+```text
+╭──────┬───────╮
+│ book │ stars │
+╞══════╪═══════╡
+│ Emma │     4 │
+│ Dune │     3 │
+╰──────┴───────╯
+```
+
+Each person's `READ` relationships are now kept in rating order, so when a
+query starts from one node, SQLite reads them already sorted.
+`()<-[r:READ]-()` keeps each book's `READ` relationships in order instead,
+and `()-[r:READ]-()` indexes the rating alone.
+
+`shortestPath()` and `allShortestPaths()` search breadth-first, from both
+ends when both nodes are known, and stop at the first length that connects
+them. A minimum length above 1, properties in the relationship pattern, or a
+`WHERE` that names the path or its relationships decide which paths count,
+so with those Cypherlite walks the paths one by one instead.
 
 For a property you filter on a lot, `CREATE PROPERTY COLUMN FOR (n) ON
 (n.title)` adds a generated column `prop_title` to `cypher_nodes`. Cypherlite
 then compares the column instead of reading the JSON, `CREATE INDEX FOR`
 indexes the column, and plain SQL can use it too.
+
+A quantifier (`all()`, `any()`, `none()`, `single()`) over a literal list of
+up to 8 elements tests each element directly, without building the list as
+JSON, and one over `range(...)` reads the integers as it goes. Either way the
+answer is the same as for any other list.
 
 ## 18. Using Cypherlite from your programs
 
@@ -1744,15 +1811,79 @@ python3 cypherlite/tool/cypher-import.py bookclub.db relationships knows.csv \
 The same pattern works from any program: pass a list of maps as one
 parameter and `UNWIND` it.
 
+### Loading CSV files with LOAD CSV
+
+Cypher's `LOAD CSV` reads a CSV file into rows, one per line. Reading files
+from a query is off by default, because an application may run queries that
+contain untrusted input. For the same reason no SQL or Cypher statement can
+turn it on: the program that opens the database names the directory that
+queries may read from. In the `cypherlite` shell, set the environment
+variable `CYPHERLITE_IMPORT_DIR` when you start it (this also works for the
+Node.js binding, which runs the shell):
+
+```sh
+CYPHERLITE_IMPORT_DIR=/home/me/bookclub-import ./build/cypherlite/cypherlite bookclub.db
+```
+
+Only the shell reads that variable; the library ignores its environment.
+From Python, call `db.set_import_dir("/home/me/bookclub-import")`
+(`set_import_dir(None)` turns it off), and from C,
+`cypherlite_set_import_dir(db, "/home/me/bookclub-import")`, declared in
+`cypherlite/src/cypher.h`. A URL `file:///members.csv` then means
+`/home/me/bookclub-import/members.csv`. Only `file:` URLs are read, and a
+path that leads out of the directory (through `..` or a symbolic link) is
+refused. Given this `members.csv`:
+
+```csv
+name,born,city
+Eva,1993,Lisbon
+Finn,,Oslo
+```
+
+`WITH HEADERS` makes each row a map keyed by the first line:
+
+<!-- not-tested -->
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///members.csv' AS row
+RETURN row.name AS name, row.born AS born, row.city AS city;
+```
+
+```text
+╭──────┬──────┬────────╮
+│ name │ born │  city  │
+╞══════╪══════╪════════╡
+│ Eva  │ 1993 │ Lisbon │
+│ Finn │      │ Oslo   │
+╰──────┴──────┴────────╯
+```
+
+Every value is a string, and an empty field is `null` (a quoted empty field,
+`""`, is the empty string). Convert values as you store them:
+
+<!-- not-tested -->
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///members.csv' AS row
+MERGE (p:Person {name: row.name})
+SET p.born = toInteger(row.born);
+```
+
+Without `WITH HEADERS`, each row is a list of strings, and
+`FIELDTERMINATOR` sets another delimiter, such as `FIELDTERMINATOR '|'` or
+`FIELDTERMINATOR '\t'`. Quoted fields may contain the delimiter, line breaks
+and doubled quotes (`""`), and a UTF-8 byte order mark is skipped.
+`linenumber()`, `file()` and `USING PERIODIC COMMIT` are not supported.
+
 ## 19. What Cypherlite does not support yet
 
 Cypherlite runs every example in the openCypher 9 reference: every clause
 (`MATCH`, `OPTIONAL MATCH`, `MANDATORY MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `UNION`, `CALL { }`,
 `CREATE`, `MERGE` with `ON CREATE`/`ON MATCH`, `SET`, `REMOVE`, `DELETE`,
 `DETACH DELETE`, `FOREACH`), named and shortest paths, list and pattern
-comprehensions, map projections, quantifiers, `reduce`, `EXISTS { }`,
-temporal values, and the string, list, number, statistics and conversion
-functions. The test suites measure exactly how much: run `make test` and open
+comprehensions, map projections, quantifiers, `reduce`, full read subqueries in
+`EXISTS { }`, `COUNT { }` and `COLLECT { }`,
+temporal values, `NaN` (`0.0 / 0.0` stays `NaN` in comparisons, sorting,
+aggregates and stored properties), and the string, list, number, statistics
+and conversion functions. The test suites measure exactly how much: run `make test` and open
 `build/cypherlite/test-report.md`, or see the latest results on the project's
 GitHub Actions page.
 
@@ -1761,9 +1892,7 @@ Notable gaps today:
 | Feature | Status |
 |---------|--------|
 | Procedures that change the graph | a procedure you define is a `SELECT` (see [Your own procedures](#your-own-procedures)), so it can read but not write; the only built-in one that writes is the reference's example `addNodeToIndex()` |
-| `NaN` | SQLite stores NaN as `null` |
 | Some type errors (such as `1 + true` in a few places) | not always raised |
-| `DELETE` of an expression, such as `DELETE nodes(p)[0]` | not supported; `DELETE` takes variables (`FOREACH (n IN nodes(p) \| DELETE n)` works) |
 | Variable-length relationships (`*`) | correct, but they enumerate every path; give an upper bound such as `*1..5` on large, densely connected graphs |
 
 ## 20. Where to go next

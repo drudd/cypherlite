@@ -53,14 +53,28 @@ function sqlLiteral(value) {
   return codes.length ? 'char(' + codes.join(',') + ')' : "''";
 }
 
-/* JSON text from Cypherlite (lists, maps, nodes, booleans) as JavaScript. */
+function decodeJson(obj) {
+  if (Array.isArray(obj)) return obj.map(decodeJson);
+  if (obj !== null && typeof obj === 'object') {
+    const keys = Object.keys(obj);
+    if (keys.length === 1 && keys[0] === '_nan') return NaN;
+    if (keys.length === 1 && keys[0] === '_temporal' && typeof obj._temporal === 'string') return obj._temporal;
+    const out = {};
+    for (const k of keys) out[k] = decodeJson(obj[k]);
+    return out;
+  }
+  return obj;
+}
+
+/* JSON text from Cypherlite (lists, maps, nodes, booleans, NaN) as JavaScript. */
 function decode(value) {
   if (typeof value !== 'string') return value;
   if (value === 'true') return true;
   if (value === 'false') return false;
+  if (value === 'NaN') return NaN;
   const c = value[0];
   if (c === '[' || c === '{') {
-    try { return JSON.parse(value); } catch (e) { return value; }
+    try { return decodeJson(JSON.parse(value)); } catch (e) { return value; }
   }
   return value;
 }
@@ -74,11 +88,23 @@ class Database {
   /* Run one or more statements; return the rows of the last one that
    * returns rows, as objects keyed by column name. */
   query(text, params = {}) {
-    const args = [this.file, '-json', '-bail', '-cmd', '.parameter init'];
+    /* -safe: the shell refuses the SQL functions and dot-commands that
+     * reach outside the database (writefile(), .shell, ATTACH, ...), so
+     * query text, which may be plain SQL, cannot use them either. */
+    const args = [this.file, '-safe', '-json', '-bail', '-cmd', '.parameter init'];
     for (const [name, value] of Object.entries(params)) {
+      /* The name goes into a dot-command as is (the value is encoded), so
+       * a quote in it could end the command early and run SQL. */
+      if (!/^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)$/.test(name)) {
+        throw new CypherliteError(`invalid parameter name: ${JSON.stringify(name)}`);
+      }
       args.push('-cmd', `.parameter set $${name} ${sqlLiteral(value)}`);
     }
-    args.push(text);
+    /* The shell reads an argument that starts with '.' as a dot-command
+     * (.shell runs a program), one that starts with '-' as an option, and
+     * one that names a .sql or .txt file as a script to run. A leading
+     * newline keeps the text a query; SQL and Cypher ignore it. */
+    args.push('\n' + text);
     const r = spawnSync(this.shell, args, { encoding: 'utf8', maxBuffer: 1 << 30 });
     if (r.error) throw r.error;
     if (r.status !== 0) {

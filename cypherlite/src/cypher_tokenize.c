@@ -135,12 +135,17 @@ static int lexParam(CypherParse *p, CypherToken *pOut){
   int iLine = p->iLine;
   int iCol = p->iCol;
   advance(p, 1); /* the $ */
-  if( !(isalpha((unsigned char)p->zCursor[0]) || p->zCursor[0]=='_') ){
+  if( isdigit((unsigned char)p->zCursor[0]) ){
+    do { advance(p, 1); } while( isdigit((unsigned char)p->zCursor[0]) );
+    if( isalpha((unsigned char)p->zCursor[0]) || p->zCursor[0]=='_' ){
+      cypherParseError(p, "invalid numeric parameter name at line %d col %d", iLine, iCol);
+      return -1;
+    }
+  }else if( isalpha((unsigned char)p->zCursor[0]) || p->zCursor[0]=='_' ){
+    do { advance(p, 1); } while( isalnum((unsigned char)p->zCursor[0]) || p->zCursor[0]=='_' );
+  }else{
     cypherParseError(p, "expected parameter name after $ at line %d col %d", iLine, iCol);
     return -1;
-  }
-  while( isalnum((unsigned char)p->zCursor[0]) || p->zCursor[0]=='_' ){
-    advance(p, 1);
   }
   pOut->z = zStart;
   pOut->n = (int)(p->zCursor - zStart);

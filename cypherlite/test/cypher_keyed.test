@@ -1,0 +1,196 @@
+# 2026 December 6
+#
+# Tests for keyed node lookups. A node pattern whose property value changes
+# from row to row, such as UNWIND ... MERGE (n:L {k: x}) or
+# UNWIND ... MATCH (n:L {k: x}), is matched by joining the candidate nodes
+# on cypher_eqkey() of that property, so each row looks its node up instead
+# of reading every node. The key must be equal for every pair of values that
+# Cypher calls equal, so these tests cover the cases where Cypher equality
+# differs from SQL's: 1 and 1.0, escaped strings, booleans, lists, temporal
+# values, large integers and null.
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+
+# --- The lookup is keyed --------------------------------------------------------------------
+do_test keyed-1.0 {
+  set sql [execsql {SELECT cypher_sql('UNWIND [1, 2] AS x MATCH (n:K {v: x}) RETURN n.v');}]
+  string match {*CROSS JOIN (SELECT*cypher_eqkey(cypher_get(*'v'))*CROSS JOIN cypher_nodes*} $sql
+} {1}
+
+do_test keyed-1.1 {
+  set sql [execsql {SELECT cypher_sql('UNWIND [1, 2] AS x MERGE (n:K {v: x}) RETURN n.v');}]
+  # the create step and the match step both use the key
+  regexp -all {cypher_eqkey\(cypher_get} $sql
+} {2}
+
+# A literal or a parameter needs no key, and a longer pattern is reached
+# from its other nodes.
+do_test keyed-1.2 {
+  set a [execsql {SELECT cypher_sql('MATCH (n:K {v: 1}) RETURN n.v');}]
+  set b [execsql {SELECT cypher_sql('MATCH (a:K)-[:R]->(b:K {v: a.v}) RETURN b.v');}]
+  list [string match {*cypher_eqkey*} $a] [string match {*cypher_eqkey*} $b]
+} {0 0}
+
+# The rows look their keys up in an automatic index.
+do_test keyed-1.3 {
+  set plan [execsql {EXPLAIN QUERY PLAN UNWIND [1, 2] AS x MATCH (n:K {v: x}) RETURN n.v;}]
+  string match {*AUTOMATIC*INDEX*} $plan
+} {1}
+
+# --- Equality as Cypher defines it ----------------------------------------------------------
+do_execsql_test keyed-2.0 {
+  CREATE (:K {v: 1}), (:K {v: 2.5}), (:K {v: '1'}), (:K {v: true}),
+         (:K {v: 'a"b\tc'}), (:K {v: [1, 2]}), (:K {v: 9007199254740993}),
+         (:K {v: date('2020-01-01')});
+} {}
+
+# 1 and 1.0 are equal; the string '1' and true are not.
+do_execsql_test keyed-2.1 {
+  UNWIND [1, 1.0, 2.5, 2] AS x MATCH (n:K {v: x}) RETURN x, n.v ORDER BY x, n.v;
+} {1 1 1.0 1 2.5 2.5}
+
+do_execsql_test keyed-2.2 {
+  UNWIND ['1', 'a"b\tc', 'a"b'] AS x MATCH (n:K {v: x}) RETURN n.v ORDER BY n.v;
+} {1 {a"b	c}}
+
+do_execsql_test keyed-2.3 {
+  UNWIND [true, false] AS x MATCH (n:K {v: x}) RETURN n.v;
+} {true}
+
+# true and 1 share no node: the boolean meets the boolean, 1 the number.
+do_execsql_test keyed-2.3.1 {
+  UNWIND [true, 1] AS x MATCH (n:K {v: x}) RETURN valueType(n.v) ORDER BY valueType(n.v);
+} {{BOOLEAN NOT NULL} {INTEGER NOT NULL}}
+
+# Lists are equal element by element, with numbers compared as numbers.
+do_execsql_test keyed-2.4 {
+  UNWIND [[1, 2], [1.0, 2.0], [2, 1], [1]] AS x MATCH (n:K {v: x}) RETURN count(*);
+} {2}
+
+# Whatever the kinds, the keyed form finds what an equality in WHERE finds.
+do_test keyed-2.5 {
+  set xs {[date('2020-01-01'), '2020-01-01', 1, 1.0, '1', true, [1, 2], [1.0, 2],
+           null, 2.5, 'a"b\tc', 9007199254740992]}
+  set a [execsql "UNWIND $xs AS x MATCH (n:K {v: x}) RETURN count(*);"]
+  set b [execsql "UNWIND $xs AS x MATCH (n:K) WHERE n.v = x RETURN count(*);"]
+  list [expr {$a == $b}] $a
+} {1 9}
+
+# 2^53 and 2^53 + 1 round to the same float, so they share a key; equality
+# still tells them apart.
+do_execsql_test keyed-2.6 {
+  UNWIND [9007199254740992, 9007199254740993, 9007199254740994] AS x
+  MATCH (n:K {v: x}) RETURN x;
+} {9007199254740993}
+
+do_execsql_test keyed-2.7 {
+  UNWIND [null, 3] AS x MATCH (n:K {v: x}) RETURN count(*);
+} {0}
+
+# Without a label, every node is a candidate.
+do_execsql_test keyed-2.8 {
+  UNWIND [2.5] AS x MATCH (n {v: x}) RETURN labels(n);
+} {{["K"]}}
+
+# --- MERGE ----------------------------------------------------------------------------------
+# Rows that want the same node share one; an existing node is matched.
+do_execsql_test keyed-3.0 {
+  UNWIND [5, 5, 6, 1, 1.0] AS x MERGE (n:K {v: x}) RETURN x, n.v ORDER BY x, n.v;
+} {1 1 1.0 1 5 5 5 5 6 6}
+
+do_execsql_test keyed-3.1 {
+  MATCH (n:K) WHERE n.v IN [1, 5, 6] RETURN n.v, count(*) ORDER BY n.v;
+} {1 1 5 1 6 1}
+
+# Two nodes with the same key both match.
+do_execsql_test keyed-3.2 {
+  CREATE (:D {v: 7}), (:D {v: 7});
+  UNWIND [7] AS x MERGE (n:D {v: x}) RETURN count(*);
+} {2}
+
+# A literal property and a row value together.
+do_execsql_test keyed-3.3 {
+  UNWIND [1, 2, 2] AS x MERGE (n:E {t: 'a', v: x})
+  ON CREATE SET n.created = true
+  RETURN x, n.created ORDER BY x;
+} {1 true 2 true 2 true}
+
+do_execsql_test keyed-3.4 {
+  UNWIND [2, 3] AS x MERGE (n:E {t: 'a', v: x})
+  ON CREATE SET n.created = 'later'
+  ON MATCH SET n.matched = true
+  RETURN x, n.created, n.matched ORDER BY x;
+} {2 true true 3 later {}}
+
+do_execsql_test keyed-3.5 {
+  MATCH (n:E) RETURN count(*);
+} {3}
+
+# --- OPTIONAL MATCH and relationships between merged nodes ---------------------------------
+do_execsql_test keyed-4.0 {
+  UNWIND [1, 99] AS x OPTIONAL MATCH (n:K {v: x}) RETURN x, n IS NULL ORDER BY x;
+} {1 false 99 true}
+
+# Rows that would create the same relationship create it once.
+do_execsql_test keyed-4.1 {
+  UNWIND range(1, 4) AS i CREATE (:R {k: i});
+  UNWIND [1, 1, 2, 3, 3] AS i MATCH (a:R {k: i}), (b:R {k: i + 1})
+  MERGE (a)-[r:NEXT]->(b)
+  RETURN i ORDER BY i;
+} {1 1 2 3 3}
+
+do_execsql_test keyed-4.2 {
+  MATCH (a:R)-[r:NEXT]->(b:R) RETURN a.k, b.k ORDER BY a.k;
+} {1 2 2 3 3 4}
+
+do_execsql_test keyed-4.3 {
+  UNWIND [1, 1, 2] AS i MATCH (a:R {k: i}), (b:R {k: i + 1})
+  MERGE (a)-[r:NEXT]->(b)
+  RETURN count(DISTINCT id(r));
+} {2}
+
+do_execsql_test keyed-4.4 {
+  MATCH ()-[r:NEXT]->() RETURN count(*);
+} {3}
+
+# --- Persistent-index batch MATCH / MERGE --------------------------------------------------
+# When a declared index covers the lookup property, UNWIND ... MATCH and
+# UNWIND ... MERGE probe the persistent index directly instead of building an
+# automatic temporary index over every node with the label, while keeping exact
+# Cypher equality semantics across numbers, booleans, lists, dates, and null.
+do_test keyed-5.0 {
+  execsql {CREATE INDEX k_v FOR (n:K) ON (n.v);}
+  set plan [execsql {EXPLAIN QUERY PLAN UNWIND [1, 2] AS x MATCH (n:K {v: x}) RETURN n.v;}]
+  list [string match {*USING INDEX k_v*} $plan] [expr {![string match {*AUTOMATIC*INDEX*} $plan]}]
+} {1 1}
+
+do_test keyed-5.1 {
+  set xs {[date('2020-01-01'), '2020-01-01', 1, 1.0, '1', true, [1, 2], [1.0, 2],
+           null, 2.5, 'a"b\tc', 9007199254740992, 9007199254740993, 0.0/0.0]}
+  set a [execsql "UNWIND $xs AS x MATCH (n:K {v: x}) RETURN count(*);"]
+  set b [execsql "UNWIND $xs AS x MATCH (n:K) WHERE n.v = x RETURN count(*);"]
+  list [expr {$a == $b}] $a
+} {1 10}
+
+do_execsql_test keyed-5.2 {
+  UNWIND [true, 'true', 1, 1.0, [1.0, 2.0], null] AS x
+  MATCH (n:K {v: x}) RETURN valueType(n.v) ORDER BY valueType(n.v);
+} {{BOOLEAN NOT NULL} {INTEGER NOT NULL} {INTEGER NOT NULL} {LIST<INTEGER NOT NULL> NOT NULL}}
+
+do_execsql_test keyed-5.3 {
+  UNWIND [10, 10, 11, 1, 1.0] AS x
+  MERGE (n:K {v: x})
+  ON CREATE SET n.made = true
+  RETURN x, n.made ORDER BY x;
+} {1 {} 1.0 {} 10 true 10 true 11 true}
+
+do_execsql_test keyed-5.4 {
+  MATCH (n:K) WHERE n.v IN [10, 11] RETURN n.v, count(*) ORDER BY n.v;
+} {10 1 11 1}
+
+do_execsql_test keyed-5.5 {
+  DROP INDEX k_v;
+} {}
+
+finish_test

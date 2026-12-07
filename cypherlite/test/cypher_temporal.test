@@ -263,4 +263,22 @@ do_catchsql_test temporal-8.10 {
   RETURN duration.inSeconds(date('1600-01-01'),date('2500-01-01')).nanoseconds;
 } {1 {ArgumentError: duration nanoseconds out of range}}
 
+# A literal list may read the outer row. Its temporal values stay typed,
+# even alongside strings with the same spelling and JSON values.
+do_execsql_test temporal-9.0 {
+  UNWIND [1,2] AS d
+  UNWIND [duration({days:d}), 'P1D', true, {v:d}, [d], null] AS x
+  RETURN x IS :: DURATION NOT NULL, x IS :: STRING NOT NULL, x;
+} {true false P1D false true P1D false false true false false {{"v":1}} false false {[1]} false false {}
+   true false P2D false true P1D false false true false false {{"v":2}} false false {[2]} false false {}}
+
+do_execsql_test temporal-9.1 {
+  WITH date('2024-02-29') AS d UNWIND [d, d + duration('P1D')] AS x
+  WITH x ORDER BY x DESC RETURN x IS :: DATE, x;
+} {true 2024-03-01 true 2024-02-29}
+
+do_execsql_test temporal-9.2 {
+  UNWIND [1.0e16, 1.0, -1.0e16] AS x RETURN sum(x), avg(x)>0;
+} {1.0 true}
+
 finish_test
