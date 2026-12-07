@@ -11,6 +11,17 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Fixed
+
+- `id(n) = expression` scanned every node or relationship for each row,
+  unless the expression was a literal or a parameter, and with two such
+  patterns it scanned every pair of nodes. It now finds the row by its id:
+  over 1,000 nodes, `UNWIND range(0, 199) AS i MATCH (a), (b) WHERE id(a) =
+  i % 1000 + 1 AND id(b) = (i * 7) % 1000 + 1` takes 0.14 ms instead of
+  12 s, and over 100,000 nodes, `UNWIND` of 1,000 ids with `MATCH (n) WHERE
+  id(n) = x` takes 0.31 ms instead of 3.7 s. `id(a) = id(b)` compares the
+  two ids directly.
+
 ## [0.4.0] - 2026-12-06
 
 Official M23 compatibility increases from 3,861 to 3,878 of 3,897 scenarios
