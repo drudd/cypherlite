@@ -516,4 +516,43 @@ do_execsql_test query-18.19 {
          cypher_sql('RETURN any(x IN range(1, 100) WHERE x = 50)') NOT LIKE '%json_each%';
 } {1 1 1}
 
+# id(n) = expression finds the row by its id, and is true, false or null as
+# Cypher equality is: 1.0 equals id 1; a string, boolean, list, map or NaN
+# equals no id; null gives null, so NOT keeps no row for it.
+do_execsql_test query-19.0 {
+  .open :memory:
+  CREATE (:N {k: 1})-[:R {w: 1}]->(:N {k: 2}), (:N {k: 3});
+  UNWIND range(0, 9) AS i
+  WITH i, [1, 2, 1.0, 2.5, '1', true, null, [1], 0.0/0.0, {a: 1}][i] AS x
+  MATCH (n) WHERE id(n) = x RETURN i, n.k ORDER BY i;
+} {0 1 1 2 2 1}
+
+do_execsql_test query-19.1 {
+  .open :memory:
+  CREATE (:N {k: 1})-[:R {w: 1}]->(:N {k: 2}), (:N {k: 3});
+  UNWIND range(0, 9) AS i
+  WITH i, [1, 2, 1.0, 2.5, '1', true, null, [1], 0.0/0.0, {a: 1}][i] AS x
+  MATCH (n) WHERE NOT id(n) = x RETURN i, count(*) ORDER BY i;
+} {0 2 1 2 2 2 3 3 4 3 5 3 7 3 8 3 9 3}
+
+do_execsql_test query-19.2 {
+  .open :memory:
+  CREATE (:N {k: 1})-[:R {w: 1}]->(:N {k: 2}), (:N {k: 3});
+  UNWIND [1, 2] AS x MATCH ()-[r]->() WHERE id(r) = x RETURN x, r.w;
+  MATCH (a), (b) WHERE id(b) = id(a) + 1 RETURN a.k, b.k ORDER BY a.k;
+  MATCH (a:N {k: 1}) OPTIONAL MATCH (a)-[:NONE]->(b)
+  WITH b MATCH (c) WHERE id(c) = id(b) RETURN count(*);
+  MATCH (n) RETURN id(n) = 1.0 ORDER BY id(n);
+} {1 1 1 2 2 3 0 true false false}
+
+# Each row of the UNWIND looks both nodes up instead of scanning every pair.
+do_test query-19.3 {
+  set q {UNWIND range(0, 199) AS i MATCH (a), (b)
+         WHERE id(a) = i % 3 + 1 AND id(b) = (i * 7) % 3 + 1 RETURN count(*);}
+  set plan [execsql "EXPLAIN QUERY PLAN $q"]
+  list [regexp {SCAN n[0-9]} $plan] \
+       [llength [regexp -all -inline {USING INTEGER PRIMARY KEY} $plan]] \
+       [execsql $q]
+} {0 2 200}
+
 finish_test

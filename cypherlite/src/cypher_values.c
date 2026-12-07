@@ -1464,6 +1464,25 @@ static void fnEq(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   if( r>=0 ) sqlite3_result_int(ctx, r);
 }
 
+/* cypher_idkey(X): the key that id(n) = X compares with n.id, so that
+** SQLite can find the row by its rowid. An integer or a float (1.0 equals
+** id 1) stays as it is and null stays null; anything else, NaN included,
+** becomes 0.5, which equals no id. n.id = cypher_idkey(X) is therefore
+** true, false or null exactly when cypher_eq(n.id, X) is. */
+static void fnIdKey(sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  CVal a;
+  (void)argc;
+  cvFromValue(&a, argv[0]);
+  if( a.k==K_NULL ) return;
+  if( a.k==K_NUM && a.bInt ){
+    sqlite3_result_int64(ctx, a.i);
+  }else if( a.k==K_NUM && a.r==a.r ){
+    sqlite3_result_double(ctx, a.r);
+  }else{
+    sqlite3_result_double(ctx, 0.5);
+  }
+}
+
 static void fnCmp(sqlite3_context *ctx, int argc, sqlite3_value **argv){
   CVal a, b;
   int r;
@@ -2876,6 +2895,7 @@ int cypherValuesRegister(sqlite3 *db){
     { "cypher_bool",     1, DET|SQLITE_RESULT_SUBTYPE, fnBool },
     { "cypher_truthy",   1, DET, fnTruthy },
     { "cypher_eq",       2, DET|SQLITE_SUBTYPE, fnEq },
+    { "cypher_idkey",    1, DET|SQLITE_SUBTYPE, fnIdKey },
     { "cypher_cmp",      2, DET|SQLITE_SUBTYPE, fnCmp },
     { "cypher_cmp",      3, DET|SQLITE_SUBTYPE, fnCmp },
     { "cypher_isnum",    1, DET|SQLITE_SUBTYPE, fnIsNum },
