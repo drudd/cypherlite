@@ -11,8 +11,12 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 Official M23 compatibility increases from 3,861 to 3,878 of 3,897 scenarios
-(99.5%).
+(99.5%). The Neo4j manual suite reproduces the results of 804 of 1,369
+examples (58.7%). Temporal properties are stored in a new form (see
+Changed); a database written by an earlier version still reads as before.
 
 ### Added
 
@@ -24,11 +28,11 @@ Official M23 compatibility increases from 3,861 to 3,878 of 3,897 scenarios
 - A quantifier over a literal list of up to 8 elements, also one named in
   `WITH`, tests each element directly instead of building the list as JSON
   and reading it back with `json_each()`, with the same answer as for a
-  longer list. A quantifier over `range(...)`
-  streams its integers, and arithmetic on two integers skips the checks for
-  other types. `any()` over 100,000 three-element lists takes 58 ms instead
-  of 200 ms, `any()` over a literal list on 100,000 rows 51 ms instead of
-  167 ms, and `any()` over `range(1, 100000)` 20 ms instead of 33 ms.
+  longer list. A quantifier over `range(...)` streams its integers, and
+  arithmetic on two integers skips the checks for other types. `any()`
+  over 100,000 three-element lists takes 58 ms instead of 200 ms, `any()`
+  over a literal list on 100,000 rows 51 ms instead of 167 ms, and `any()`
+  over `range(1, 100000)` 20 ms instead of 33 ms.
 - In the JSON of properties, lists and maps a temporal is stored as
   `{"_temporal":"2026-12-04"}`, as a NaN is `{"_nan":1}`, and a float with
   as many digits as it needs. A query's result still shows a temporal as its
@@ -360,7 +364,8 @@ The first release: SQLite 3.54.0 with openCypher queries.
   README, the openCypher 9 examples, the openCypher TCK, and a corpus of
   about 16,000 queries from 15 other projects, reported by query category.
 
-[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/faridani/cypherlite/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/faridani/cypherlite/releases/tag/v0.4.0
 [0.3.1]: https://github.com/faridani/cypherlite/releases/tag/v0.3.1
 [0.3.0]: https://github.com/faridani/cypherlite/releases/tag/v0.3.0
 [0.2.0]: https://github.com/faridani/cypherlite/releases/tag/v0.2.0
