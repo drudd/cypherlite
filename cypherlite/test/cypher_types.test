@@ -141,26 +141,69 @@ do_execsql_test types-6.0 {
   CREATE INDEX item_name FOR (i:Item) ON (i.name);
   CREATE INDEX IF NOT EXISTS item_name FOR (i:Item) ON (i.name);
   SELECT sql FROM sqlite_schema WHERE name = 'item_name';
-} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name'))}}
+} {{CREATE INDEX "item_name" ON cypher_nodes(cypher_get(properties,'name')) WHERE cypher_has_label(labels,'Item')}}
 
 do_test types-6.1 {
   set plan [execsql {
     .eqp on
     MATCH (i:Item {name: 'b'}) RETURN i.n;
   }]
-  list [string match {*USING INDEX item_name*} $plan] [lindex $plan end]
-} {1 2}
+  list [string match {*USING INDEX item_name*} $plan] [expr {![string match {*cypher_node_labels*} $plan]}] [lindex $plan end]
+} {1 1 2}
 
 do_execsql_test types-6.2 {
   CREATE INDEX FOR ()-[r:LINK]-() ON (r.weight, r.kind);
   SELECT sql FROM sqlite_schema WHERE name = 'index_LINK_weight_kind';
-} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind'))}}
+} {{CREATE INDEX "index_LINK_weight_kind" ON cypher_edges(cypher_get(properties,'weight'),cypher_get(properties,'kind')) WHERE type = 'LINK'}}
+
+# Covering type-first relationship lookup index, a node count that reads only
+# cypher_node_labels, and directed relationship indexes.
+do_test types-6.2.1 {
+  set pType [execsql {EXPLAIN QUERY PLAN MATCH (a)-[r:LINK]->(b) RETURN id(a), id(b);}]
+  set pCntN [execsql {EXPLAIN QUERY PLAN MATCH (i:Item) RETURN count(i);}]
+  list [string match {*COVERING INDEX cypher_edges_type*} $pType] \
+       [string match {*cypher_node_labels*} $pCntN] \
+       [string match {*cypher_nodes*} $pCntN]
+} {1 1 0}
+
+do_execsql_test types-6.2.2 {
+  CREATE INDEX vc_out FOR ()-[r:EVENT]->() ON (r.ts);
+  CREATE INDEX vc_in FOR ()<-[r:EVENT]-() ON (r.ts);
+  SELECT sql FROM sqlite_schema WHERE name IN ('vc_out','vc_in') ORDER BY name;
+} {{CREATE INDEX "vc_in" ON cypher_edges(dst,coalesce(cypher_orderkey(cypher_get(properties,'ts')),X'7f'),src,cypher_get(properties,'ts')) WHERE type = 'EVENT'} {CREATE INDEX "vc_out" ON cypher_edges(src,coalesce(cypher_orderkey(cypher_get(properties,'ts')),X'7f'),dst,cypher_get(properties,'ts')) WHERE type = 'EVENT'}}
+
+do_test types-6.2.3 {
+  execsql {
+    CREATE (h:Hub {k: 'h1'}), (a:Leaf {k: 'a'}), (b:Leaf {k: 'b'}), (c:Leaf {k: 'c'}),
+           (h)-[:EVENT {ts: 10}]->(a),
+           (h)-[:EVENT {ts: 30}]->(b),
+           (h)-[:EVENT {ts: 20}]->(c);
+  }
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH (h:Hub)-[r:EVENT]->(x) WHERE id(h) = 1
+    RETURN x.k, r.ts ORDER BY r.ts DESC LIMIT 2;
+  }]
+  set res [execsql {
+    MATCH (h:Hub {k: 'h1'})-[r:EVENT]->(x)
+    RETURN x.k, r.ts ORDER BY r.ts DESC LIMIT 2;
+  }]
+  list [string match {*USING INDEX vc_out*} $plan] [expr {![string match {*TEMP B-TREE*} $plan]}] $res
+} {1 1 {b 30 c 20}}
 
 do_execsql_test types-6.3 {
   CREATE CONSTRAINT item_code FOR (i:Item) REQUIRE i.code IS UNIQUE;
   CREATE (:Item {code: 'X1'});
   CREATE (:Other {code: 'X1'});
 } {}
+
+do_test types-6.3.1 {
+  set plan [execsql {
+    EXPLAIN QUERY PLAN
+    MATCH (i:Item {code: 'X1'}) RETURN i.code;
+  }]
+  list [string match {*USING INDEX item_code*} $plan] [expr {![string match {*cypher_node_labels*} $plan]}]
+} {1 1}
 
 do_catchsql_test types-6.4 {
   CREATE (:Item {code: 'X1'});
@@ -789,5 +832,32 @@ do_execsql_test types-17.6 {
 do_execsql_test types-17.7 {
   RETURN {_temporal: '2020-01-01', x: 1} AS m, valueType({_temporal: 'x', y: 2}) AS t;
 } {{{"_temporal":"2020-01-01","x":1}} {MAP NOT NULL}}
+
+# Counts stay exact across Cypher and raw SQL writes.
+do_execsql_test types-18.0 {
+  .open :memory:
+  MATCH (n) RETURN count(n);
+  MATCH (n:Doc) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  CREATE (a:Doc {k:1}), (b:Doc:Extra {k:2}), (a)-[:CITES]->(b), (b)-[:LINKS]->(a);
+  MATCH (n) RETURN count(*);
+  MATCH (n:Doc) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(*);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  MATCH (a:Doc {k:1}) SET a:Extra;
+  MATCH (b:Doc {k:2}) REMOVE b:Doc;
+  MATCH (n:Doc) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  UPDATE cypher_edges SET type = 'CITES' WHERE type = 'LINKS';
+  MATCH ()-[r:CITES]->() RETURN count(r);
+  MATCH ()-[r:LINKS]->() RETURN count(r);
+  MATCH (a {k:1}) DETACH DELETE a;
+  MATCH (n) RETURN count(n);
+  MATCH (n:Extra) RETURN count(n);
+  MATCH ()-[r]->() RETURN count(r);
+  MATCH ()-[r:CITES]->() RETURN count(r);
+} {0 0 0 0 2 2 1 2 1 1 2 2 0 1 1 0 0}
 
 finish_test

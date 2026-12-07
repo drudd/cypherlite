@@ -216,6 +216,39 @@ package instead, as the Python binding does.
 
 ## Query performance
 
+`shortestPath()` and `allShortestPaths()` search breadth-first in C, from
+both ends when both nodes are known. A property index covers only the nodes
+with its label and is searched before the label table. `UNWIND ... MATCH`
+and `MERGE` search a declared index instead of building a temporary one. The
+relationship indexes cover every column a pattern reads, and a new one finds
+relationships by type. These timings come from
+[`bench-scale.py`](cypherlite/tool/bench-scale.py) on a graph of 10,000
+nodes and 53,606 relationships; each write starts from a fresh graph. Each
+entry is the median of three alternating process runs, each the median of
+seven samples after a warm-up, on Windows x64 with MSVC `/O2`:
+
+| Workload | Before (0.4.0) | After | Speedup |
+|---|---:|---:|---:|
+| Look up one of 9,000 nodes by an indexed property | 3.85 ms | 0.039 ms | 99× |
+| `MATCH` three ids through `UNWIND` | 18.4 ms | 0.159 ms | 116× |
+| `MERGE` three ids through `UNWIND` | 36.1 ms | 0.398 ms | 91× |
+| Count 500 of 53,606 relationships by type | 7.32 ms | 0.220 ms | 33× |
+| Count 9,000 nodes with a label | 4.48 ms | 1.06 ms | 4.2× |
+| Count two-hop neighbours | 4.26 ms | 0.429 ms | 9.9× |
+| Ten latest of 2,000 relationships of one node | 5.95 ms | 2.31 ms | 2.6× |
+| `shortestPath()` up to 6 hops | 250 ms | 0.140 ms | 1,786× |
+| `allShortestPaths()` up to 6 hops | 229 ms | 2.07 ms | 111× |
+| Insert 200,000 relationships with SQL | 620 ms | 943 ms | 0.66× |
+| Delete 40,000 relationships of one type | 187 ms | 183 ms | 1.02× |
+| `DETACH DELETE` 200 nodes with 68,400 relationships | 144 ms | 195 ms | 0.74× |
+
+Without a length bound, `shortestPath()` takes 0.14 ms; 0.4.0 had not
+answered after 20 minutes (`bench-scale.py --unbounded`). Writing a
+relationship costs more, because it updates three indexes of four columns
+instead of two of two. Creating nodes, setting properties, adding labels and
+creating relationships through Cypher, where finding the nodes costs more,
+take the same time as in 0.4.0.
+
 A quantifier (`all()`, `any()`, `none()`, `single()`) over a literal list of
 up to 8 elements, also one named in `WITH`, tests each element directly
 instead of building the list as JSON and reading it back with `json_each()`;
@@ -309,7 +342,7 @@ Markdown report to `build/cypherlite/test-report.md`.
 `make test-bindings` tests the Python and Node.js bindings and the bulk
 loader.
 
-The core suite passes **932/932 tests on Linux** and **930/930 on Windows**.
+The core suite passes **967/967 tests on Linux** and **965/965 on Windows**.
 Its multigraph cases cross-check Cypher against SQL joins over parallel tracks,
 self-loops and an isolated stop. They also check path identity, traversal depth
 and nullable label predicates.
@@ -589,8 +622,9 @@ it on, because queries may contain untrusted input (see the tutorial's
 Every query compiles to plain SQL over the graph tables, so SQLite's planner
 does the work: a property read is `cypher_get(properties, 'key')` on the
 node's row, which `CREATE INDEX FOR` indexes; a label is found through the
-`cypher_node_labels` table; and a variable-length pattern walks only from the
-nodes it can start at (see the tutorial's
+`cypher_node_labels` table; a variable-length pattern walks only from the
+nodes it can start at; and `shortestPath()` searches breadth-first in the
+`cypher_bfs` table (see the tutorial's
 [chapter 17](docs/tutorial.md#17-making-queries-fast)). The SQL grows
 linearly with the nesting of the query: an operand used twice, such as the
 list of a comprehension, is repeated only when it is short and otherwise

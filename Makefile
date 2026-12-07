@@ -55,7 +55,7 @@ CYPHERLITE_OPTS ?= -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_TRIGGER_DEPTH=100 \
 
 CYPHER_NAMES := cypher_tokenize cypher_parse cypher_storage cypher_funcs \
                 cypher_translate cypher_main cypher_regexp cypher_values cypher_temporal \
-                cypher_csv
+                cypher_csv cypher_bfs
 CYPHER_OBJ   := $(addprefix $(CYPHER_BLD)/,$(addsuffix .o,$(CYPHER_NAMES)))
 CYPHER_PIC   := $(addprefix $(CYPHER_BLD)/,$(addsuffix .pic.o,$(CYPHER_NAMES)))
 CYPHER_HDR   := $(CYPHER_SRC)/cypher.h $(CYPHER_SRC)/cypherInt.h

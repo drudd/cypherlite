@@ -60,7 +60,8 @@ CYPHER_OBJ = \
   $(CYPHER_BLD)\cypher_regexp.obj \
   $(CYPHER_BLD)\cypher_values.obj \
   $(CYPHER_BLD)\cypher_temporal.obj \
-  $(CYPHER_BLD)\cypher_csv.obj
+  $(CYPHER_BLD)\cypher_csv.obj \
+  $(CYPHER_BLD)\cypher_bfs.obj
 
 CC_CYPHER = $(CC) $(CFLAGS) $(CYPHERLITE_OPTS) -I$(SQLITE_BLD) -I$(CYPHER_SRC) -Isqlite\src
 

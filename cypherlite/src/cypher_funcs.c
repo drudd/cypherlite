@@ -1829,6 +1829,8 @@ int cypherFuncsRegister(sqlite3 *db){
   if( rc!=SQLITE_OK ) return rc;
   rc = cypherCsvRegister(db);
   if( rc!=SQLITE_OK ) return rc;
+  rc = cypherBfsRegister(db);
+  if( rc!=SQLITE_OK ) return rc;
   /* regexp(), used for =~. */
   return cypherliteRegexpInit(db, 0, 0);
 }
