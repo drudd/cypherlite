@@ -21,7 +21,7 @@ OUT = ROOT / "docs" / "diagrams" / "opencypher-compliance.svg"
 
 W, H = 760, 440
 LEFT, RIGHT, TOP, BOTTOM = 92, 724, 104, 372   # plot area
-X0, X1 = 100, 150                              # commit numbers on the x axis
+X0, X1 = 100, 160                              # commit numbers on the x axis
 Y0, Y1 = 0, 108                                # percent on the y axis
 
 INK = "#191919"        # text and axes
@@ -36,7 +36,9 @@ LABEL_AT = {
     "v0.1.0": (117, 55),
     "v0.2.0": (126, 70),
     "v0.3.0": (136.5, 82),
-    "v0.3.1": (146, 66),
+    "v0.3.1": (145, 66),
+    "v0.4.0": (152, 82),
+    "v0.5.0": (159, 50),
 }
 
 rng = random.Random(9)

@@ -25,12 +25,43 @@ so the outputs you see are real.
 To learn more about how Cypherlite works and why it is built this way, read
 the design notes in [`plans/`](plans/).
 
-[![openCypher 9 compatibility by commit on main: 20% of the official TCK scenarios pass when the TCK is added at commit 102, 91.6% at v0.1.0, 97.1% at v0.2.0, 99.1% at v0.3.0 and v0.3.1, and 99.5% at commit 150. A dashed line marks the 100% target.](docs/diagrams/opencypher-compliance.svg)](docs/diagrams/opencypher-compliance.svg)
+[![openCypher 9 compatibility by commit on main: 20% of the official TCK scenarios pass when the TCK is added at commit 102, 91.6% at v0.1.0, 97.1% at v0.2.0, 99.1% at v0.3.0 and v0.3.1, and 99.5% at commit 150, v0.4.0 and v0.5.0. A dashed line marks the 100% target.](docs/diagrams/opencypher-compliance.svg)](docs/diagrams/opencypher-compliance.svg)
 
 The chart shows the share of official openCypher TCK scenarios that pass at
 each commit on main since the TCK was added; the first 101 commits built the
 engine before it. [`plot-compliance.py`](cypherlite/tool/plot-compliance.py)
 draws it from the [recorded results](docs/diagrams/opencypher-compliance.csv).
+
+[![Speed of each release against v0.1.0, as the geometric mean of three groups of workloads: graph queries 2.6× at v0.2.0, 2.4× at v0.3.0, 2.4× at v0.3.1, 2.3× at v0.4.0, 99× at v0.5.0; expressions 2.8× at v0.2.0, 4.9× at v0.3.0, 5.0× at v0.3.1, 6.1× at v0.4.0, 6.5× at v0.5.0; writes 1.0× at v0.2.0, 4.1× at v0.3.0, 4.0× at v0.3.1, 4.0× at v0.4.0, 4.1× at v0.5.0.](docs/diagrams/performance.svg)](docs/diagrams/performance.svg)
+
+The second chart shows how many times faster each release runs a fixed set
+of workloads than v0.1.0, all measured on one machine (Windows x64, MSVC
+`/O2`). There are three groups: nine graph queries on a graph of 10,000
+nodes and 53,606 relationships, ten expressions over in-memory rows, and
+four writes. Each point is the geometric mean of the group.
+[`bench-history.py`](cypherlite/tool/bench-history.py) runs the workloads,
+and [`plot-performance.py`](cypherlite/tool/plot-performance.py) draws the
+chart from the [recorded times](docs/diagrams/performance.csv).
+
+<details>
+<summary>The chart's numbers</summary>
+
+The big steps come from a few workloads: `shortestPath()` and
+`allShortestPaths()` took 7.1 s and 5.1 s in v0.1.0, 0.21 s and 0.22 s in
+v0.2.0, and 0.14 ms and 2.2 ms in v0.5.0; setting a property on 20,000 nodes
+took 29 s to 30 s in v0.1.0 and v0.2.0 and 0.1 s since; 200 slices of a
+long list took 2.4 s in v0.1.0 and 0.56 ms since v0.3.0.
+
+| Release | Graph queries | Expressions | Writes |
+|---|---:|---:|---:|
+| v0.1.0 | 1.0× | 1.0× | 1.0× |
+| v0.2.0 | 2.6× | 2.8× | 1.0× |
+| v0.3.0 | 2.4× | 4.9× | 4.1× |
+| v0.3.1 | 2.4× | 5.0× | 4.0× |
+| v0.4.0 | 2.3× | 6.1× | 4.0× |
+| v0.5.0 | 99× | 6.5× | 4.1× |
+
+</details>
 
 ## Download
 
@@ -50,7 +81,7 @@ which one you have. To build from source, see [Building](#building).
 |------|------------|
 | `sqlite/` | An unmodified copy of upstream SQLite (currently 3.54.0). Never edit it; see [Updating SQLite](#updating-sqlite). |
 | `cypherlite/src/` | The Cypher front-end: tokenizer, parser, Cypher-to-SQL translator, helper SQL functions, and `cypher_hook.c`, the glue that plugs it into SQLite. |
-| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`, `plot-compliance.py`) and the bulk loader `cypher-import.py`. |
+| `cypherlite/tool/` | Build and maintenance scripts (`mkcypherlite.tcl`, `update-sqlite.tcl`, `update-tck.tcl`, `extract-opencypher9.py`, `plot-compliance.py`, `plot-performance.py`), the benchmarks `bench-*.py` and the bulk loader `cypher-import.py`. |
 | `cypherlite/test/` | Test suites and the test runner, including the vendored openCypher TCK. |
 | `bindings/` | Python (`bindings/python/cypherlite.py`) and Node.js (`bindings/node/cypherlite.js`) bindings. |
 | `docs/` | The [tutorial](docs/tutorial.md). |

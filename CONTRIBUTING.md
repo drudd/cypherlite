@@ -134,3 +134,11 @@ The README's compliance chart is drawn from
 `docs/diagrams/opencypher-compliance.csv`. In the next pull request after a
 release, or one that changes the TCK result, add a row for it and run
 `python3 cypherlite/tool/plot-compliance.py`.
+
+The performance chart is drawn from `docs/diagrams/performance.csv`, the
+median times of `cypherlite/tool/bench-history.py` for each release, all
+measured on one machine. For a release, build it on that machine, run
+`bench-history.py` with the release's library in `CYPHERLITE_LIB` (three
+runs, taking the median of each workload), add its rows and run
+`python3 cypherlite/tool/plot-performance.py`. On another machine, measure
+every release again, since times from different machines do not compare.
