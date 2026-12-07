@@ -11,6 +11,13 @@ Each release's binaries for Windows and Linux are on the
 
 ## [Unreleased]
 
+### Added
+
+- `AGENTS.md`, the notes for coding agents: the goals (100% openCypher
+  compatibility, as fast as SQLite), how every pull request is judged on
+  the compatibility and speed metrics, and the charts and documents each
+  step updates. `CLAUDE.md` loads it for Claude Code.
+
 ## [0.5.0] - 2026-12-06
 
 Indexed lookups, relationship scans by type, shortest paths and lookups by
