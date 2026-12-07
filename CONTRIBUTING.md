@@ -1,7 +1,8 @@
 # Contributing to Cypherlite
 
 Thank you for helping. This guide covers building, testing, the rules the
-code follows, and how changes and releases are made.
+code follows, and how changes and releases are made. Coding agents: read
+[AGENTS.md](AGENTS.md) too.
 
 ## Building and testing
 

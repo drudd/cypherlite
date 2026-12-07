@@ -667,7 +667,9 @@ as one statement, so it is atomic; it can end with `RETURN`.
 
 Issues and pull requests are welcome; [`CONTRIBUTING.md`](CONTRIBUTING.md)
 explains how to build and test, the rules the code follows, and how
-releases are made.
+releases are made. Coding agents should read [`AGENTS.md`](AGENTS.md)
+first: the goals, how each change is judged on the metrics, and the charts
+to update.
 
 ## License
 
